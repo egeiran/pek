@@ -1,0 +1,20 @@
+{
+  "name": "@pek/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "node --disable-warning=ExperimentalWarning run.ts",
+    "typecheck": "tsc --noEmit",
+    "agent": "node --disable-warning=ExperimentalWarning agent.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@pek/shared": "workspace:*",
+    "playwright-core": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

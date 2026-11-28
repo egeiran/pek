@@ -1,0 +1,465 @@
+# Pek – plan
+
+> Pek på nettsiden, skriv hva du vil, og la kodeagenten fikse det.
+> Du blir i nettleseren, agenten blir i terminalen.
+
+Idétavle: https://claude.ai/artifact/ETsVE2imSWBhjAg1aGfp8T
+
+---
+
+## 1. Problemet
+
+Når jeg bygger med kodeagenter (Claude Code i Terminal, VS Code-extension eller desktop-appen),
+går mye tid til å *beskrive* hva jeg ser: «knappen øverst til høyre i headeren, den blå, under logoen …».
+Pek lar meg peke direkte på elementet i nettleseren og sende presis kontekst til agenten,
+uten copy-paste og uten å forlate siden.
+
+## 2. Mål og ikke-mål
+
+**Mål**
+- Peke på et element (eller dra et område) på en side jeg utvikler og skrive en kommentar → agenten får alt den trenger for å finne og endre riktig kode.
+- Fungere likt i Terminal, VS Code og Claude desktop (via MCP + hook).
+- Hybrid flyt: samle mange pins og sende samlet, eller sende én med en gang.
+- Toveis: agenten oppdaterer status på pinen og kan stille spørsmål på den.
+- Generaliserbart: React/Next.js først, men ingenting i kjernen skal være React-spesifikt.
+
+**Ikke-mål (foreløpig)**
+- Ingen sky, ingen konto, ingen telemetri. Alt kjører lokalt.
+- Ingen støtte for **skyøkter** (Claude Code som kjører i Anthropics sky, f.eks. desktop-appen med et sky-environment). De ser ikke `~/.claude/settings.json` og når ikke `localhost`. Pek krever lokal økt. (Mulig senere via sky-synk, se M3 «Deling».)
+- Ingen deling med andre (kunde/teammate) – det er v2+ (se §10).
+- Ingen kildefil:linje-mapping i MVP (se §7.3).
+
+## 3. Brukerflyt (MVP)
+
+1. Jeg kjører `next dev` på `localhost:3000` i et repo.
+2. I Chrome holder jeg **⌥** og hovrer → elementet får en outline + liten label med komponentnavn.
+3. **⌥ + klikk** → popover med tekstfelt. Jeg skriver «gjør denne mindre og mer diskret».
+   - **Enter** = legg i køen for repoet.
+   - **⌘ + Enter** = lagre og **send til en Claude-økt** (M2, §7.6): velg en økt som kjører i repoet (beste forslag
+     øverst), eller «Ny økt i Terminal». Esc i velgeren lar pinen ligge i køen.
+   - **Esc** = avbryt.
+4. Pinen vises som en liten nummerert prikk på siden (status: åpen).
+5. I Claude Code skriver jeg «fiks pinsene mine». Hooken har nevnt de nye pinsene i køen med én linje; agenten henter
+   dem med `list_pins`, bruker MCP-verktøyene for detaljer/skjermbilde, fikser koden og setter status til `fixed`.
+   Pins som er *sendt* til økten, legger hooken inn i sin helhet.
+6. Prikken i nettleseren blir grønn.
+
+**Ferdig-kriterium for MVP:** Jeg ⌥-klikker en knapp på `localhost:3000`, skriver «gjør mindre»,
+skriver «fiks pins» i Claude Code (Terminal), og knappen blir mindre – uten at jeg har limt inn noe.
+
+## 4. Arkitektur
+
+```
+┌─────────────────────────┐      HTTP (localhost:4747, token)     ┌──────────────────────────┐
+│ Chrome-extension (WXT)  │ ───────────────────────────────────▶ │ pek-daemon (Node)        │
+│  - overlay (content)    │ ◀─────────────── status-polling ──── │  - HTTP API              │
+│  - main-world probe     │                                       │  - port → repo-oppslag   │
+│  - background (fetch,   │                                       │  - lagring i <repo>/.pek │
+│    captureVisibleTab)   │                                       └────────────┬─────────────┘
+└─────────────────────────┘                                                    │
+                                                       stdio MCP-shim / hook   │ (kjører i repoets cwd)
+                                                                               ▼
+                                                              ┌──────────────────────────────┐
+                                                              │ Claude Code (alle 3 flater)  │
+                                                              │  - MCP: list_pins, get_pin … │
+                                                              │  - UserPromptSubmit-hook     │
+                                                              └──────────────────────────────┘
+```
+
+### 4.1 Komponenter
+
+| Del | Ansvar |
+|---|---|
+| `packages/shared` | `pin.ts`: zod-skjema + typer. **Eneste sannhetskilde** for dataformatet. |
+| `packages/daemon` | Én lokal prosess (`pek start`). HTTP API for extensionen, lagring, port→repo. Inneholder også CLI-kommandoene `pek mcp` og `pek hook`. |
+| `packages/extension` | WXT + React. Overlay, hover/klikk/dra, popover, pin-prikker, skjermbilde-crop. |
+| `examples/playground` | Liten Next.js-app å teste mot (knapper, liste, modal, Tailwind). |
+
+### 4.2 Hvorfor MCP som stdio-shim (og ikke HTTP direkte)?
+
+En global HTTP-MCP-server vet ikke hvilket repo agenten jobber i. En **stdio-shim** (`pek mcp`) startes
+av Claude Code i prosjektets mappe, så `process.cwd()` → git-root gir riktig repo gratis.
+Shimen er tynn: den proxyer kall til daemonen med `repo` satt.
+
+```bash
+claude mcp add --scope user pek -- /abs/sti/til/node /abs/sti/til/pek/packages/daemon/dist/cli.js mcp
+```
+
+`pek install` kjører denne kommandoen gjennom `claude` og legger inn hooken (§8) i `~/.claude/settings.json`. `pek setup` skriver ut det samme for den som vil gjøre det for hånd.
+
+- **Absolutte stier, ikke `npx`** (besluttet 27.11): GUI-appene (desktop, VS Code) får ofte ikke PATH fra shellet. `npx` koster i tillegg ca. 180 ms per oppstart (målt), som sprenger hook-budsjettet. Ingen npm-publisering før M3.
+- ✅ Verifisert i S4: Terminal, VS Code og desktop (lokal økt) starter stdio-servere med prosjektmappen som `process.cwd()`. `CLAUDE_PROJECT_DIR` og MCP-roots peker også på prosjektet og kan brukes som kontroll. `PWD` er upålitelig (`/` i VS Code, mangler i desktop).
+
+### 4.3 Port → repo
+
+macOS:
+```bash
+lsof -nP -iTCP:<port> -sTCP:LISTEN -t        # → pid
+lsof -a -p <pid> -d cwd -Fn                  # → cwd (linje som starter med n)
+git -C <cwd> rev-parse --show-toplevel       # → repo-root
+```
+- Cache resultatet per port i 30 s (bom caches i 2 s, så en dev-server som startes etterpå blir funnet med en gang).
+- Hvis dev-serveren er startet via en wrapper (pnpm, turbo), kan pid-en være et barn – gå opp i prosesstreet til en cwd ligger i et git-repo. Gå bare videre opp når cwd er ukjent eller `/`: har lytteren en konkret mappe utenfor et repo, er svaret «ingen» (ellers plukker vi opp repoet til shellet eller IDE-en som startet den).
+- Git-root finnes uten å starte `git`: nærmeste mappe med `.git` (mappe eller fil), etter `realpath`. Daemon, MCP-shim og hook bruker samme funksjon, så de er enige om stien.
+- Preview-/egne domener (v1): `~/.pek/config.json` med `{ "origins": { "https://preview.example.com": "/Users/deg/dev/app" } }`.
+
+### 4.4 Lagring
+
+```
+<repo>/.pek/
+  pins/<pinId>.json        # én fil per pin (pin.ts-format)
+  shots/<pinId>.png        # skjermbilde-crop
+  QUEUE.md                 # generert, lesbar oversikt over åpne pins (for andre agenter)
+```
+- `.pek/` legges automatisk i `.git/info/exclude` (endrer ikke repoets `.gitignore`).
+- Ingen database. **Filene er sannheten**: daemonen leser fra disk ved hvert kall, så `rm -rf .pek` eller håndredigering aldri gir spøkelser. I minnet holdes bare id → repo og en lås per repo (unike løpenumre). Filer skrives atomisk (skriv til tmp → rename).
+- `~/.pek/repos.json` husker kjente repoer, så `GET /pins/:id` virker etter omstart.
+- `.pek/`-linjen legges i filen `git rev-parse --git-path info/exclude` peker på (riktig også i worktrees).
+
+## 5. HTTP API (daemon, `http://127.0.0.1:4747`)
+
+Alle kall krever header `X-Pek-Token: <token>` (token i `~/.pek/token`, genereres ved første `pek start`;
+limes inn én gang i extensionens innstillinger).
+
+| Metode | Path | Beskrivelse |
+|---|---|---|
+| GET | `/health` | `{ ok: true, version, protocol }`. `protocol` (nå 4: område-pins og tråd) økes når hooken eller extensionen avhenger av en API-endring; `pek doctor` sier fra om en daemon som må startes på nytt. |
+| GET | `/resolve?origin=http://localhost:3000` | `{ repo: "/abs/path" \| null }` |
+| POST | `/pins` | Body: `PinCreate` (+ valgfri `screenshotPngBase64`). Felter som eies av daemonen (`id`, `number`, `repo`, `status`, `delivered`, `deliverTo`, `deliveredTo`, tidsstempler) fjernes ved validering. `deliverTo`/`deliveredTo` (valgfrie UUID-er, M2) sier hvilken Claude-økt pinen er sendt og levert til; ikke et brudd, så `PIN_SCHEMA_VERSION` er fortsatt 1. Returnerer `Pin`. Grensene i skjemaet håndheves her (`LIMITS` i `shared/src/limits.ts`): kommentar 4000 tegn, tekst 200, selector 1000, komponentkjede maks 6 navn à 100 tegn, maks 40 klasser, tittel og aria-label 500, maks 60 computed styles, outerHTML 2 kB, 10 console-feil. Mye av dette styres av siden og havner i agentens kontekst. Extensionen kutter før den sender, så en rar side ikke stopper lagringen. |
+| GET | `/pins?repo=…&status=open,needs_input` | Liste av `Pin`, sortert på nummer. `repo` må være en absolutt git-root. |
+| GET | `/pins/:id` | `Pin` |
+| PATCH | `/pins/:id` | `PinUpdate` (status, `statusNote` maks 280 tegn) |
+| GET | `/pins/:id/screenshot` | PNG |
+| POST | `/pins/:id/messages` | Legg til melding (§7.10). Fra `agent`: spørsmål, status blir `needs_input`. Fra `user`: svar; en pin som ventet (`needs_input`) blir `open`, `delivered: false` og rettet mot økten som hadde den (`deliveredTo`), og sesjoner som har hørt om den i køen, får høre om den igjen. |
+| POST | `/pins/:id/replies` | `{ pin, replies }`: brukerens meldinger etter agentens siste spørsmål. Å lese dem teller som levert (`delivered: true`), så hooken gjentar dem ikke. |
+| POST | `/deliver` | Body `{ repo, sessionId? }`, fra hooken. Med `sessionId`: `pins` = aktive pins sendt til akkurat den økten (merkes `delivered`, `deliveredTo`), og `waiting` = `[{ id, number }]` for pins i køen som økten ikke har hørt om ennå. Kø-pins merkes aldri som levert, så ingen økt «spiser» dem. Hvilke kø-pins en økt har hørt om, huskes i minnet (en omstart nevner dem én gang til). Uten `sessionId` (gammel hook): alle aktive, ikke-leverte kø-pins, merket levert, som i M1. |
+| POST | `/text-edits` | `TextEditRequest` `{ origin, oldText, newText, componentChain }` (§7.7). Daemonen finner repoet og dev-serverens mappe fra `origin`, og filen selv; klienten sender aldri stier. Svar (`TextEditResult`): `applied` med `{ id, file, line }`, eller `ambiguous`/`none`/`unsafe` med kandidater (fil og linje). Ingen dev-server → 422 `no_repo`. |
+| POST | `/text-edits/:id/undo` | Setter den gamle teksten tilbake hvis den nye fortsatt står der (også om linjer over er flyttet). Ukjent id → 404; endret etterpå → 409 `changed`. Daemonen husker endringene til den startes på nytt. |
+| GET | `/sessions?repo=…` | `SessionInfo[]`: Claude-økter i repoet (også undermapper og worktrees), beste først. Kilder: `claude agents --json` og øktene hooken har sett de siste 2 timene (dekker f.eks. VS Code). Tittel (`title`), siste prompt (`lastPrompt`, én linje, maks 80 tegn) og sist aktiv (`lastActiveAt`) leses fra slutten av øktens transkripsjon i `~/.claude/projects/` (§7.6). |
+| POST | `/pins/:id/send` | `SendRequest`: `{ to: "session", sessionId }`, eller `{ to: "terminal", permissionMode }` (`auto` som standard, `acceptEdits`, `manual`, `plan`; aldri `bypassPermissions`/`dontAsk`). Setter `deliverTo`, `delivered: false`, `sendNow: true`. For `terminal` velger daemonen en ny UUID, merker pinen for den og åpner Terminal (§7.6). Ingen claude på PATH → 503 `no_claude`; Terminal feiler → 500 `launch_failed`, og leveringen settes tilbake slik den var. Pin som ikke er aktiv → 409 `not_active`. Returnerer `{ pin, delivery: { kind, sessionId } }`. |
+
+`repo` for en ny pin kommer aldri fra klienten: daemonen slår opp `page.origin` (§4.3). Finnes ingen dev-server i et git-repo for originen → 422 `no_repo`. Id-er valideres mot `[A-Za-z0-9_-]` før de brukes i filnavn. Body er maks 20 MB (skjermbildet kommer som base64). Skjermbildet må være PNG; er det over 10 MB, lagres pinen uten bilde.
+
+**Pin-filer er data, ikke instrukser til daemonen.** En pin-fil kan være committet, kopiert eller flyttet sammen med repoet. Derfor bestemmer *stedet* filen ligger (`<repo>/.pek/pins/<id>.json`) pinens `id` og `repo`, ikke innholdet. En fil der `id` ikke stemmer med filnavnet hoppes over. Er `.pek/`, `pins/` eller `shots/` en symlink, skriver daemonen ikke dit. Et skjermbilde serveres bare når filen er en ekte PNG og ikke en symlink.
+
+**Ingen CORS-headere** (besluttet 27.11, fra S5): extensionen har `host_permissions: ["http://127.0.0.1:4747/*"]`, så background omgår CORS. Daemonen sender ingen `Access-Control-Allow-*`, og da blokkerer nettleseren alle vanlige sider og content scripts. GET fra background har ingen `Origin`, så **tokenet er barrieren**. Daemonen sjekker i tillegg at `Host` er `127.0.0.1:4747` eller `localhost:4747` (mot DNS rebinding). Extensionen kaller alltid fra **background**, ikke content script.
+
+## 6. MCP-verktøy (`pek mcp`)
+
+| Verktøy | Input | Output |
+|---|---|---|
+| `list_pins` | `{ status?: PinStatus[] }` (default: open, needs_input) | Kort liste: id, nummer, kommentar, komponentkjede, selector, url. Én linje per pin (`summarizePin`; et område beskrives som «område 396×176 i ProductList (HomePage) – «teksten i området»», en sidepin som «hele siden»): linjeskift og kontrolltegn blir mellomrom, og lange felt kuttes, så verken en kommentar eller et komponentnavn fra siden kan lage egne linjer. |
+| `get_pin` | `{ id }` | Hele pinen (uten bilde) inkl. tråd og ev. lazy-data |
+| `get_screenshot` | `{ id }` | MCP image content (PNG) |
+| `set_status` | `{ id, status, note? }` | Oppdatert pin. `note` vises i overlayet. |
+| `ask` | `{ id, question }` | Setter status `needs_input` og legger spørsmålet i tråden; det vises på pinen i nettleseren |
+| `get_replies` | `{ id, wait_seconds? }` | Brukerens svar siden agentens siste spørsmål. `wait_seconds` (maks 45) venter på et svar som ikke har kommet ennå |
+
+Shimen hører til repoet i sin cwd. Kjører økten i en lenket git-worktree (`claude --worktree`, bakgrunnsøkter), ser den også hovedrepoets pins: `list_pins` slår sammen begge, og de andre verktøyene godtar pins fra begge. Worktree → hovedrepo finnes ved å lese `.git`-filen og `commondir` (ingen `git`-kall).
+
+Verktøybeskrivelsene skal si eksplisitt: *«Hent skjermbilde bare når kommentaren handler om utseende/layout eller teksten ikke er nok.»*
+
+## 7. Extensionen
+
+### 7.1 Interaksjon
+- **⌥ holdt nede** → hover-modus: outline (2px, aksentfarge) + label `NavButton · button.px-4`.
+- **⌥ + klikk** → popover forankret til elementet. Pin opprettes ved Enter/⌘+Enter.
+- **⌥ + dra** *(v1)* → rektangel; pin får `target.kind = "area"` med koordinater relativt til viewport og dokument.
+- **Pin-prikker**: absolutt posisjonert over elementets bounding box, nummerert, farge etter status. Klikk → vis tråd.
+- Overlayet ligger i **Shadow DOM** så sidens CSS ikke påvirker det (og omvendt).
+- `pointer-events` og `stopPropagation` slik at ⌥-klikk aldri trigger sidens egne handlers.
+- Bare ekte hendelser (`isTrusted`) starter et utkast eller lagrer det. Ellers kunne et script på siden sende et falskt ⌥-klikk og Enter og lage en pin med sin egen tekst.
+- Overlayet lytter i **capture-fasen på `window`**, så det kommer før sidens egne handlers. Unntak: overlayet starter på `document_idle`, så en capture-lytter som siden selv har lagt på `window` før det, ser ⌥-klikket først. React legger sine lyttere på root-elementet, ikke `window`, så det gjelder sjelden. Mens siden laster, før overlayet finnes, kansellerer et eget lite script på `document_start` (`alt-guard`) standardhandlingen for ekte ⌥-klikk. Det stopper ikke klikket, så ⌥-klikk laster ikke ned lenker da heller (reprodusert, og testet i e2e). ⌥-klikk stoppes for `pointerdown/mousedown/pointerup/mouseup/click/auxclick/dblclick`. Tastetrykk og `focusin/focusout` fra popoveren stoppes med `stopImmediatePropagation()` (uten `preventDefault`, så skriving virker), slik at en modal på siden ikke lukkes av Esc og ikke får tastene (testet i playground-modalen).
+- ⚠️ **⌥-klikk på en lenke = «last ned lenken» i Chrome** hvis extensionen ikke fanger klikket (erfart 27.11: flere `.html`-filer i Downloads). Med content scriptet aktivt og `preventDefault()` i capture-fasen blokkeres det (testet, `spikes/s1-component-chain/check-alt-click-download.mjs`). Men faner som var åpne før extensionen ble installert eller oppdatert, har ikke content scriptet. Ved `onInstalled` injiserer extensionen derfor i åpne localhost-faner med `chrome.scripting.executeScript` (begge content scripts). ✅ Testet i e2e: fane åpnet før installasjon, og samme fane etter en oppdatering, der det gamle, foreldreløse scriptet erstattes.
+
+### 7.2 Hva som fanges
+
+**Alltid (billig, sendes inline):** kommentar, CSS-selector (stabil: id → data-testid → klasser → nth-child),
+synlig tekst (maks 200 tegn), tagName, klasser, rolle/aria-label, komponentkjede, URL, route, viewport, devicePixelRatio, tidspunkt.
+
+**Fanges alltid, sendes kun ved behov (lazy):** skjermbilde-crop (med 24px margin), computed styles
+for et utvalg egenskaper (display, position, størrelser, margin/padding, font, farger), outerHTML (maks 2 kB), siste console-feil.
+
+Skjermbilde: `chrome.tabs.captureVisibleTab` i background → crop med `OffscreenCanvas` → PNG → sendes til daemon.
+- Skala = `bitmap.width / innerWidth` (fungerer også med sidezoom). Marginen klemmes til viewporten. Skjul overlayet før capture. (S6)
+- **Tillatelse** (besluttet 27.11): `captureVisibleTab` krever `<all_urls>`. Manifestet har `host_permissions` bare for localhost/127.0.0.1 og daemonen, og `optional_host_permissions: ["<all_urls>"]` som brukeren godkjenner én gang med en knapp i innstillingene. Uten godkjenning lages pins uten bilde (`hasScreenshot: false`). ⚠️ Ikke testet ennå – verifiseres i M1. Fallback: `<all_urls>` i `host_permissions`.
+
+### 7.3 Komponentkjede (React) – uten `_debugSource`
+
+- React 19 har fjernet `_debugSource`. Vi trenger det ikke i MVP: komponentkjede + tekst + klasser er nok til at agenten finner koden med søk.
+- Et lite **main-world-script** (WXT `injectScript`, `world: "MAIN"`) leser fiber-nøkkelen på DOM-noden
+  (`Object.keys(el).find(k => k.startsWith("__reactFiber$"))`) **ved klikk** (før hydrering finnes den ikke), går opp `fiber.return` og samler navn fra
+  `type.displayName || type.name` for fiber-tag 0/1/11/14/15 (håndter `memo` → `type.type`, `forwardRef` → `type.render`; slå sammen like naboer).
+- **Server Components** (besluttet 27.11, fra S1): i App Router finnes de *ikke* i `fiber.return`, bare i `fiber._debugInfo` (React 19, kun dev). Les begge, i rekkefølge.
+- **Next-interne** (`AppRouter`, `InnerLayoutRouter`, `SegmentViewNode`, `RedirectBoundary` …) filtreres med en eksakt blokkliste, testet mot Next 15 og 16. Navn som begynner med `__` hoppes over. Behold maks 6 nærmeste. Resultat: `["RootLayout", "Header", "NavMenu", "NavButton"]`.
+- Prod-bygg: navnene er minifisert (`c > p > d`). Ser alle navnene minifisert ut (≤ 2 tegn), sendes tom kjede i stedet for støy.
+- Kommunikasjon main world ↔ content script: det isolerte scriptet sender en `CustomEvent` på selve elementet (felles DOM gir element-identitet), og main world svarer med `window.postMessage`. Kanal-id-en hindrer kollisjoner, men er ingen sikkerhetsgrense. (Testet i S1.)
+- Ikke-React-sider: `componentChain = []`, alt annet fungerer likt. (Svelte/Vue-adaptere er v2.)
+
+### 7.4 Re-ankring etter HMR/reload
+Ved innlasting: for hver åpen pin, prøv `selector`; hvis treff har annen tekst, søk etter element med samme tekst + tagName;
+hvis ingenting, vis pinen i listen bak lenke-ikonet på skinnen til høyre (pins uten element) i stedet for å plassere den feil.
+
+### 7.5 Status-oppdatering
+Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins (WebSocket/SSE er v1), og ved fokus. Prikker vises for aktive pins på samme path (open, in_progress, needs_input). `fixed` skjules (28.11): når agenten fikser en pin mens siden er åpen, kommer toasten «Pin #3 er fikset: <note>» med «Vis», og hake-knappen på skinnen til høyre viser dem til siden lastes på nytt. `verified` og `wontfix` vises aldri.
+
+**Fjern** (kortet til en prikk, 28.11): setter `verified` på en fikset pin og `wontfix` på alt annet, med `PATCH /pins/:id`. Begge skjules overalt: på siden, i hooken og i `list_pins` (som standard). Filen blir liggende i `.pek/pins/`, så tallet brukes aldri om igjen, og «Angre» i toasten setter den gamle statusen tilbake. Ingen endring i dataformatet. Ekte sletting av gamle filer: se «Åpne spørsmål».
+
+### 7.6 Send til økt (M2, besluttet 27.11, spikes S7–S9)
+- **⌘ + Enter** i popoveren lagrer pinen og åpner en velger. Det samme gjør «Send til økt …» på kortet til en aktiv prikk.
+- Velgeren viser Claude-øktene i repoet fra `GET /sessions`: øktens tittel, det du sist skrev der, terminal/bakgrunn/annen
+  app, ledig/jobber/venter på deg, når den sist var aktiv og Claude Codes eget navn («butikk-40»). Beste forslag
+  (sist aktiv) står øverst og er valgt. En økt som jobber, rangeres etter siste prompt, ikke etter transkripsjonen den
+  skriver i hele tiden. Nederst: **Ny økt i Terminal**.
+- **Tittel og siste prompt** (28.11): Claude Codes egne navn er mappenavn + to tegn og skiller ikke øktene fra hverandre.
+  Daemonen leser derfor slutten (256 kB, maks 2 MB) av `~/.claude/projects/<mappe>/<sessionId>.jsonl` (eller
+  `$CLAUDE_CONFIG_DIR`): nyeste `custom-title` (/rename, `-n`), ellers `ai-title`, og nyeste `last-prompt`. Bare
+  hele linjer med riktig `type` på toppnivå og samme `sessionId` teller. Teksten gjøres til én linje uten kontroll- og
+  formattegn og kuttes til 80 tegn. Ingen symlinker, ingen feil: mangler noe, vises navnet. Formatet er Claude Codes
+  interne og kan endre seg; da faller velgeren tilbake på navnet. Tittel og prompt går bare til velgeren, aldri til
+  hooken, MCP eller pins.
+  ↑↓ velger, Tab bytter tillatelser for en ny økt (auto → redigerer fritt → spør om alt), Enter sender, Esc lar pinen ligge i køen.
+- **Eksisterende økt:** pinen merkes `deliverTo = sessionId`. Bare den øktens hook leverer den, ved neste prompt der.
+  En interaktiv økt kan ikke vekkes utenfra, så toasten sier «skriv noe der».
+- **Når økten er opptatt (28.11):** Stop-hooken (§8) ser etter pins sendt til økten hver gang agenten blir ferdig med en
+  tur. En pin sendt til en økt som jobber, kommer altså fram med en gang den er ferdig: en kø per økt. Men Claude Code
+  lar ikke agenten starte nytt arbeid fra en hook uten brukerens ja. I en ekte økt (auto mode) stoppet sikkerhetssjekken
+  `set_status`, og agenten ventet på brukeren. Derfor ber hooken agenten oppsummere pinen og spørre «Skal jeg ta #4 nå?»;
+  brukerens «ja» i terminalen er klarsignalet. En økt som står og venter, får pinen ved neste prompt.
+  Claude Codes «kanaler» (forhåndsversjon) kan også vekke en ledig økt, men krever et flagg ved oppstart og et
+  bekreftelsesvindu hver gang; utsatt (§12).
+- **Ny økt i Terminal:** daemonen velger en UUID, merker pinen for den, skriver `~/.pek/launch/<uuid>.command`
+  (kun eier) og åpner den med `open -a Terminal` (ingen AppleScript, ingen dialog). Filen kjører
+  `claude --session-id <uuid> -n "Pek #3" --permission-mode <valgt> "<prompt>"` i repoet, på en tom skjerm, og blir et
+  vanlig skall i repoet når Claude avslutter (ikke «[Process completed]»). Prompten bygges av daemonen fra
+  pin-nummer og id, aldri fra tekst i forespørselen. Den nye øktens hook leverer pinen ved første prompt.
+- **Bakgrunnsøkt** (`claude --bg`) er ikke med ennå. Den redigerer i en egen git-worktree, så endringen synes ikke på
+  localhost, og `--bg` ignorerer `--session-id`. Kommer som et ekstra valg når en pin er fikset i bakgrunnen (S8 ⏳).
+- Krever at mappen er godkjent i Claude Code (har man kjørt `claude` der, er den det).
+- Bare ekte *peker*-klikk og ekte tastetrykk styrer prikkene, kortet og velgeren. Et Enter på en av våre knapper som
+  siden har gitt fokus, blir et «ekte» klikk i Chrome, så knappene krever `detail > 0` og står utenfor Tab-rekkefølgen.
+  Tekst et script setter inn med syntetiske `input`-hendelser, forkastes (men se §12 om `execCommand`).
+- Velgeren viser ikke økter i et nøstet repo eller en submodul (deres hook leverer bare for det indre repoet), og økter
+  som bare hooken har sett (VS Code, desktop, eller avsluttet), står under dem `claude agents` kjenner.
+- Bare aktive pins (open, in_progress, needs_input) kan sendes (ellers 409 `not_active`). Feiler Terminal-starten,
+  settes leveringen tilbake slik den var, med mindre pinen er sendt et annet sted i mellomtiden.
+
+### 7.7 Rediger tekst direkte (M2, flyttet fra M3 27.11)
+- **⌥ + dobbeltklikk** på et element med bare tekst, eller ⌥-klikk og «Rediger teksten» i popoveren: et tekstfelt med
+  elementets skrift legges over teksten (i overlayet; sidens DOM endres ikke), forhåndsutfylt og markert. **Enter**
+  skriver, **Esc** avbryter. (⌘E ble forkastet: Chrome og Claude i Chrome bruker den.)
+- **Hva Pek skriver selv – og bare det:** JSX-tekst som er eneste barn av et *vanlig HTML-element* fra en fast liste
+  (`h1–h6`, `p`, `span`, `div`, `a`, `button`, `li`, `label`, `strong`, `em`, `small`, `td`, `th`, `figcaption` …), eller
+  av en `Link`/`NavLink` importert fra `next/link`, `react-router(-dom)` eller `@remix-run/react` (avgjort av
+  importkilden, ikke navnet). Ikke `option`, `textarea`, `title`, `script`, `style`, `code`; ikke elementer som ser ut som
+  ikoner (`className` med icon/symbol, `aria-hidden`) eller har `{...spread}`. Innenfor en komponent (PascalCase, med
+  små bokstaver, som returnerer JSX), i `.ts/.tsx/.js/.jsx/.mjs` som git kjenner, i dev-serverens mappe, ikke serverkode
+  (API-ruter, middleware, `"use server"`, `child_process`), ikke symlinker, gyldig UTF-8.
+- **Hva Pek aldri skriver:** JS-strenger, templates, attributter, data (`{ title: "…" }`), barn av andre komponenter
+  (`<Script>`, `<Trans>`, `<Badge>` …). Der teksten står i slike, blir endringen en pin med «står trolig i fil:linje».
+  Grunnen: om en slik streng *bare* er vist tekst, avhenger av hvor verdien flyter (en variabel som sendes til `fetch`,
+  en rute-parameter, en rolle som sammenlignes), og det kan ikke syntaksen avgjøre. Tre uavhengige gjennomganger fant
+  stadig nye hull i reglene for det; den smale regelen er sann per konstruksjon.
+- **Valg av treff:** innerste komponent i kjeden først (ett treff → unikt; flere, eller komponenten deklarert i to filer →
+  tvetydig → pin). Kjedenavn kommer fra siden og må være gyldige komponentnavn; uten kjede er ingenting unikt. Like ord
+  andre steder i koden (en fane-id, en sammenligning) er egne verdier og endres ikke.
+- **Skrivingen:** ny tekst nekter `{ } < >`, `\`, `<!--`/`-->` og ugyldige tegn; `&entitet;` skrives som `&amp;…`.
+  **Sperre:** filen slik den ville blitt, parses før noe skrives, og skrives bare uten nye parsefeil, med nøyaktig samme
+  struktur (nodetyper med kind/operator/computed …) og med noden som viser nøyaktig den nye teksten. Atomisk skriving
+  med filens rettigheter; BOM og linjeskift beholdt. **Angre** finner bare hele noder i samme komponent, og går gjennom
+  samme sperre. Toasten sier fra om siden ikke viser den nye teksten innen 5 sekunder (HMR).
+- **Av som standard.** Pek skriver bare når `~/.pek/config.json` har `{ "textEdits": { "write": true } }` (leses ved hver
+  redigering). Ellers finner Pek teksten og lager en pin «endre X til Y (står i fil:linje)», som agenten kan gjøre i ett
+  steg. Grunnen er stopperegelen vi satte før fjerde gjennomgang: fant den noe viktig, skulle skrivingen av. Den fant at
+  `&#` i ny tekst passerte Babel-sperren, men fikk SWC (Nexts kompilator) til å feile eller krasje, og at kontrolltegn og
+  usynlige tegn ble godtatt. Begge er rettet (hver `&` skrives som `&amp;`; kontroll-, format-, privat- og ukjente tegn
+  nektes; loggen escaper teksten), men skrivingen er ikke verifisert på nytt av en uavhengig gjennomgang.
+- **Målt** på 42 ekte tekster fra et Next-prosjekt: 20 skrives direkte (de samme stedene som stikkprøvene), 2 tvetydige,
+  20 står i data og blir pins med fil og linje. Ca. 15 ms per oppslag. Ekte HMR mot playground: siden oppdatert ca. 290 ms
+  etter skrivingen.
+- **Historikk:** versjon 1 så på tegnene rundt treffet og kunne skrive kode. Versjon 2 (parser + sperre) holdt syntaksen,
+  men behandlet kode-strenger som tekst. Versjon 3 (posisjonsregler) lot data som når kode via variabler, `<Script>`,
+  rute-parametere og roller slippe gjennom. Ingen av dem nådde brukeren. Alle tilfellene fra gjennomgangene er tester;
+  for de 51 fra den tredje sjekker testen at alle strenger, templates og navn i filen er uendret etter en eventuell skriving.
+
+### 7.8 Utseende (28.11)
+- To utseender, valgt i innstillingene (lagret under `pek:look`, adskilt fra tokenet): **Følger siden** (standard) gir lyst
+  glass på lyse sider og mørkt glass på mørke, med blå–lilla aksent; **Alltid mørkt** gir mørkt glass med cyan. Alle
+  farger er CSS-variabler i `style.css`, så et nytt utseende er et sett variabler. Skisser av fire retninger:
+  designartefakten «Pek – visuelle retninger».
+- «Følger siden» avgjøres per panel: første bakgrunnsfarge som er minst halvveis dekkende, fra elementet panelet hører til
+  og utover (`rgb`, `oklch`, `lab` …; Tailwind 4 bruker oklch). Ingen dekkende bakgrunn: sidens `color-scheme`.
+  Bakgrunnsbilder og gradienter teller ikke.
+- Mindre tekst: ikoner med `aria-label` og tooltip i stedet for knappetekst, tastene som små `kbd`-brikker.
+  Skinnen til høyre (midt på kanten, unna hjørnene der sider ofte har egne widgets) viser fiksede pins og pins uten
+  element.
+- Bevegelse: panelene glir inn, en åpen prikk sender ut en ring, «agenten jobber» har en bue som snurrer, «venter på deg»
+  pulserer, og elementet under musen har et lysskimmer. Alt er av med `prefers-reduced-motion`. Animasjonene ligger på
+  pseudo-elementer, så klikkbare bokser står stille.
+- Bare systemfonter (SF Pro og SF Mono på Mac): extensionen laster ingenting fra nettet.
+
+### 7.9 Område og hele siden (M2, 28.11)
+- **⌥ + dra** tegner et område (stiplet, med mål). Under 6 px bevegelse er det et vanlig ⌥-klikk, så et klikk som skjelver
+  litt treffer fortsatt elementet. Draget sporer `pointermove`: når `pointerdown` stoppes (det gjør det, så siden verken
+  markerer tekst eller drar en lenke), sender Chrome ingen musehendelser før knappen slippes. Bare ekte hendelser starter
+  et drag, og slipp, `mouseup` og `click` etter draget når aldri siden, heller ikke om ⌥ slippes underveis.
+- **Hva pinen husker** (`target.kind: "area"`): `viewportRect`, `documentRect`, `elementsInside` (de ytterste synlige
+  elementene som ligger helt inni, maks 20), `text` (teksten deres) og `container`: det nærmeste felles foreldreelementet
+  til det som ligger inni (folk drar gjerne litt forbi siste kort), ellers minste element rundt hele området, med
+  selector, komponentkjede og områdets `offset` i det. Komponentkjeden og teksten er det agenten finner koden med.
+  Skjermbildet er området med marg.
+- **Hele siden:** holder du ⌥, dukker skinnen til høyre opp med «ny pin for hele siden». Pinen har `wholePage: true` og
+  det synlige utsnittet som skjermbilde (skalert ned til maks 1600 px bredde). Den har ingen prikk, men ligger bak
+  side-ikonet på skinnen.
+- **Etter reload:** et område finnes igjen gjennom `container.selector` pluss `offset`, så prikken følger layouten og ikke
+  rulleposisjonen. Er elementet borte, havner pinen i listen over pins uten element.
+- **Protokoll 3:** en eldre daemon ville kastet de nye feltene uten å si fra, så extensionen sjekker `/health` før den
+  lagrer et område og sier «Daemonen er eldre enn extensionen».
+
+### 7.10 Spørsmål i tråden (M2, 28.11)
+- Agenten spør med `ask` når kommentaren er tvetydig. Prikken blir gul («venter på deg»), og toasten «#3: <spørsmålet>»
+  har «Svar», som åpner kortet (eller listen på skinnen) med markøren i svarfeltet. Enter sender, Shift+Enter gir ny
+  linje. Kortet viser de siste meldingene i tråden.
+- **Svaret kommer fram på to måter:** venter agenten med `get_replies` (maks 45 s), får den svaret med en gang. Ellers
+  leverer hooken det ved neste prompt i økten som hadde pinen: «[Pek] Brukeren svarte i nettleseren på spørsmålet på #3»
+  og linjen fra `summarizePin` med «brukeren svarte: «…»». En økt kan ikke vekkes utenfra (§7.6), så hooken er den sikre
+  veien. Har økten sluttet, kan pinen sendes til en annen økt fra kortet.
+- Bare ekte tastetrykk sender et svar: svarfeltet ignorerer `input` og Enter fra sidens egne script.
+- `summarizePin` (list_pins og hooken) viser trådens siste ord: «agenten spurte: «…»» eller «brukeren svarte: «…»».
+
+## 8. Hooken (`pek hook`)
+
+Registreres i `~/.claude/settings.json` (av `pek install`), samme kommando for to hendelser:
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "/abs/sti/til/node /abs/sti/til/pek/packages/daemon/dist/cli.js hook" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "/abs/sti/til/node /abs/sti/til/pek/packages/daemon/dist/cli.js hook" }] }
+    ]
+  }
+}
+```
+- **Stop (28.11):** når agenten blir ferdig med en tur, spør hooken etter pins *sendt* til akkurat denne økten
+  (`POST /deliver` med `sentOnly: true`; køen røres ikke, og «venter»-linjen spares til neste prompt). Finnes noen,
+  svarer den `{"decision":"block","reason":"[Pek] Brukeren sendte … mens du jobbet. Ta det nå …"}`, og agenten fortsetter
+  med dem. Det samme gjelder et svar på et spørsmål (§7.10). Leveringen skjer én gang, så det blir ingen løkke, og Claude
+  Code stopper uansett etter 8 slike fortsettelser på rad.
+- Leser JSON fra stdin (`cwd`, `session_id`) → git-root (+ hovedrepoet i en worktree) → `POST /deliver` med `sessionId` (§5).
+- **M2 (besluttet 27.11):** pins som er *sendt* til økten, legges inn i sin helhet. Pins i køen nevnes bare med én linje,
+  én gang per økt, og merkes aldri som levert. Da kan ingen tilfeldig økt i repoet «spise» dem, og agenten henter dem
+  med `list_pins` når brukeren ber om det. Skriver en **kort** blokk til stdout (blir lagt til konteksten):
+  ```
+  [Pek] Brukeren sendte 1 pin til denne økten fra nettleseren:
+  #3 «gjør denne mindre og mer diskret» – NavButton (Header > NavMenu) – button.px-4 – / [open] (id: abc123)
+  Bruk MCP-verktøyet pek.get_pin for detaljer og pek.get_screenshot ved behov.
+  [Pek] 2 nye pins venter i køen for dette repoet (#4, #5). Hent dem med pek.list_pins når brukeren ber om det (f.eks. «fiks pinsene mine»).
+  Ikke gjør noe med dem før brukeren ber om det.
+  ```
+- Hver pin-linje er `summarizePin()` fra `packages/shared` (samme format som `list_pins`). Ingenting nytt → skriv ingenting.
+- Fra M1: uten `session_id` (eldre Claude Code) eller mot en eldre daemon leveres alle nye pins i sin helhet, merket levert.
+- Må være rask (< 200 ms) og aldri feile hardt: daemon nede → exit 0 uten output. Timeout mot daemonen 400 ms, og en sikkerhets-exit etter 1,5 s. Målt 27.11: ca. 58 ms totalt (node-oppstart + zod + ett HTTP-kall); daemon nede ca. 85 ms.
+- `pek install [--dry-run]` legger inn MCP-serveren (user scope, bare gjennom `claude mcp add`/`remove`, aldri ved å skrive i `~/.claude.json`) og hooken i `<CLAUDE_CONFIG_DIR eller ~/.claude>/settings.json`, og lager tokenet. Peker registreringen eller hooken på en annen `cli.js`, flyttes den hit; peker den hit, endres ingenting (bare `cli.js`-stien teller, som i `pek doctor`; bytter du node, kjør `pek uninstall` og `pek install`). settings.json redigeres som JSON: alle andre nøkler og hooks blir stående, og en fil som ikke er et gyldig JSON-objekt røres ikke (da endres ingenting i det hele tatt). Før en endring kopieres filen til `settings.json.pek-backup-<tid>`. Skrivingen er atomisk, beholder filmodusen og går gjennom en symlenke til målet. Finnes ikke `claude`, skrives kommandoen ut, hooken legges inn likevel, og exit-koden blir 1. `pek uninstall [--dry-run]` fjerner bare registreringen og hooken som peker på denne `cli.js` (en annen checkout får stå), og lar tokenet og `~/.pek` være.
+- `pek setup` skriver ut MCP- og hook-kommandoene med riktige absolutte stier. `pek token` skriver ut tokenet til extensionen. `pek doctor [url]` sjekker token, daemon, MCP- og hook-registrering, hvilket repo en adresse havner i, og pins med leveringsstatus. Den er skrivebeskyttet: den kaller aldri `/deliver`.
+
+## 9. Spikes før vi bygger (M0)
+
+Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før alle er grønne eller har en fallback.
+
+| # | Spørsmål | Grønn når |
+|---|---|---|
+| S1 | Kan et main-world-script lese komponentkjede på `localhost:3000` (Next 15/React 19) og på en produksjonsside? | Konsollen viser riktig kjede for 3 forskjellige elementer lokalt. (På prod er navn minifisert – forventet.) **Status 27.11:** ✅ 3/3 riktige på fixture (Next 15.5) og 4/4 på et ekte prosjekt (Next 16.4.6), sjekket mot kildekoden. Krever `_debugInfo` + blokkliste for Next-interne (se §7.3 og `spikes/s1-component-chain/`). |
+| S2 | Legger `UserPromptSubmit`-hook-output faktisk inn kontekst i **Terminal, VS Code og desktop**? | En hook som skriver «Hemmelig ord: banan» → agenten svarer «banan» på «hva er det hemmelige ordet?» i alle tre. **Status 27.11:** ✅ Terminal, ✅ VS Code, ⏳ desktop (første test var en skyøkt – må testes i lokal økt). |
+| S3 | Port → repo på macOS med `next dev` startet via `pnpm dev` | Script gir riktig repo-root for port 3000. **Status 27.11:** ✅ (`spikes/s3-port-to-repo/`) |
+| S4 | Startes stdio-MCP-servere med prosjektets cwd i alle tre flatene? | Et MCP-verktøy `whereami` returnerer riktig mappe. **Status 27.11:** ✅ Terminal, ✅ VS Code, ✅ desktop (lokal økt): `process.cwd()`, `CLAUDE_PROJECT_DIR` og roots peker alle på prosjektet. `PWD` er upålitelig (`spikes/s4-mcp-cwd/`). |
+| S5 | Kan extension-background kalle `http://127.0.0.1:4747` uten CORS/Private Network Access-problemer? | `fetch` fra background får 200 med token. **Status 27.11:** ✅ med `host_permissions` – ingen CORS/preflight, og ingen LNA-blokkering selv om LNA er aktiv (`spikes/s5-extension-fetch/`) |
+| S6 | `captureVisibleTab` + crop gir skarpt bilde på Retina | Crop av et element ser riktig ut i 2× DPR. **Status 27.11:** ✅ pikselnøyaktig, også med zoom; krever `<all_urls>` (`spikes/s6-capture-crop/`) |
+
+## 10. Milepæler
+
+**M0 – Spikes** (§9)
+
+**M1 – MVP («en helg»)**
+- [x] `shared`: pin.ts med zod + tester (zod 4, TypeScript 7, vitest 5; `pnpm -r build/test` grønt fra ren tilstand)
+- [x] `daemon`: `pek start`, token, `/health`, `/resolve`, `/pins` CRUD, filer i `.pek/`, `.git/info/exclude` (+ `/deliver`, `pek token`, `pek setup`, `pek doctor`)
+- [x] `daemon`: `pek mcp` med `list_pins`, `get_pin`, `get_screenshot`, `set_status` (testet med MCP-klienten fra SDK-en)
+- [x] `daemon`: `pek hook` (ca. 58 ms; testet med kaputt stdin, uten token, daemon nede og daemon som henger)
+- [x] `extension`: ⌥-hover, ⌥-klikk, popover, komponentkjede, selector, crop, pin-prikker, statuspolling (+ re-ankring, «løse pins», innstillingsside, injeksjon i åpne faner, computed styles og outerHTML)
+- [x] `packages/e2e`: hele løkken i ekte Chrome uten agenten (18 steg, `pnpm e2e`). Valgfri `<all_urls>` kan ikke klikkes i automatisering; e2e bruker et bygg der den er forhåndsgitt (`--mode e2e`), og godkjenningsdialogen testes manuelt.
+- [x] `examples/playground` (Next 16.4, React 19.3, Tailwind 4; header/nav, produktliste med klient-komponenter, prisside, modal med fokus). Komponentkjeder sjekket med S1-proben, f.eks. `RootLayout > Header > NavMenu > NavButton` og `RootLayout > HomePage > ProductList > ProductCard`.
+- [x] Ferdig-kriteriet i §3 bestått i Terminal 27.11, på et ekte prosjekt (ikke playground): seks pins fra Chrome, «fiks pinsene mine» i Claude Code, alle seks `fixed` med notater. Automatisk variant også bestått (`pnpm --filter e2e agent`, Sonnet og Haiku).
+
+**M2 – v1** (rekkefølge bestemt 27.11)
+- [x] **Send til økt** (§7.6): velger med økter i repoet og «Ny økt i Terminal», tillatelser auto/redigerer fritt/spør om alt; hooken nevner kø-pins med én linje og leverer bare sendte pins i sin helhet; worktrees ser hovedrepoets pins. Testet: enhetstester, e2e (20 steg, med falsk `claude` og Terminal, inkl. at siden ikke kan styre velgeren og at et holdt ⌘↵ ikke bekrefter), ekte agent (Sonnet) for både kø og sendt pin, ekte `claude agents` gjennom `/sessions`, og et ekte Terminal-vindu fra launcheren (riktig økt-id, navn og modus). Uavhengig gjennomgang 27.11: 1 viktig og 8 mindre funn rettet med tester. Brukeren har bekreftet «Ny økt i Terminal» og sending til en økt som kjører (28.11, med Stop-hooken); ikke bekreftet ennå: VS Code/desktop i velgeren ([#20](https://github.com/egeiran/pek/issues/20)).
+- [x] **Rediger tekst** (§7.7): ⌥ + dobbeltklikk → en pin «endre X til Y (står i fil:linje)». Direkte skriving i koden finnes, men er **av som standard** (stopperegel etter fjerde gjennomgang); slås på med `textEdits.write`. Testet: enhetstester med oxc som orakel, alle tilfellene fra fire gjennomganger, e2e (22 steg, med skriving på), ekte HMR mot playground.
+- [ ] Direkte tekstskriving på som standard: krever en ny uavhengig gjennomgang uten viktige funn (se §12, [#5](https://github.com/egeiran/pek/issues/5)).
+- [x] **⌥ + dra (område) og pin for hele siden** (§7.9). Testet: enhetstester for geometri, beholder og re-ankring, e2e (drag fra tekst og fra lenke uten markering eller navigering, skjelvende klikk forblir klikk, falskt drag fra siden avvises, prikken kommer tilbake etter reload, sidepin fra skinnen), og utsnittene er sett på. Ekte agent (Sonnet, `AGENT_SCENARIOS=3`): fant `ProductList` fra område-pinen alene og økte `gap` (13 s).
+- [ ] Canvas-støtte (koordinater, ev. `window.__PEK_SCENE__`-hook for Three.js) ([#13](https://github.com/egeiran/pek/issues/13))
+- [x] **`ask` / `get_replies` + tråd i overlayet** (§7.10). Testet: daemon-tester (svaret går til økten som spurte, én gang; `get_replies` teller som levert; kø-pins nevnes igjen), MCP mot bygget shim (`get_replies` venter og får svaret innen et sekund), e2e (spørsmål via MCP → toast → svar på siden → hook og `get_replies` har svaret; siden kan ikke skrive eller sende svaret selv). Ekte agent (Sonnet, `AGENT_SCENARIOS=4`): spurte «større knapp, kontrastfarge, eller begge?» med `ask`, ventet med `get_replies`, fikk svaret fra siden og gjorde akkurat det (21 s).
+- [x] `pek install`: legger inn MCP + hook automatisk (+ `pek uninstall`, begge med `--dry-run`, §8). Testet: 26 enhetstester mot midlertidig `CLAUDE_CONFIG_DIR`/`PEK_HOME` og en falsk `claude` (ny installasjon, andre kjøring uten endringer, håndskrevet oppsett, gammel `cli.js` flyttes, ugyldig JSON avvises byte for byte, symlenke, filmodus, backup, `--dry-run`, uten `claude`, `claude` som feiler, uninstall som bare fjerner Pek sitt), og den bygde `cli.js` kjørt i et midlertidig miljø. Ikke kjørt mot ekte `~/.claude`.
+- [ ] Bakgrunnsøkt som ekstra valg i velgeren (etter S8: fikser en pin i en worktree, og `get_pin`/`set_status` fra worktreen) ([#14](https://github.com/egeiran/pek/issues/14))
+- [ ] Lazy-data: console-feil (computed styles og outerHTML finnes fra M1) ([#3](https://github.com/egeiran/pek/issues/3))
+- [x] Origin-mapping for preview/egne domener (`~/.pek/config.json` → `origins`; finnes, men er ikke dokumentert for brukere)
+- [x] **Utseende** (§7.8): mørkt glass eller «følger siden», ikoner, skinne, bevegelse. Testet: e2e med skjermbilder på lys og mørk flate.
+- [x] **Kø til en opptatt økt** (§7.6, §8): Stop-hooken leverer sendte pins når turen er ferdig, og agenten spør om den skal ta dem. Testet: daemon-tester, e2e med den ekte hook-prosessen, og en ekte økt (28.11).
+- [ ] Uavhengig gjennomgang av område, tråd, Stop-hook, `pek install` og utseende ([#1](https://github.com/egeiran/pek/issues/1))
+- [ ] SSE i stedet for polling ([#4](https://github.com/egeiran/pek/issues/4))
+
+**M3 – v2 → open source**
+- [ ] «Fiks nå»-knapp: daemon starter `claude -p "…"` i repoet for valgte pins (delvis dekket av «Ny økt i Terminal» i M2) ([#15](https://github.com/egeiran/pek/issues/15))
+- [ ] Verifiseringsloop: agenten åpner siden med egne browser-verktøy, legger ved etter-bilde på pinen ([#2](https://github.com/egeiran/pek/issues/2))
+- [ ] «Gjør som dette»: fang element (bilde + styles + HTML) fra *andres* sider som referanse på en pin ([#16](https://github.com/egeiran/pek/issues/16))
+- [ ] Stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17))
+- [ ] Adaptere for Svelte/Vue; valgfri dev-plugin for kildefil:linje hvis søk bommer ofte ([#18](https://github.com/egeiran/pek/issues/18))
+- [ ] Deling: lite script-tag på preview + enkel backend (f.eks. Supabase) → daemonen synker kundens pins ned i lokal kø ([#19](https://github.com/egeiran/pek/issues/19))
+- [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6)); samle arbeidet på `main` ([#7](https://github.com/egeiran/pek/issues/7))
+
+## 11. Agentens oppførsel (gjelder også verktøybeskrivelsene)
+
+- Fiks det pinen ber om; ikke refaktorer rundt.
+- Spør (`ask`) **bare** ved reell tvetydighet, eller når brukeren eksplisitt har bedt om det i chatten.
+- Sett `in_progress` når du starter, `fixed` med en kort `note` når du er ferdig.
+- Verifiser visuelt når du har browser-verktøy tilgjengelig; ellers si at det ikke er verifisert.
+
+## 12. Åpne spørsmål
+
+- ~~Navn på npm~~: trengs ikke før M3 (absolutte stier, §4.2). `pek` er tatt på npm, `@egeiran/pek` var ledig 27.11.
+- Skal pins slettes automatisk N dager etter `fixed`? ([#23](https://github.com/egeiran/pek/issues/23))
+- Flere dev-servere for samme repo (f.eks. web + storybook) – én kø eller to? ([#24](https://github.com/egeiran/pek/issues/24))
+- ~~**Flere Claude Code-økter i samme repo**~~ (løst i M2, §7.6 og §8): kø-pins nevnes bare og merkes aldri som levert; sendte pins går bare til sin økt.
+- **Ser `claude agents --json` økter fra VS Code og desktop-appen?** (S7) Hvis ikke, vises de i velgeren først når hooken har kjørt der («annen app»). ([#20](https://github.com/egeiran/pek/issues/20))
+- **Direkte tekstskriving (av som standard, §7.7) – kjente begrensninger fra fjerde gjennomgang:** tillatelseslisten ser
+  bare på nærmeste forelder og bokstavelige props: `<option><span>Pro</span></option>` (option-teksten er verdien),
+  ikon-ligaturer med beregnet `className` (`cn("material-symbols")`), en lokal `Link` som skygger for `next/link`, og
+  filer som ikke regnes som server (`opengraph-image.tsx`, react-email-maler, Next 16 `proxy.tsx`, `*.test.tsx`).
+  Og iboende for alle tekstendringer: kode som leser `textContent`, foreldre som leser `child.props.children`. ([#5](https://github.com/egeiran/pek/issues/5))
+- **Daemonen skriver nå kildefiler** (§7.7), ikke bare `.pek/`. Bare ved ett sikkert treff i en posisjon der teksten
+  vises, kodet for konteksten og sperret av en parser. Men et script på siden kan fortsatt *velge* hvilken vist streng som
+  endres (det styrer `oldText` og komponentnavnene), og kan endre teksten i redigeringsfeltet gjennom den åpne shadow
+  rooten (`execCommand`). Skaden er begrenset til tekst som vises, men det er en skriving i kildekoden. Lukket shadow
+  root ville tettet feltet; å velge streng kan bare begrenses (det gjør posisjonsreglene).
+- **Tekst som også er en nøkkel som ikke er en streng:** «brukes også i koden» ser bare streng-litteraler. Med
+  `const PRICES = { Pro: 99 }` og `PRICES[plan.name]` kan en ærlig omdøping av «Pro» i en `{ name: "Pro" }` bryte oppslaget
+  uten at Pek merker det. Toastens 5-sekunderskontroll fanger det ikke (teksten endres jo). Mulig løsning: tell også
+  identifikator-nøkler og `.Pro`-oppslag lik teksten. ([#5](https://github.com/egeiran/pek/issues/5))
+- **Daemonen kjører nå `claude`-CLI-en** (`claude agents --json` for velgeren, og `claude` i Terminal for nye økter). Daemonen selv gjør fortsatt ingen nettverkskall, men en Claude-økt gjør det, naturligvis. Er `claude agents` noen gang treg eller går på nett, kan velgeren falle tilbake på øktene hooken har sett.
+- **`execCommand` i et åpent utkast:** et script på siden kan fokusere tekstfeltet i et utkast du har åpent, og sette inn
+  tekst med `document.execCommand("insertText")`. Det gir en ekte `input`-hendelse, så teksten havner i kommentaren
+  (du ser den før du trykker Enter). En lukket shadow root (se over) ville stengt dette. ([#22](https://github.com/egeiran/pek/issues/22))
+- **Åpen Shadow DOM viser også økttitler og siste prompt:** et script på siden kan lese velgeren mens den er åpen: tittel, navn og de første 80 tegnene av det du sist skrev i hver Claude-økt i repoet. Det kan ikke styre den (bare ekte klikk og taster teller, testet i e2e). Siden er din egen dev-server, men tredjepartsscript på den (analyse, chat-widgets) ser det samme. Henger sammen med spørsmålet under. ([#22](https://github.com/egeiran/pek/issues/22))
+- **Lukket Shadow DOM?** Overlayet bruker WXT sin standard (åpen shadow root), så et script på siden kan *lese* overlayet: kommentarene på prikkene. Å *lage* pins krever ekte hendelser (§7.1). `mode: "closed"` ville stengt lesingen, men da når ikke Playwright inn, og e2e må skrives om. Avgjøres før M3 (deling). ([#22](https://github.com/egeiran/pek/issues/22))
+- **Levert, men aldri vist:** `/deliver` merker sendte pins som levert før hooken har skrevet dem ut. Svarer daemonen tregere enn hookens 400 ms, gir hooken opp, og pinen vises ikke. `list_pins` ser den fortsatt. Sjeldent, og gjelder nå bare sendte pins. ([#10](https://github.com/egeiran/pek/issues/10))
+- **Hook og MCP kan se ulike repoer:** hooken bruker `cwd` fra Claude Code (stdin), mens MCP-shimen bruker sin egen cwd ved oppstart. I et nøstet repo eller en submodul kan de være forskjellige, og da avviser `get_pin` en pin hooken nettopp leverte. Ikke observert. (Lenkede worktrees er håndtert: begge ser hovedrepoet.) ([#10](https://github.com/egeiran/pek/issues/10))
+- ~~Valgfri `<all_urls>` for skjermbilder~~: godkjenningsdialogen er testet manuelt 27.11 og virker; skjermbildene blir skarpe i 2×.
+- `~/.pek/config.json` med `origins` (M2) finnes allerede i daemonen, fordi e2e-testen bruker den for å skrive pins til et midlertidig repo.
+- **Pins på tekst som endrer seg** (en hero som bytter ord) finnes ikke igjen etter reload og havner i listen uten element:
+  re-ankringen stoler bevisst ikke på en selector når teksten er endret (§7.4). ([#8](https://github.com/egeiran/pek/issues/8))
+- **En sides egen widget kan legge seg over Pek** (sett på en ekte app, årsak ikke funnet; top layer?). Knappene er flyttet
+  til skinnen midt på høyre kant. ([#9](https://github.com/egeiran/pek/issues/9))
+- **Vekke en ledig økt** med Claude Codes kanaler (forhåndsversjon): utsatt 28.11, se §7.6. ([#11](https://github.com/egeiran/pek/issues/11))
+- **«Følger siden»** ser bare på `background-color`, ikke bilder og gradienter (§7.8). ([#12](https://github.com/egeiran/pek/issues/12))
+- **Spør agenten av seg selv** med `ask` når en pin er tvetydig? Testet bare når den ble bedt om det. ([#21](https://github.com/egeiran/pek/issues/21))
+- **Claude Code lar ikke en agent starte arbeid fra en hook** uten brukerens ja (auto mode stoppet det i en ekte økt
+  28.11). Stop-hooken ber derfor agenten spørre (§7.6). Gjelder trolig også kanaler.

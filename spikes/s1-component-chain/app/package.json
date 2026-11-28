@@ -1,0 +1,12 @@
+{
+  "name": "pek-spike-s1-fixture",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 3000"
+  },
+  "dependencies": {
+    "next": "15.5.29",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  }
+}

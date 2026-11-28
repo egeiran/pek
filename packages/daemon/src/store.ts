@@ -1,0 +1,431 @@
+// Pin storage in <repo>/.pek (plan §4.4). The files are the source of truth: every read goes
+// to disk, so deleting .pek/ or editing a pin file by hand never leaves stale state behind.
+// In memory we only keep which repos we know and which repo an id lives in.
+import {
+  Pin,
+  PIN_SCHEMA_VERSION,
+  summarizePin,
+  type PinCreate,
+  type PinMessage,
+  type PinStatus,
+  type PinUpdate,
+} from "@pek/shared";
+import { lstat, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { writeFileAtomic } from "./fs-util.js";
+import { ensureExcluded } from "./git.js";
+import { isValidPinId, newPinId } from "./ids.js";
+import { findRepoRoot } from "./repo-root.js";
+
+/** A session that has not prompted for this long is forgotten (it is told about the queue again). */
+const NOTIFIED_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Statuses the hook still delivers and QUEUE.md lists. */
+const ACTIVE: readonly PinStatus[] = ["open", "in_progress", "needs_input"];
+
+/** The user's messages after the agent's last one (all of them if the agent never asked). */
+export function repliesSinceAsked(pin: Pin): PinMessage[] {
+  const lastAsked = pin.thread.map((message) => message.from).lastIndexOf("agent");
+  return pin.thread.slice(lastAsked + 1).filter((message) => message.from === "user");
+}
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+export const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
+
+export class StoreError extends Error {
+  constructor(
+    readonly code: "not_found" | "bad_screenshot" | "bad_repo",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export class PinStore {
+  private repos = new Set<string>();
+  private idToRepo = new Map<string, string>();
+  private locks = new Map<string, Promise<unknown>>();
+  /** Queued pins each session has already been told about (in memory: a restart tells once more). */
+  private notified = new Map<string, { at: number; ids: Set<string> }>();
+
+  constructor(
+    private readonly home: string,
+    private readonly log: (line: string) => void = () => {},
+  ) {}
+
+  /** Loads the list of known repos (so GET /pins/:id works after a restart). */
+  async init(): Promise<void> {
+    try {
+      const raw = JSON.parse(await readFile(this.reposFile(), "utf8")) as unknown;
+      if (Array.isArray(raw)) {
+        for (const repo of raw) if (typeof repo === "string") this.repos.add(repo);
+      }
+    } catch {
+      // first start
+    }
+  }
+
+  /** Returns the canonical repo root if `path` is one, else null. */
+  canonicalRepo(path: string): string | null {
+    if (!path.startsWith("/")) return null;
+    const root = findRepoRoot(path);
+    return root === path ? root : null;
+  }
+
+  knownRepos(): string[] {
+    return [...this.repos];
+  }
+
+  async list(repo: string, filter: { statuses?: readonly PinStatus[]; delivered?: boolean } = {}): Promise<Pin[]> {
+    const dir = this.pinsDir(repo);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return [];
+    }
+    const pins: Pin[] = [];
+    if (!(await this.pekDirIsSafe(repo))) return [];
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      const pin = await this.readPin(repo, name.slice(0, -".json".length));
+      if (!pin) continue;
+      this.idToRepo.set(pin.id, repo);
+      if (filter.statuses && !filter.statuses.includes(pin.status)) continue;
+      if (filter.delivered !== undefined && pin.delivered !== filter.delivered) continue;
+      pins.push(pin);
+    }
+    return pins.sort((a, b) => a.number - b.number);
+  }
+
+  async get(id: string): Promise<Pin | null> {
+    if (!isValidPinId(id)) return null;
+    const repo = await this.repoOf(id);
+    if (!repo) return null;
+    const pin = (await this.pekDirIsSafe(repo)) ? await this.readPin(repo, id) : null;
+    if (!pin) this.idToRepo.delete(id);
+    return pin;
+  }
+
+  async create(repo: string, input: PinCreate): Promise<Pin> {
+    let png: Buffer | null = null;
+    if (input.screenshotPngBase64) {
+      png = Buffer.from(input.screenshotPngBase64, "base64");
+      if (!png.subarray(0, 8).equals(PNG_MAGIC)) throw new StoreError("bad_screenshot", "screenshot is not a PNG");
+      if (png.length > MAX_SCREENSHOT_BYTES) {
+        // The comment matters more than the picture: save the pin without it.
+        this.log(`skjermbildet er for stort (${png.length} byte), lagrer pinen uten`);
+        png = null;
+      }
+    }
+    return this.withLock(repo, async () => {
+      await this.assertPekDirSafe(repo);
+      await mkdir(this.pinsDir(repo), { recursive: true });
+      await this.ensureExcludedOnce(repo);
+      await this.registerRepo(repo);
+      const existing = await this.list(repo);
+      const number = existing.reduce((max, pin) => Math.max(max, pin.number), 0) + 1;
+      let id = newPinId();
+      while (existing.some((pin) => pin.id === id)) id = newPinId();
+      if (png) {
+        await mkdir(this.shotsDir(repo), { recursive: true });
+        await writeFileAtomic(this.shotFile(repo, id), png);
+      }
+      const now = new Date().toISOString();
+      const pin = Pin.parse({
+        schemaVersion: PIN_SCHEMA_VERSION,
+        id,
+        number,
+        repo,
+        comment: input.comment,
+        sendNow: input.sendNow,
+        status: "open",
+        delivered: false,
+        target: input.target,
+        page: input.page,
+        lazy: { ...input.lazy, hasScreenshot: png !== null },
+        references: input.references,
+        thread: [],
+        createdAt: now,
+        updatedAt: now,
+      });
+      await this.writePin(pin);
+      await this.writeQueue(repo);
+      this.log(`pin #${pin.number} (${pin.id}) i ${repo}: «${pin.comment}»`);
+      return pin;
+    });
+  }
+
+  async update(id: string, update: PinUpdate): Promise<Pin> {
+    return this.mutate(id, (pin) => {
+      const statusChanged = update.status !== undefined && update.status !== pin.status;
+      const next: Pin = { ...pin };
+      if (update.status !== undefined) next.status = update.status;
+      if (update.statusNote !== undefined) next.statusNote = update.statusNote;
+      // A note belongs to the status it was written for.
+      else if (statusChanged) delete next.statusNote;
+      if (update.delivered !== undefined) next.delivered = update.delivered;
+      return next;
+    });
+  }
+
+  async addMessage(id: string, message: Omit<PinMessage, "at">): Promise<Pin> {
+    return message.from === "agent" ? this.ask(id, message.text) : this.reply(id, message.text);
+  }
+
+  /** The agent asks on the pin (plan §7.10): the question goes in the thread and the dot says «venter på deg». */
+  async ask(id: string, question: string): Promise<Pin> {
+    return this.mutate(id, (pin) => ({
+      ...pin,
+      status: "needs_input",
+      thread: [...pin.thread, { from: "agent", text: question, at: new Date().toISOString() }],
+    }));
+  }
+
+  /**
+   * The user answers from the page. A pin that waited for the answer is back in play: open, not yet
+   * delivered, and aimed at the session that had it, whose hook brings the answer with the next
+   * prompt there (a session cannot be woken, plan §7.6). A queue pin is mentioned to sessions again.
+   */
+  async reply(id: string, text: string): Promise<Pin> {
+    const pin = await this.mutate(id, (current) => {
+      const thread = [...current.thread, { from: "user" as const, text, at: new Date().toISOString() }];
+      if (current.status !== "needs_input") return { ...current, thread };
+      const session = current.deliveredTo ?? current.deliverTo;
+      return { ...current, thread, status: "open", delivered: false, ...(session ? { deliverTo: session } : {}) };
+    });
+    for (const entry of this.notified.values()) entry.ids.delete(id);
+    return pin;
+  }
+
+  /** The user's messages since the agent's last one. Reading them counts as delivery, so the hook does not repeat them. */
+  async replies(id: string): Promise<{ pin: Pin; replies: PinMessage[] }> {
+    const pin = await this.get(id);
+    if (!pin) throw new StoreError("not_found", `pin ${id} not found`);
+    const replies = repliesSinceAsked(pin);
+    if (!replies.length || pin.delivered) return { pin, replies };
+    return { pin: await this.mutate(id, (current) => ({ ...current, delivered: true })), replies };
+  }
+
+  /**
+   * For the hook (plan §8). With a session id: returns, and marks delivered, the active pins sent to
+   * that session («Send til økt»), plus the queued pins (sent nowhere) this session has not been told
+   * about yet; those are only mentioned, never marked, so no session «eats» them. Without a session
+   * id (an old hook): every undelivered active pin, marked delivered, as in M1.
+   */
+  async deliver(repo: string, sessionId?: string, options: { sentOnly?: boolean } = {}): Promise<{ pins: Pin[]; waiting: Pin[] }> {
+    return this.withLock(repo, async () => {
+      await this.assertPekDirSafe(repo);
+      const pending = await this.list(repo, { statuses: ACTIVE, delivered: false });
+      const now = new Date().toISOString();
+      if (!sessionId) {
+        const pins = pending.filter((pin) => !pin.deliverTo).map((pin) => ({ ...pin, delivered: true, updatedAt: now }));
+        for (const pin of pins) await this.writePin(pin);
+        return { pins, waiting: [] };
+      }
+      const pins = pending
+        .filter((pin) => pin.deliverTo === sessionId)
+        .map((pin) => ({ ...pin, delivered: true, deliveredTo: sessionId, updatedAt: now }));
+      for (const pin of pins) await this.writePin(pin);
+      if (options.sentOnly) return { pins, waiting: [] };
+      const nowMs = Date.now();
+      for (const [id, entry] of this.notified) if (nowMs - entry.at > NOTIFIED_TTL_MS) this.notified.delete(id);
+      const told = this.notified.get(sessionId)?.ids ?? new Set<string>();
+      this.notified.set(sessionId, { at: nowMs, ids: told });
+      // in_progress means some agent already took it (via list_pins): not «waiting».
+      const waiting = pending.filter((pin) => !pin.deliverTo && pin.status !== "in_progress" && !told.has(pin.id));
+      for (const pin of waiting) told.add(pin.id);
+      return { pins, waiting };
+    });
+  }
+
+  /** «Send til økt»: only `sessionId`'s hook delivers the pin from now on (again, if it already had it). */
+  async sendTo(id: string, sessionId: string): Promise<Pin> {
+    return this.mutate(id, (pin) => {
+      const next: Pin = { ...pin, deliverTo: sessionId, delivered: false, sendNow: true };
+      delete next.deliveredTo;
+      return next;
+    });
+  }
+
+  /**
+   * Undo sendTo(id, sessionId) after a failed launch: put back how the pin was delivered before.
+   * Does nothing if the pin has been sent somewhere else in the meantime.
+   */
+  async restoreDelivery(id: string, sessionId: string, before: Pin): Promise<Pin> {
+    return this.mutate(id, (pin) => {
+      if (pin.deliverTo !== sessionId) return pin;
+      const next: Pin = { ...pin, delivered: before.delivered, sendNow: before.sendNow };
+      if (before.deliverTo) next.deliverTo = before.deliverTo;
+      else delete next.deliverTo;
+      if (before.deliveredTo) next.deliveredTo = before.deliveredTo;
+      else delete next.deliveredTo;
+      return next;
+    });
+  }
+
+  async screenshot(id: string): Promise<Buffer | null> {
+    const pin = await this.get(id);
+    if (!pin?.lazy.hasScreenshot) return null;
+    const path = this.shotFile(pin.repo, pin.id);
+    try {
+      // A committed shots/<id>.png -> ~/.ssh/id_rsa must not reach the agent as an "image".
+      if ((await lstat(path)).isSymbolicLink()) return null;
+      const png = await readFile(path);
+      return png.subarray(0, 8).equals(PNG_MAGIC) ? png : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ---- internals ----
+
+  private async mutate(id: string, change: (pin: Pin) => Pin): Promise<Pin> {
+    const repo = isValidPinId(id) ? await this.repoOf(id) : null;
+    if (!repo) throw new StoreError("not_found", `pin ${id} not found`);
+    return this.withLock(repo, async () => {
+      await this.assertPekDirSafe(repo);
+      const pin = await this.readPin(repo, id);
+      if (!pin) {
+        this.idToRepo.delete(id);
+        throw new StoreError("not_found", `pin ${id} not found`);
+      }
+      const next = Pin.parse({ ...change(pin), updatedAt: new Date().toISOString() });
+      await this.writePin(next);
+      await this.writeQueue(repo);
+      return next;
+    });
+  }
+
+  private async repoOf(id: string): Promise<string | null> {
+    const cached = this.idToRepo.get(id);
+    if (cached) return cached;
+    // Unknown id (e.g. after a restart): look for the file in every known repo.
+    for (const repo of this.repos) {
+      try {
+        await stat(this.pinFile(repo, id));
+        this.idToRepo.set(id, repo);
+        return repo;
+      } catch {
+        // not in this repo
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Reads <repo>/.pek/pins/<id>.json. Where a pin lives decides its `id` and `repo`, never
+   * the file's content: a committed or copied pin file must not steer later writes elsewhere
+   * (writePin builds its path from these two), and a moved repo keeps working.
+   */
+  private async readPin(repo: string, id: string): Promise<Pin | null> {
+    if (!isValidPinId(id)) return null;
+    const path = this.pinFile(repo, id);
+    const pin = await this.readPinFile(path);
+    if (!pin) return null;
+    if (pin.id !== id) {
+      this.log(`hopper over ${path}: id i filen (${JSON.stringify(pin.id).slice(0, 80)}) stemmer ikke med filnavnet`);
+      return null;
+    }
+    return pin.repo === repo ? pin : { ...pin, repo };
+  }
+
+  /** A symlinked .pek/ (or pins/, shots/) would send our writes outside the repo. */
+  private async pekDirIsSafe(repo: string): Promise<boolean> {
+    for (const dir of [join(repo, ".pek"), this.pinsDir(repo), this.shotsDir(repo)]) {
+      try {
+        if ((await lstat(dir)).isSymbolicLink()) {
+          this.log(`${dir} er en symlink, rører den ikke`);
+          return false;
+        }
+      } catch {
+        // does not exist yet
+      }
+    }
+    return true;
+  }
+
+  private async assertPekDirSafe(repo: string): Promise<void> {
+    if (!(await this.pekDirIsSafe(repo))) throw new StoreError("bad_repo", `${join(repo, ".pek")} (or a folder in it) is a symlink`);
+  }
+
+  private async readPinFile(path: string): Promise<Pin | null> {
+    let raw: string;
+    try {
+      raw = await readFile(path, "utf8");
+    } catch {
+      return null;
+    }
+    try {
+      const parsed = Pin.safeParse(JSON.parse(raw));
+      if (parsed.success) return parsed.data;
+      this.log(`hopper over ugyldig pin-fil ${path}: ${parsed.error.issues[0]?.message ?? "ukjent feil"}`);
+    } catch {
+      this.log(`hopper over ugyldig JSON i ${path}`);
+    }
+    return null;
+  }
+
+  private async writePin(pin: Pin): Promise<void> {
+    // Belt and braces: every pin here came from readPin (id and repo from its location) or create.
+    if (!isValidPinId(pin.id) || !pin.repo.startsWith("/")) throw new StoreError("bad_repo", `refusing to write pin ${JSON.stringify(pin.id)}`);
+    await mkdir(this.pinsDir(pin.repo), { recursive: true });
+    await writeFileAtomic(this.pinFile(pin.repo, pin.id), `${JSON.stringify(pin, null, 2)}\n`);
+    this.idToRepo.set(pin.id, pin.repo);
+  }
+
+  /** Human-readable overview for other agents and for the user (plan §4.4). */
+  private async writeQueue(repo: string): Promise<void> {
+    const active = await this.list(repo, { statuses: ACTIVE });
+    const body = active.length ? active.map((pin) => `- ${summarizePin(pin)}`).join("\n") : "Ingen åpne pins.";
+    const text = `# Pek – åpne pins\n\n_Generert av pek-daemonen. Endringer her overskrives._\n\n${body}\n`;
+    await mkdir(join(repo, ".pek"), { recursive: true });
+    await writeFileAtomic(join(repo, ".pek", "QUEUE.md"), text);
+  }
+
+  private async registerRepo(repo: string): Promise<void> {
+    if (this.repos.has(repo)) return;
+    this.repos.add(repo);
+    await mkdir(this.home, { recursive: true, mode: 0o700 });
+    await writeFileAtomic(this.reposFile(), `${JSON.stringify([...this.repos], null, 2)}\n`);
+  }
+
+  private excluded = new Set<string>();
+  private async ensureExcludedOnce(repo: string): Promise<void> {
+    if (this.excluded.has(repo)) return;
+    try {
+      await ensureExcluded(repo);
+      this.excluded.add(repo);
+    } catch (error) {
+      this.log(`klarte ikke å legge .pek/ i info/exclude for ${repo}: ${String(error)}`);
+    }
+  }
+
+  /** Serialises writes per repo so pin numbers stay unique. */
+  private withLock<T>(repo: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.locks.get(repo) ?? Promise.resolve();
+    const result = previous.then(task, task);
+    const tail = result.catch(() => {});
+    this.locks.set(repo, tail);
+    void tail.then(() => {
+      if (this.locks.get(repo) === tail) this.locks.delete(repo);
+    });
+    return result;
+  }
+
+  private reposFile(): string {
+    return join(this.home, "repos.json");
+  }
+  private pinsDir(repo: string): string {
+    return join(repo, ".pek", "pins");
+  }
+  private shotsDir(repo: string): string {
+    return join(repo, ".pek", "shots");
+  }
+  private pinFile(repo: string, id: string): string {
+    return join(this.pinsDir(repo), `${id}.json`);
+  }
+  private shotFile(repo: string, id: string): string {
+    return join(this.shotsDir(repo), `${id}.png`);
+  }
+}

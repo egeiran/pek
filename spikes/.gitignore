@@ -1,0 +1,4 @@
+node_modules/
+.next/
+next-env.d.ts
+s4-mcp-cwd/starts.log

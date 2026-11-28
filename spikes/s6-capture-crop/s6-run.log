@@ -1,0 +1,34 @@
+
+A-target-native-dpr  → out/A-target-native-dpr.png
+  viewport 1200×759 CSS px (clientWidth 1200), devicePixelRatio 2, scrollY 870.5
+  capture 2400×1518 px, scale 2
+  OK  crop size: [496,296]
+  OK  border top-left pixel is red: [255,0,0]
+  OK  pixel just outside border is white: [255,255,255]
+  hairline R-channel across 0.5px line: [255, 255, 255, 255, 0, 255, 255, 255, 255] → 1 dark px
+  OK  devicePixelRatio is 2 (Retina, not emulated): 2
+  OK  capture width = innerWidth × dpr: 2400
+  OK  scrollY > 0: true
+  OK  hairline is exactly 1 device px: 1
+
+B-edge-clamped  → out/B-edge-clamped.png
+  viewport 1200×759 CSS px (clientWidth 1200), devicePixelRatio 2, scrollY 870.5
+  capture 2400×1518 px, scale 2
+  OK  crop size: [456,296]
+  OK  border top-left pixel is red: [255,0,0]
+  OK  pixel just outside border is white: [255,255,255]
+  hairline R-channel across 0.5px line: [255, 255, 255, 255, 255, 255, 255, 255, 255] → 0 dark px
+
+C-zoom-125  → out/C-zoom-125.png
+  viewport 960×607 CSS px (clientWidth 960), devicePixelRatio 2.5, scrollY 946.4000244140625
+  capture 2400×1518 px, scale 2.5
+  OK  crop size: [620,370]
+  OK  border top-left pixel is red: [255,0,0]
+  OK  pixel just outside border is white: [255,255,255]
+  hairline R-channel across 0.5px line: [255, 255, 255, 0, 255, 255, 255, 255, 255] → 1 dark px
+  OK  zoomed devicePixelRatio: 2.5
+  OK  measured scale tracks zoom (≈2.5): true
+
+D host_permissions for the page only (no <all_urls>, no activeTab): {"ok":false,"error":"Either the '<all_urls>' or 'activeTab' permission is required."}
+
+S6: GREEN

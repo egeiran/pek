@@ -1,0 +1,89 @@
+:root {
+  color-scheme: light dark;
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  --accent: #e5177e;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+}
+h1 {
+  margin: 0;
+  color: var(--accent);
+  font-size: 32px;
+}
+.lead {
+  margin-top: 4px;
+  opacity: 0.75;
+}
+section {
+  margin-top: 28px;
+}
+h2 {
+  font-size: 17px;
+}
+form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+}
+label {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+label.narrow {
+  flex: 0 0 100px;
+}
+input {
+  padding: 8px 10px;
+  border: 1px solid #9ca3af;
+  border-radius: 8px;
+  font: inherit;
+}
+button {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+}
+.status {
+  font-size: 14px;
+}
+.status--ok {
+  color: #16a34a;
+}
+.status--error {
+  color: #dc2626;
+}
+code,
+kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgb(127 127 127 / 0.15);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.9em;
+}
+
+label.choice {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  font-weight: 500;
+}

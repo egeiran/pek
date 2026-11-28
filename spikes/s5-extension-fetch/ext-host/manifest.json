@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Pek spike S5 – with host_permissions",
+  "version": "0.0.1",
+  "background": { "service_worker": "background.js" },
+  "host_permissions": ["http://127.0.0.1:4747/*"],
+  "content_scripts": [{ "matches": ["http://127.0.0.1:4749/*"], "js": ["content.js"] }]
+}

@@ -1,0 +1,31 @@
+{
+  "name": "@pek/daemon",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "pek": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.build.json && vitest run",
+    "dev": "tsc -p tsconfig.build.json && node --watch-path=dist dist/cli.js start",
+    "start": "node dist/cli.js start"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@pek/shared": "workspace:*",
+    "zod": "catalog:",
+    "@babel/parser": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "rolldown": "catalog:"
+  }
+}

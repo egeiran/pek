@@ -1,0 +1,922 @@
+// End-to-end test of the whole MVP loop, minus the real agent:
+//   Chrome (for Testing) + built extension → playground (Next 16) → daemon → hook → MCP client
+//   → status back in the browser.
+// Everything runs isolated: temp PEK_HOME, daemon on port 4791, pins in a temp git repo
+// (mapped with ~/.pek/config.json origins). Your ~/.pek, port 4747 and repos are untouched.
+//
+//   pnpm -r build && pnpm --filter extension build:e2e && pnpm --filter e2e e2e
+//   PEK_E2E_HEADED=1 …   to watch it
+//   PEK_E2E_KEEP=1 …     to keep the temp dirs
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { Pin } from "@pek/shared";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, type BrowserContext, type Locator, type Page, type Worker } from "playwright-core";
+import { findChrome } from "./chrome.ts";
+import { runningPlayground } from "./playground.ts";
+
+/** The two extension APIs the test calls inside the service worker. */
+declare const chrome: {
+  storage: { local: { set(items: Record<string, unknown>): Promise<void> } };
+  runtime: { reload(): void };
+};
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const CLI = join(ROOT, "packages/daemon/dist/cli.js");
+const EXT_GRANTED = join(ROOT, "packages/extension/.output/chrome-mv3-e2e");
+const EXT_PLAIN = join(ROOT, "packages/extension/.output/chrome-mv3");
+const PLAYGROUND = join(ROOT, "examples/playground");
+const DAEMON_PORT = 4791;
+const APP_PORT = Number(process.env.PEK_E2E_APP_PORT ?? 3100);
+// Reuse a playground dev server you already run (Next 16 allows only one per folder).
+const RUNNING = runningPlayground(PLAYGROUND);
+const APP = RUNNING ?? `http://localhost:${APP_PORT}`;
+const HEADED = process.env.PEK_E2E_HEADED === "1";
+const KEEP = process.env.PEK_E2E_KEEP === "1";
+
+// ---------- tiny harness ----------
+
+const results: { name: string; ok: boolean; ms: number; error?: string }[] = [];
+const cleanups: (() => unknown)[] = [];
+
+async function step(name: string, fn: () => Promise<void>): Promise<void> {
+  const started = performance.now();
+  try {
+    await fn();
+    results.push({ name, ok: true, ms: performance.now() - started });
+    console.log(`  ✓ ${name}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    results.push({ name, ok: false, ms: performance.now() - started, error: message });
+    console.log(`  ✗ ${name}\n      ${message.split("\n").join("\n      ")}`);
+    throw error;
+  }
+}
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+function assertEqual<T>(actual: T, expected: T, what: string): void {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a !== e) throw new Error(`${what}: expected ${e}, got ${a}`);
+}
+
+async function waitFor<T>(what: string, probe: () => Promise<T | null | undefined | false> | T | null | undefined | false, timeoutMs = 5000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last: unknown;
+  for (;;) {
+    try {
+      const value = await probe();
+      if (value) return value;
+    } catch (error) {
+      last = error;
+    }
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}${last ? ` (${String(last)})` : ""}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+function tempDir(prefix: string): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  if (!KEEP) cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function isUp(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
+    return response.status < 500;
+  } catch {
+    return false;
+  }
+}
+
+// ---------- fixtures ----------
+
+const home = tempDir("pek-e2e-home-");
+const repo = tempDir("pek-e2e-repo-");
+execFileSync("git", ["init", "-q", repo]);
+// The playground's source, so inline text edits (plan §7.7) find their text in the temp repo. The
+// page itself is still served from examples/playground, so it does not change (no HMR here).
+for (const part of ["app", "components"]) cpSync(join(ROOT, "examples/playground", part), join(repo, part), { recursive: true });
+execFileSync("git", ["-C", repo, "add", "-A"]);
+// Direct text edits are off by default (plan §7.7); the e2e turns them on to test that path.
+writeFileSync(join(home, "config.json"), JSON.stringify({ origins: { [APP]: repo }, textEdits: { write: true } }));
+// «Send til økt» without the user's real sessions or Terminal windows: a stub `claude` that only
+// answers `agents --json` (one idle session in the temp repo), and a stub opener that logs paths.
+const SESSION_A = "aaaaaaaa-1111-4111-8111-111111111111";
+const SESSION_B = "bbbbbbbb-2222-4222-8222-222222222222";
+const stubs = tempDir("pek-e2e-stubs-");
+const openedLog = join(stubs, "opened.log");
+writeFileSync(
+  join(stubs, "agents.json"),
+  JSON.stringify([{ sessionId: SESSION_A, cwd: repo, kind: "interactive", name: "e2e-økt", status: "idle", startedAt: Date.now() }]),
+);
+writeFileSync(join(stubs, "claude"), `#!/bin/sh\n[ "$1" = agents ] && exec cat '${join(stubs, "agents.json")}'\nexit 1\n`, { mode: 0o755 });
+writeFileSync(join(stubs, "open-terminal"), `#!/bin/sh\necho "$1" >> '${openedLog}'\n`, { mode: 0o755 });
+// A stand-in for ~/.claude with session A's transcript, so the picker shows its title and last
+// prompt without ever reading the user's real transcripts.
+const claudeHome = tempDir("pek-e2e-claude-");
+const transcriptDir = join(claudeHome, "projects", repo.replace(/[^a-zA-Z0-9]/g, "-"));
+mkdirSync(transcriptDir, { recursive: true });
+writeFileSync(
+  join(transcriptDir, `${SESSION_A}.jsonl`),
+  [
+    { type: "ai-title", aiTitle: "Rydder i forsiden", sessionId: SESSION_A },
+    { type: "last-prompt", lastPrompt: "gjør knappene\nlitt større", sessionId: SESSION_A },
+  ]
+    .map((entry) => `${JSON.stringify(entry)}\n`)
+    .join(""),
+);
+const env = {
+  ...process.env,
+  PEK_HOME: home,
+  PEK_PORT: String(DAEMON_PORT),
+  PEK_CLAUDE_BIN: join(stubs, "claude"),
+  PEK_TERMINAL_OPEN: join(stubs, "open-terminal"),
+  CLAUDE_CONFIG_DIR: claudeHome,
+};
+const shotsDir = join(tmpdir(), "pek-e2e-screens");
+mkdirSync(shotsDir, { recursive: true });
+let token = "";
+
+function pinsOnDisk(): Pin[] {
+  const dir = join(repo, ".pek", "pins");
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => JSON.parse(readFileSync(join(dir, name), "utf8")) as Pin)
+    .sort((a, b) => a.number - b.number);
+}
+
+/** Like Claude Code: with the session's id (every current Claude Code sends one). */
+function runHook(sessionId: string, event: "UserPromptSubmit" | "Stop" = "UserPromptSubmit"): string {
+  const input = JSON.stringify(
+    event === "Stop"
+      ? { session_id: sessionId, cwd: repo, hook_event_name: "Stop", stop_hook_active: false }
+      : { session_id: sessionId, cwd: repo, hook_event_name: "UserPromptSubmit", prompt: "fiks pinsene mine" },
+  );
+  const result = spawnSync(process.execPath, [CLI, "hook"], { env, input });
+  assertEqual(result.status, 0, "hook exit code");
+  return result.stdout.toString();
+}
+
+async function launch(extension: string): Promise<{ context: BrowserContext; worker: Worker; extensionId: string }> {
+  const profile = tempDir("pek-e2e-profile-");
+  const context = await chromium.launchPersistentContext(profile, {
+    executablePath: findChrome(),
+    headless: !HEADED,
+    acceptDownloads: true,
+    downloadsPath: tempDir("pek-e2e-downloads-"),
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 2,
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+  });
+  cleanups.push(() => context.close().catch(() => {}));
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  const extensionId = new URL(worker.url()).host;
+  await worker.evaluate(
+    async ([t, port]) => {
+      await chrome.storage.local.set({ "pek:settings": { token: t, port } });
+    },
+    [token, DAEMON_PORT] as const,
+  );
+  return { context, worker, extensionId };
+}
+
+async function openApp(context: BrowserContext, path = "/"): Promise<Page> {
+  const page = context.pages()[0] ?? (await context.newPage());
+  page.on("pageerror", (error) => console.log(`      [pageerror] ${error.message}`));
+  await page.goto(`${APP}${path}`, { waitUntil: "networkidle" });
+  await waitFor("React hydration", () =>
+    page.evaluate(() => [...document.querySelectorAll("body *")].some((el) => Object.keys(el).some((k) => k.startsWith("__reactFiber$")))),
+  15_000);
+  await page.locator("pek-overlay").waitFor({ state: "attached" });
+  return page;
+}
+
+async function center(page: Page, selector: string): Promise<{ x: number; y: number }> {
+  const box = await page.locator(selector).first().boundingBox();
+  assert(box, `no bounding box for ${selector}`);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** Hold ⌥, press at `from`, drag to `to`, release. */
+async function altDrag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
+  await page.keyboard.down("Alt");
+  await page.mouse.move(from.x, from.y, { steps: 2 });
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 10 });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+}
+
+/** Hold ⌥, move to the element, click, release ⌥. */
+async function altClick(page: Page, selector: string): Promise<void> {
+  const at = await center(page, selector);
+  await page.keyboard.down("Alt");
+  await page.mouse.move(at.x, at.y, { steps: 3 });
+  await page.mouse.click(at.x, at.y);
+  await page.keyboard.up("Alt");
+  await page.locator("pek-overlay .pek-popover textarea").waitFor();
+}
+
+const dot = (page: Page, number: number) => page.locator("pek-overlay .pek-dot", { hasText: new RegExp(`^${number}$`) });
+
+// ---------- the run ----------
+
+let daemon: ChildProcess | undefined;
+let playground: ChildProcess | undefined;
+
+async function main(): Promise<void> {
+  console.log(`Pek e2e – temp repo ${repo}`);
+
+  await step("preflight: daemon, extension builds and Chrome for Testing exist", async () => {
+    for (const path of [CLI, EXT_GRANTED, EXT_PLAIN]) {
+      assert(existsSync(path), `mangler ${path} – kjør \`pnpm -r build && pnpm --filter extension build:e2e\``);
+    }
+    findChrome();
+  });
+
+  await step("daemon starts on 127.0.0.1:4791 with a fresh token", async () => {
+    daemon = spawn(process.execPath, [CLI, "start"], { env, stdio: ["ignore", "ignore", "pipe"] });
+    cleanups.push(() => daemon?.kill("SIGTERM"));
+    token = await waitFor("token file", () => (existsSync(join(home, "token")) ? readFileSync(join(home, "token"), "utf8").trim() : null));
+    await waitFor("daemon /health", async () => (await fetch(`http://127.0.0.1:${DAEMON_PORT}/health`, { headers: { "x-pek-token": token } })).ok);
+  });
+
+  await step(`playground answers on ${APP}${RUNNING ? " (din kjørende dev-server)" : ""}`, async () => {
+    if (!(await isUp(APP))) {
+      assert(!RUNNING, `playground-låsen peker på ${RUNNING}, men den svarer ikke`);
+      playground = spawn("pnpm", ["exec", "next", "dev", "--port", String(APP_PORT)], { cwd: PLAYGROUND, stdio: "ignore", detached: true });
+      cleanups.push(() => {
+        if (playground?.pid) process.kill(-playground.pid, "SIGTERM");
+      });
+      await waitFor("next dev", () => isUp(APP), 90_000);
+    }
+  });
+
+  const { context, extensionId } = await launch(EXT_GRANTED);
+  let page: Page;
+
+  await step("options page shows the daemon as connected and screenshots as granted", async () => {
+    const options = await context.newPage();
+    await options.goto(`chrome-extension://${extensionId}/options.html`);
+    await waitFor("connection status", async () => (await options.getByTestId("connection").textContent())?.includes("Tilkoblet"));
+    await waitFor("screenshot status", async () => (await options.getByTestId("screenshots").textContent())?.includes("på"));
+    await options.close();
+  });
+
+  await step("⌥-hover shows an outline and the component label", async () => {
+    page = await openApp(context);
+    const at = await center(page, "nav a:has-text('Priser')");
+    await page.keyboard.down("Alt");
+    await page.mouse.move(at.x, at.y, { steps: 3 });
+    const label = await waitFor("hover label", async () => {
+      const text = await page.locator("pek-overlay .pek-label").textContent().catch(() => null);
+      return text?.startsWith("NavButton · ") ? text : null;
+    });
+    assert(label.includes("a."), `label ${label}`);
+    assert(await page.locator("pek-overlay .pek-outline").isVisible(), "outline not visible");
+    await page.keyboard.up("Alt");
+    await waitFor("outline gone after releasing ⌥", async () => !(await page.locator("pek-overlay .pek-outline").count()));
+  });
+
+  let downloads = 0;
+  await step("⌥-click on a link opens the popover without navigating or downloading", async () => {
+    page.on("download", () => downloads++);
+    await altClick(page, "nav a:has-text('Priser')");
+    await page.waitForTimeout(400);
+    assertEqual(new URL(page.url()).pathname, "/", "path after ⌥-click");
+    assertEqual(downloads, 0, "downloads");
+    const label = await page.locator("pek-overlay .pek-popover__label").textContent();
+    assert(label?.startsWith("NavButton · "), `popover label ${label}`);
+  });
+
+  await step("Enter saves pin #1 with chain, selector, text and a sharp screenshot", async () => {
+    await page.keyboard.type("gjør denne mindre og mer diskret");
+    await page.keyboard.press("Enter");
+    await waitFor("toast", async () => (await page.locator("pek-overlay .pek-toast").textContent())?.includes("Pin #1 lagret"));
+    await dot(page, 1).waitFor();
+    assertEqual(await dot(page, 1).getAttribute("data-status"), "open", "dot status");
+    await page.screenshot({ path: join(shotsDir, "1-pin-created.png") });
+
+    const [pin] = pinsOnDisk();
+    assert(pin, "no pin file in .pek/pins");
+    assertEqual(pin.comment, "gjør denne mindre og mer diskret", "comment");
+    assert(pin.target.kind === "element", "target kind");
+    assertEqual(pin.target.componentChain, ["RootLayout", "Header", "NavMenu", "NavButton"], "componentChain");
+    assertEqual(pin.target.text, "Priser", "text");
+    assertEqual(pin.target.tagName, "a", "tagName");
+    assertEqual(pin.page.route, "/", "route");
+    assertEqual(pin.page.viewport.dpr, 2, "dpr");
+    assertEqual(pin.repo, repo, "repo");
+    assertEqual(pin.sendNow, false, "sendNow");
+    assert(pin.lazy.computedStyles?.["font-size"], "computed styles missing");
+    assert(pin.lazy.outerHTML?.includes("Priser"), "outerHTML missing");
+    assertEqual(pin.lazy.hasScreenshot, true, "hasScreenshot");
+    const selectorHits = await page.evaluate((s) => document.querySelectorAll(s).length, pin.target.selector);
+    assertEqual(selectorHits, 1, `selector ${pin.target.selector} matches`);
+
+    const png = readFileSync(join(repo, ".pek", "shots", `${pin.id}.png`));
+    writeFileSync(join(shotsDir, "1-crop.png"), png);
+    const width = png.readUInt32BE(16);
+    const height = png.readUInt32BE(20);
+    // Headless Chrome captures at 1×, a real Retina window at 2× (S6). The crop measures the
+    // scale from the bitmap, so either way it must be element + 24px margin on each side.
+    // The margin is clamped to the viewport (the nav sits at the very top).
+    const { rect } = pin.target;
+    const { viewport } = pin.page;
+    const cssWidth = Math.min(viewport.width, rect.x + rect.width + 24) - Math.max(0, rect.x - 24);
+    const cssHeight = Math.min(viewport.height, rect.y + rect.height + 24) - Math.max(0, rect.y - 24);
+    const scale = Math.round(width / cssWidth);
+    console.log(`    capture scale ${scale}× (${width}×${height} px for ${cssWidth}×${cssHeight} CSS px)`);
+    assert(scale === 1 || scale === 2, `screenshot width ${width} fits neither 1× nor 2× of ${cssWidth}`);
+    assert(Math.abs(width - cssWidth * scale) <= 2 * scale, `screenshot width ${width}, expected ${cssWidth * scale} at ${scale}×`);
+    assert(Math.abs(height - cssHeight * scale) <= 2 * scale, `screenshot height ${height}, expected ${cssHeight * scale} at ${scale}×`);
+    assert(readFileSync(join(repo, ".git", "info", "exclude"), "utf8").includes(".pek/"), ".pek/ not excluded");
+  });
+
+  await step("⌥-click never reaches the page's own handlers (button stays unclicked)", async () => {
+    const button = "li[data-testid=product-kenya] button";
+    await altClick(page, button);
+    await page.keyboard.press("Escape");
+    await waitFor("popover closed", async () => !(await page.locator("pek-overlay .pek-popover").count()));
+    assertEqual(await page.locator(button).textContent(), "Legg i kurv", "button text");
+  });
+
+  await step("a page script cannot fake an ⌥-click + Enter to create a pin", async () => {
+    const before = pinsOnDisk().length;
+    await page.evaluate(() => {
+      const link = document.querySelector("nav a");
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+        link?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, altKey: true, button: 0 }));
+      }
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await page.waitForTimeout(500);
+    assertEqual(await page.locator("pek-overlay .pek-popover").count(), 0, "popovers after a synthetic ⌥-click");
+    assertEqual(pinsOnDisk().length, before, "pins on disk");
+  });
+
+  await step("a page script cannot type into a real draft and press Enter for the user", async () => {
+    const before = pinsOnDisk().length;
+    await altClick(page, "nav a:has-text('Hjem')");
+    await page.evaluate(() => {
+      const textarea = document.querySelector("pek-overlay")?.shadowRoot?.querySelector("textarea");
+      if (!textarea) throw new Error("no textarea in an open shadow root");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(textarea, "skrevet av siden");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true }));
+    });
+    await page.waitForTimeout(500);
+    assertEqual(pinsOnDisk().length, before, "pins on disk");
+    assertEqual(await page.locator("pek-overlay .pek-popover textarea").inputValue(), "", "text the page wrote is discarded");
+    await page.keyboard.press("Escape");
+    await waitFor("popover closed", async () => !(await page.locator("pek-overlay .pek-popover").count()));
+  });
+
+  await step("⌥-click while the page is still loading does not download the link", async () => {
+    // The overlay starts at document_idle; the alt-guard script covers the time before that.
+    const slow = createServer((req, res) => {
+      res.setHeader("content-type", "text/html");
+      if (req.url === "/target") return res.end("<p>target</p>");
+      res.write(`<!doctype html><title>slow</title><a id="slow" href="/target">lenke</a>${" ".repeat(2048)}`);
+      setTimeout(() => res.end("<p>ferdig</p>"), 4000);
+    });
+    await new Promise<void>((ready) => slow.listen(0, "127.0.0.1", ready));
+    cleanups.push(() => new Promise<void>((done) => slow.close(() => done())));
+    const tab = await context.newPage();
+    let tabDownloads = 0;
+    tab.on("download", () => tabDownloads++);
+    const loading = tab.goto(`http://127.0.0.1:${(slow.address() as AddressInfo).port}/`, { waitUntil: "load" });
+    await tab.waitForSelector("#slow");
+    assertEqual(await tab.locator("pek-overlay").count(), 0, "overlay before the page has loaded");
+    await tab.click("#slow", { modifiers: ["Alt"] });
+    await tab.waitForTimeout(800);
+    assertEqual(tabDownloads, 0, "downloads");
+    await loading.catch(() => {});
+    await tab.close();
+  });
+
+  await step("in a modal: Esc closes only the popover, keys stay out of the page; ⌘↵ sends to the suggested session", async () => {
+    await page.getByRole("button", { name: "Bestill nå" }).click();
+    const dialog = page.getByRole("dialog", { name: "Bestill kaffe" });
+    await dialog.waitFor();
+    await altClick(page, "[role=dialog] button:has-text('Send bestilling')");
+    await page.keyboard.type("x");
+    await page.keyboard.press("Escape");
+    await waitFor("popover closed", async () => !(await page.locator("pek-overlay .pek-popover").count()));
+    assert(await dialog.isVisible(), "modal closed by an Esc meant for the popover");
+    assertEqual(await page.locator("[role=dialog] input").inputValue(), "", "modal input value");
+
+    await altClick(page, "[role=dialog] button:has-text('Send bestilling')");
+    await page.keyboard.type("gjør knappen grønn");
+    await page.keyboard.press("Meta+Enter");
+    const options = page.locator("pek-overlay .pek-picker__option");
+    await waitFor("picker with the session and «Ny økt i Terminal»", async () => (await options.count()) === 2);
+    assert((await options.nth(0).textContent())?.includes("e2e-økt"), `first option: ${await options.nth(0).textContent()}`);
+    assertEqual(await options.nth(0).getAttribute("aria-selected"), "true", "suggested session selected");
+    assert((await options.nth(1).textContent())?.includes("Ny økt i Terminal"), "terminal option");
+    await page.screenshot({ path: join(shotsDir, "2-picker.png") });
+    await page.keyboard.press("Enter"); // would submit the modal's form if it leaked
+    await waitFor("toast", async () => (await page.locator("pek-overlay .pek-toast").textContent())?.includes("Pin #2 sendt til «Rydder i forsiden»"));
+    assert(await dialog.isVisible(), "modal closed after sending");
+    const pin = pinsOnDisk()[1];
+    assertEqual(pin?.sendNow, true, "pin #2 sendNow");
+    assertEqual(pin?.deliverTo, SESSION_A, "pin #2 deliverTo");
+    assert(pin?.target.kind === "element" && pin.target.componentChain.at(-1) === "Modal", `pin #2 chain ${JSON.stringify(pin?.target)}`);
+    await page.getByRole("button", { name: "Avbryt" }).click();
+    await dialog.waitFor({ state: "detached" });
+  });
+
+  await step("hook: the sent pin in full in its own session only; the queued one as one line, once per session", async () => {
+    const inB = runHook(SESSION_B);
+    assert(inB.startsWith("[Pek] 1 ny pin venter i køen for dette repoet (#1)."), `session B: ${inB}`);
+    assert(!inB.includes("gjør knappen grønn"), "session B got the pin sent to A");
+    assertEqual(runHook(SESSION_B), "", "second hook run in B");
+    const lines = runHook(SESSION_A).trimEnd().split("\n");
+    assertEqual(lines[0], "[Pek] Brukeren sendte 1 pin til denne økten fra nettleseren:", "heading in A");
+    assert(lines[1]?.startsWith("#2 «gjør knappen grønn» – Modal ("), `line 1 in A: ${lines[1]}`);
+    assert(lines.some((l) => l.startsWith("[Pek] 1 ny pin venter i køen")), "queue line in A");
+    assertEqual(runHook(SESSION_A), "", "second hook run in A");
+    assertEqual(pinsOnDisk()[0]?.delivered, false, "queued pin is never marked delivered");
+  });
+
+  const [pin1] = pinsOnDisk();
+  assert(pin1, "pin #1 missing");
+  const mcp = new Client({ name: "pek-e2e", version: "0.0.0" });
+  await step("MCP: list_pins, get_pin and get_screenshot from the repo's cwd", async () => {
+    await mcp.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp"], cwd: repo, env: { PATH: process.env.PATH ?? "", PEK_HOME: home, PEK_PORT: String(DAEMON_PORT) }, stderr: "ignore" }));
+    cleanups.push(() => mcp.close());
+    const list = (await mcp.callTool({ name: "list_pins", arguments: {} })) as { content: { text: string }[] };
+    assert(list.content[0]?.text.split("\n").length === 2, `list_pins: ${list.content[0]?.text}`);
+    const details = (await mcp.callTool({ name: "get_pin", arguments: { id: pin1.id } })) as { content: { text: string }[] };
+    assertEqual((JSON.parse(details.content[0]?.text ?? "{}") as Pin).id, pin1.id, "get_pin id");
+    const shot = (await mcp.callTool({ name: "get_screenshot", arguments: { id: pin1.id } })) as { content: { type: string; mimeType?: string }[] };
+    assertEqual(shot.content[0]?.type, "image", "get_screenshot type");
+  });
+
+  await step("set_status in_progress → fixed: amber dot, then hidden with a «fikset» toast; «Vis» shows it green with the note", async () => {
+    await mcp.callTool({ name: "set_status", arguments: { id: pin1.id, status: "in_progress" } });
+    await waitFor("amber dot", async () => (await dot(page, 1).getAttribute("data-status")) === "in_progress", 5000);
+    await mcp.callTool({ name: "set_status", arguments: { id: pin1.id, status: "fixed", note: "Mindre padding og lysere tekst" } });
+    const toast = page.locator("pek-overlay .pek-toast");
+    await waitFor("fixed toast", async () => (await toast.count()) > 0 && !!(await toast.textContent())?.includes("Pin #1 er fikset: Mindre padding"), 5000);
+    assertEqual(await dot(page, 1).count(), 0, "a fixed pin's dot is hidden");
+    await toast.locator(".pek-toast__action", { hasText: "Vis" }).click();
+    await waitFor("green dot", async () => (await dot(page, 1).getAttribute("data-status")) === "fixed", 5000);
+    assertEqual(await page.locator("pek-overlay [data-testid=toggle-fixed]").getAttribute("aria-pressed"), "true", "fixed pins shown");
+    await dot(page, 1).click();
+    await waitFor("card note", async () => (await page.locator("pek-overlay .pek-card__note").textContent())?.includes("Mindre padding"));
+    await page.screenshot({ path: join(shotsDir, "3-fixed.png") });
+  });
+
+  await step("the look follows the options page right away: always dark glass, then back to following the page", async () => {
+    const layer = page.locator("pek-overlay .pek-layer");
+    assertEqual(await layer.getAttribute("data-theme"), "auto", "default look");
+    assertEqual(await page.locator("pek-overlay .pek-card").getAttribute("data-surface"), "light", "card on the light header");
+    const options = await context.newPage();
+    await options.goto(`chrome-extension://${extensionId}/options.html`);
+    await options.getByLabel("Alltid mørkt glass med cyan").check();
+    await page.bringToFront();
+    await waitFor("dark look", async () => (await layer.getAttribute("data-theme")) === "dark");
+    await page.screenshot({ path: join(shotsDir, "3-fixed-dark.png") });
+    await options.getByLabel(/Følger siden/).check();
+    await options.close();
+    await waitFor("auto look", async () => (await layer.getAttribute("data-theme")) === "auto");
+  });
+
+  await step("a card and a draft never pile up: ⌥-click closes the card, a dot closes an empty draft, the last clicked is on top", async () => {
+    const card = page.locator("pek-overlay .pek-card");
+    const popover = page.locator("pek-overlay .pek-popover");
+    const z = (locator: Locator) => locator.evaluate((el) => Number(getComputedStyle(el).zIndex));
+    assertEqual(await card.count(), 1, "the card from the previous step");
+    await altClick(page, "h1");
+    await waitFor("card closed by the ⌥-click", async () => (await card.count()) === 0);
+    await dot(page, 1).click();
+    await waitFor("empty draft closed by the dot", async () => (await popover.count()) === 0 && (await card.count()) === 1);
+    // A draft with text is kept, but the card clicked after it goes on top, and back again.
+    await altClick(page, "h1");
+    await page.keyboard.type("halvferdig");
+    await dot(page, 1).click();
+    await waitFor("both open", async () => (await card.count()) === 1 && (await popover.count()) === 1);
+    assert((await z(card)) > (await z(popover)), "the card clicked last is on top");
+    await popover.locator("textarea").click();
+    assert((await z(popover)) > (await z(card)), "the draft clicked last is on top");
+    assertEqual(await popover.locator("textarea").inputValue(), "halvferdig", "typed text kept");
+    await page.keyboard.press("Escape");
+    await waitFor("draft cancelled", async () => (await popover.count()) === 0);
+  });
+
+  await step("«Fjern» hides a pin everywhere (fixed → verified), «Angre» brings it back", async () => {
+    const card = page.locator("pek-overlay .pek-card");
+    const toast = page.locator("pek-overlay .pek-toast");
+    assertEqual(await card.count(), 1, "the card from the previous step");
+    await card.locator("[data-testid=remove]").click();
+    await waitFor("removed toast", async () => (await toast.count()) > 0 && !!(await toast.textContent())?.includes("Pin #1 fjernet"));
+    assertEqual(await dot(page, 1).count(), 0, "dot gone");
+    assertEqual(await page.locator("pek-overlay [data-testid=toggle-fixed]").count(), 0, "no fixed pins left to show");
+    assertEqual(pinsOnDisk()[0]?.status, "verified", "pin #1 status on disk");
+    await toast.locator(".pek-toast__action", { hasText: "Angre" }).click();
+    await waitFor("dot back", async () => (await dot(page, 1).getAttribute("data-status")) === "fixed");
+    assertEqual(pinsOnDisk()[0]?.status, "fixed", "pin #1 status restored");
+  });
+
+  await step("dot card → Send til økt → new Terminal session, Tab picks the permissions, pre-targeted", async () => {
+    await altClick(page, "nav a:has-text('Hjem')"); // also closes the card from the previous step
+    await page.keyboard.type("lenken skal være fet");
+    await page.keyboard.press("Enter");
+    await waitFor("toast", async () => (await page.locator("pek-overlay .pek-toast").textContent())?.includes("Pin #3 lagret i køen"));
+    await dot(page, 3).click();
+    await page.locator("pek-overlay .pek-card [data-testid=send]").click();
+    const options = page.locator("pek-overlay .pek-picker__option");
+    // e2e-økt (from `claude agents`), session B (only seen by the hook: «annen app»), new Terminal.
+    await waitFor("picker", async () => (await options.count()) === 3);
+    assert((await options.nth(1).textContent())?.includes("annen app"), `hook-only session: ${await options.nth(1).textContent()}`);
+    // Session A reads as its transcript's title and last prompt, with Claude Code's name last.
+    assertEqual(await options.nth(0).locator(".pek-picker__name").textContent(), "Rydder i forsiden", "session title");
+    assertEqual(await options.nth(0).locator(".pek-picker__prompt").textContent(), "«gjør knappene litt større»", "last prompt");
+    assert((await options.nth(0).locator(".pek-picker__meta").textContent())?.endsWith("· e2e-økt"), "Claude's name in the meta line");
+    await page.screenshot({ path: join(shotsDir, "4-picker-from-card.png") });
+    await page.keyboard.press("ArrowUp"); // wraps to the last row
+    assertEqual(await options.nth(2).getAttribute("aria-selected"), "true", "terminal selected");
+    await page.keyboard.press("Tab");
+    assertEqual(await page.locator("pek-overlay [data-testid=permission-mode]").textContent(), "redigerer fritt", "permission label");
+    await page.keyboard.press("Enter");
+    await waitFor("toast", async () => (await page.locator("pek-overlay .pek-toast").textContent())?.includes("Pin #3: ny økt åpnes i Terminal (redigerer fritt)"));
+    const pin3 = pinsOnDisk()[2];
+    assert(pin3?.deliverTo, "pin #3 deliverTo");
+    const opened = readFileSync(openedLog, "utf8").trim().split("\n");
+    assertEqual(opened.length, 1, "Terminal opened once");
+    const script = readFileSync(opened[0] ?? "", "utf8");
+    for (const part of [`cd '${repo}'`, `--session-id '${pin3.deliverTo}'`, "--permission-mode 'acceptEdits'", `-n 'Pek #3'`, `(id: ${pin3.id})`]) {
+      assert(script.includes(part), `command file lacks ${part}:\n${script}`);
+    }
+    assert(runHook(pin3.deliverTo).includes("#3 «lenken skal være fet»"), "the new session's hook delivers pin #3");
+  });
+
+  await step("a held ⌘↵ does not confirm the picker, and a page script cannot drive it", async () => {
+    const terminalsBefore = readFileSync(openedLog, "utf8").trim().split("\n").length;
+    await altClick(page, "nav a:has-text('Kom i gang')");
+    await page.keyboard.type("knappen bør være rund");
+    await page.keyboard.down("Meta");
+    await page.keyboard.down("Enter");
+    const options = page.locator("pek-overlay .pek-picker__option");
+    await waitFor("picker", async () => (await options.count()) >= 2);
+    await page.keyboard.down("Enter"); // key repeat from holding ⌘↵
+    await page.keyboard.up("Enter");
+    await page.keyboard.up("Meta");
+    await page.waitForTimeout(500);
+    const pin4 = pinsOnDisk()[3];
+    assert(pin4 && !pin4.deliverTo, `held ⌘↵ sent pin #4: ${JSON.stringify(pin4?.deliverTo)}`);
+    assertEqual(await page.locator("pek-overlay .pek-picker").count(), 1, "picker still open");
+
+    await page.evaluate(() => {
+      const root = document.querySelector("pek-overlay")?.shadowRoot;
+      (root?.querySelector(".pek-picker__option[data-kind=terminal]") as HTMLElement | null)?.click();
+      root?.querySelector(".pek-picker")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true }));
+    });
+    await page.waitForTimeout(500);
+    assert(!pinsOnDisk()[3]?.deliverTo, "a page script sent pin #4");
+    assertEqual(readFileSync(openedLog, "utf8").trim().split("\n").length, terminalsBefore, "Terminal launches");
+    await page.keyboard.press("Escape");
+    await waitFor("toast", async () => (await page.locator("pek-overlay .pek-toast").textContent())?.includes("Pin #4 ligger i køen"));
+
+    // Nor can it open a pin's card, or the picker from it: not with a scripted click, and not by
+    // focusing «Send til økt …» and waiting for the user's next Enter (a trusted keyboard click).
+    const openDot = page.locator('pek-overlay .pek-dot[data-status="open"]').first();
+    await page.evaluate(() => (document.querySelector("pek-overlay")?.shadowRoot?.querySelector('.pek-dot[data-status="open"]') as HTMLElement | null)?.click());
+    await page.waitForTimeout(300);
+    assertEqual(await page.locator("pek-overlay .pek-card").count(), 0, "card opened by a page script");
+    await openDot.click();
+    await page.locator("pek-overlay .pek-card [data-testid=send]").waitFor();
+    await page.evaluate(() => (document.querySelector("pek-overlay")?.shadowRoot?.querySelector(".pek-card .pek-button") as HTMLElement | null)?.click());
+    await page.waitForTimeout(300);
+    assertEqual(await page.locator("pek-overlay .pek-picker").count(), 0, "picker opened by a page script");
+    await page.evaluate(() => (document.querySelector("pek-overlay")?.shadowRoot?.querySelector(".pek-card .pek-button") as HTMLElement | null)?.focus());
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    assertEqual(await page.locator("pek-overlay .pek-picker").count(), 0, "picker opened by an Enter on a button the page focused");
+  });
+
+  await step("the agent asks on a pin, the user answers on the page, and the session's Stop hook and get_replies bring the answer", async () => {
+    const before = pinsOnDisk()[2];
+    assert(before?.deliverTo, "pin #3 was sent to a session");
+    await mcp.callTool({ name: "ask", arguments: { id: before.id, question: "Fet som i bold, eller større?" } });
+    const toast = page.locator("pek-overlay .pek-toast");
+    await waitFor("question toast", async () => (await toast.count()) > 0 && !!(await toast.textContent())?.includes("#3: Fet som i bold, eller større?"), 5000);
+    assertEqual(await dot(page, 3).getAttribute("data-status"), "needs_input", "amber dot");
+    await toast.locator(".pek-toast__action", { hasText: "Svar" }).click();
+    const field = page.locator("pek-overlay .pek-card textarea[data-reply-pin]");
+    await field.waitFor();
+    assertEqual(
+      await page.evaluate(() => (document.querySelector("pek-overlay")?.shadowRoot?.activeElement as HTMLElement | null)?.dataset.replyPin ?? null),
+      before.id,
+      "the answer field has focus",
+    );
+    // A page script can neither type the answer nor press Enter for the user.
+    await page.evaluate(() => {
+      const el = document.querySelector("pek-overlay")?.shadowRoot?.querySelector("textarea[data-reply-pin]") as HTMLTextAreaElement | null;
+      if (!el) return;
+      el.value = "fra siden";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true }));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assertEqual(pinsOnDisk()[2]?.thread.length, 1, "no answer from a page script");
+    await field.fill("");
+    await field.focus();
+    await page.keyboard.type("Bold, ikke større");
+    await page.keyboard.press("Enter");
+    await waitFor("answer toast", async () => !!(await toast.textContent())?.includes("Svar sendt på #3. Venter agenten, får den det nå"));
+    const after = pinsOnDisk()[2];
+    assertEqual(after?.status, "open", "back in play");
+    assertEqual(after?.thread.at(-1)?.text, "Bold, ikke større", "the answer in the thread");
+    assertEqual(after?.deliverTo, before.deliverTo, "aimed at the same session");
+    // The session is busy: its Stop hook continues the turn with the answer (no typing needed).
+    const stopped = JSON.parse(runHook(before.deliverTo, "Stop")) as { decision?: string; reason?: string };
+    assertEqual(stopped.decision, "block", "Stop hook continues the turn");
+    assert(
+      stopped.reason?.includes("Brukeren svarte i nettleseren på spørsmålet på #3") && stopped.reason.includes("brukeren svarte: «Bold, ikke større»"),
+      `Stop hook: ${JSON.stringify(stopped)}`,
+    );
+    assertEqual(runHook(before.deliverTo, "Stop"), "", "once");
+    const replies = (await mcp.callTool({ name: "get_replies", arguments: { id: before.id } })) as { content: { text?: string }[] };
+    assertEqual(replies.content[0]?.text, "Brukeren svarte på #3: «Bold, ikke større»", "get_replies");
+    assertEqual(await page.locator("pek-overlay .pek-card__meta").textContent(), "i kø hos «Pek #3»", "the card names the session, not its id");
+    await page.screenshot({ path: join(shotsDir, "8-thread.png") });
+  });
+
+  await step("⌥ + double-click edits a text in place: written to the source, «Angre» restores it byte for byte", async () => {
+    const file = join(repo, "components/ProductList.tsx");
+    const original = readFileSync(file, "utf8");
+    const at = await center(page, "h2:has-text('Ukas bønner')");
+    await page.keyboard.down("Alt");
+    await page.mouse.move(at.x, at.y, { steps: 3 });
+    await page.mouse.dblclick(at.x, at.y);
+    await page.keyboard.up("Alt");
+    const input = page.locator("pek-overlay .pek-inline textarea");
+    await input.waitFor();
+    assertEqual(await input.inputValue(), "Ukas bønner", "prefilled text");
+    await page.keyboard.type("Denne ukens bønner"); // replaces the selected text
+    await page.screenshot({ path: join(shotsDir, "5-inline-edit.png") });
+    await page.keyboard.press("Enter");
+    const toast = page.locator("pek-overlay .pek-toast");
+    await waitFor("toast", async () => (await toast.textContent())?.includes("Endret i components/ProductList.tsx:"));
+    assert(readFileSync(file, "utf8").includes(">Denne ukens bønner<"), "source not changed");
+    assertEqual(readFileSync(file, "utf8").replace(">Denne ukens bønner<", ">Ukas bønner<"), original, "only the text changed");
+    await page.locator("pek-overlay .pek-toast__action").click();
+    await waitFor("undo toast", async () => (await toast.textContent())?.includes("Angret i components/ProductList.tsx:"));
+    assertEqual(readFileSync(file, "utf8"), original, "file after undo");
+    await page.waitForTimeout(5500); // the HMR watch must stay quiet after an undo
+    assert(!(await toast.textContent().catch(() => ""))?.includes("viser det ikke"), "watch warned after undo");
+  });
+
+  await step("an edit that would need markup becomes a pin from → to, and nothing is written", async () => {
+    const file = join(repo, "components/ProductList.tsx");
+    const original = readFileSync(file, "utf8");
+    await altClick(page, "h2:has-text('Ukas bønner')");
+    await page.locator("pek-overlay .pek-popover__edit").click(); // «Rediger teksten» in the popover
+    await page.locator("pek-overlay .pek-inline textarea").waitFor();
+    await page.keyboard.type("<b>Ukas</b> bønner");
+    await page.keyboard.press("Enter");
+    const notice = page.locator("pek-overlay .pek-popover__notice");
+    await notice.waitFor();
+    assert((await notice.textContent())?.includes("{ } < >"), `notice: ${await notice.textContent()}`);
+    assertEqual(await page.locator("pek-overlay .pek-popover textarea").inputValue(), "Endre teksten «Ukas bønner» til «<b>Ukas</b> bønner»", "fallback comment");
+    assertEqual(readFileSync(file, "utf8"), original, "nothing written");
+    await page.keyboard.press("Escape");
+  });
+
+  await step("⌥ + drag pins an area: from text or a link the page neither selects nor navigates; the pin knows its component and text", async () => {
+    const popover = page.locator("pek-overlay .pek-popover");
+    const card2 = await page.locator("li[data-testid=product-colombia], li:has(h3:has-text('Colombia Huila'))").first().boundingBox();
+    const card3 = await page.locator("li:has(h3:has-text('Kenya Nyeri'))").first().boundingBox();
+    const heading2 = await center(page, "h3:has-text('Colombia Huila')");
+    assert(card2 && card3, "product cards");
+    // From inside the text of card 2 to past the corner of card 3.
+    await altDrag(page, heading2, { x: card3.x + card3.width + 10, y: card3.y + card3.height + 10 });
+    await popover.waitFor();
+    const label = (await page.locator("pek-overlay .pek-popover__label").textContent()) ?? "";
+    assert(/^Område \d+×\d+ · /.test(label), `area label: ${label}`);
+    assertEqual(await page.evaluate(() => getSelection()?.toString() ?? ""), "", "no text selected by the drag");
+    assert((await page.locator("pek-overlay .pek-area--active").count()) === 1, "the area stays marked while writing");
+    await page.keyboard.type("for mye luft mellom kortene");
+    await page.screenshot({ path: join(shotsDir, "6-area.png") });
+    const before = pinsOnDisk().length;
+    await page.keyboard.press("Enter");
+    await waitFor("area pin", async () => pinsOnDisk().length === before + 1);
+    const area = pinsOnDisk().at(-1);
+    assert(area?.target.kind === "area" && !area.target.wholePage, `area target: ${JSON.stringify(area?.target)}`);
+    if (area?.target.kind === "area") {
+      assert(area.target.container?.componentChain.includes("ProductList"), `container chain: ${JSON.stringify(area.target.container)}`);
+      assert(area.target.text?.includes("Solbær, grapefrukt") && area.target.text.includes("199 kr"), `area text: ${area.target.text}`);
+      assert(area.target.elementsInside.length >= 1, "elements inside");
+      assertEqual(area.lazy.hasScreenshot, true, "area screenshot");
+      cpSync(join(repo, ".pek", "shots", `${area.id}.png`), join(shotsDir, "6-area-pin.png"));
+    }
+    await waitFor("area dot", async () => (await dot(page, area?.number ?? 0).count()) === 1);
+    // A jittery ⌥-click (3 px) is still a click on the element, not an area.
+    const kenya = await center(page, "h3:has-text('Kenya Nyeri')");
+    await page.keyboard.down("Alt");
+    await page.mouse.move(kenya.x, kenya.y);
+    await page.mouse.down();
+    await page.mouse.move(kenya.x + 3, kenya.y + 1);
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await popover.waitFor();
+    assert(!(await page.locator("pek-overlay .pek-popover__label").textContent())?.startsWith("Område"), "jitter stays a click");
+    await page.keyboard.press("Escape");
+    // «Følger siden»: a popover for something on a dark surface (the indigo button) is dark glass.
+    await altClick(page, "nav a:has-text('Kom i gang')");
+    assertEqual(await popover.getAttribute("data-surface"), "dark", "dark glass on a dark button");
+    await page.keyboard.type("mørk flate");
+    await page.waitForTimeout(400); // past the entrance animation
+    await page.screenshot({ path: join(shotsDir, "6-dark-surface.png") });
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await waitFor("popover closed", async () => (await popover.count()) === 0);
+    // Started on a link: no navigation, no download.
+    const url = page.url();
+    const priser = await center(page, "nav a:has-text('Priser')");
+    await altDrag(page, priser, { x: priser.x - 180, y: priser.y + 120 });
+    await popover.waitFor();
+    assertEqual(page.url(), url, "the drag did not follow the link");
+    await page.keyboard.press("Escape");
+    await waitFor("popover closed", async () => (await popover.count()) === 0);
+    // A page script cannot fake the gesture.
+    await page.evaluate(() => {
+      const opts = { bubbles: true, altKey: true, button: 0, buttons: 1, clientX: 300, clientY: 700 };
+      document.body.dispatchEvent(new PointerEvent("pointerdown", opts));
+      document.body.dispatchEvent(new MouseEvent("mousemove", { ...opts, clientX: 700, clientY: 900 }));
+      document.body.dispatchEvent(new PointerEvent("pointerup", { ...opts, clientX: 700, clientY: 900 }));
+      document.body.dispatchEvent(new MouseEvent("click", { ...opts, clientX: 700, clientY: 900 }));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assertEqual(await popover.count(), 0, "no draft from a synthetic drag");
+  });
+
+  await step("«hele siden»: ⌥ shows the rail, its button pins the whole page, the pin lives on the rail", async () => {
+    await page.keyboard.down("Alt");
+    const button = page.locator("pek-overlay [data-testid=page-pin]");
+    await button.waitFor();
+    await button.click();
+    await page.keyboard.up("Alt");
+    const label = page.locator("pek-overlay .pek-popover__label");
+    await label.waitFor();
+    assert((await label.textContent())?.startsWith("Hele siden · /"), `page label: ${await label.textContent()}`);
+    assertEqual(await page.locator("pek-overlay .pek-outline--page").count(), 1, "viewport frame");
+    await page.keyboard.type("for mange farger på siden");
+    await page.screenshot({ path: join(shotsDir, "7-page.png") });
+    const before = pinsOnDisk().length;
+    await page.keyboard.press("Enter");
+    await waitFor("page pin", async () => pinsOnDisk().length === before + 1);
+    const pagePin = pinsOnDisk().at(-1);
+    assert(pagePin?.target.kind === "area" && pagePin.target.wholePage === true, `page target: ${JSON.stringify(pagePin?.target)}`);
+    assertEqual(pagePin?.lazy.hasScreenshot, true, "page screenshot");
+    const list = page.locator("pek-overlay [data-testid=page-pins]");
+    await list.click();
+    await page.locator("pek-overlay .pek-loose__list li", { hasText: "for mange farger" }).waitFor();
+    await list.click();
+  });
+
+  await step("after reload the dots are re-anchored, a pin without an element can be removed; on /pricing they are hidden", async () => {
+    await page.reload({ waitUntil: "networkidle" });
+    await dot(page, 3).waitFor({ timeout: 8000 }); // open, on the «Hjem» link
+    const areaPin = pinsOnDisk().find((pin) => pin.target.kind === "area" && !pin.target.wholePage);
+    await dot(page, areaPin?.number ?? 0).waitFor({ timeout: 3000 }); // the area, found again through its container
+    assertEqual(await dot(page, 1).count(), 0, "the fixed pin is hidden again after a reload");
+    await page.locator('pek-overlay [data-testid=toggle-fixed][aria-label="Vis 1 fiksede pins"]').click();
+    await dot(page, 1).waitFor({ timeout: 3000 });
+    assertEqual(await dot(page, 1).getAttribute("data-status"), "fixed", "status after reload");
+    // Pin #2 (in the closed modal) has no element: it can still be removed from the list, and restored.
+    const loosePill = page.locator("pek-overlay [data-testid=loose]");
+    await loosePill.click();
+    await page.locator("pek-overlay .pek-loose__list li", { hasText: "#2" }).locator("[data-testid=remove]").click();
+    await waitFor("loose pin removed", async () => (await loosePill.count()) === 0);
+    assertEqual(pinsOnDisk()[1]?.status, "wontfix", "pin #2 status on disk");
+    await page.locator("pek-overlay .pek-toast__action", { hasText: "Angre" }).click();
+    await waitFor("loose pin back", async () => (await loosePill.count()) === 1);
+    await page.locator("nav a:has-text('Priser')").click();
+    await page.waitForURL(`${APP}/pricing`);
+    await waitFor("dots hidden on /pricing", async () => (await page.locator("pek-overlay .pek-dot").count()) === 0, 3000);
+  });
+
+  await context.close();
+
+  // Tabs that were open before install/update (plan §7.1). Playwright's --load-extension cannot
+  // install later, and runtime.reload() unloads such an extension, so this part drives a plain
+  // Chrome over CDP: open the tab first, then Extensions.loadUnpacked (needs
+  // --enable-unsafe-extension-debugging). It uses the normal build: no screenshot permission.
+  const chromeProcess = spawn(
+    findChrome(),
+    [
+      ...(HEADED ? [] : ["--headless=new"]),
+      "--remote-debugging-port=0",
+      "--enable-unsafe-extension-debugging",
+      `--user-data-dir=${tempDir("pek-e2e-profile-")}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "about:blank",
+    ],
+    { stdio: ["ignore", "ignore", "pipe"] },
+  );
+  cleanups.push(() => chromeProcess.kill());
+  const wsUrl = await new Promise<string>((resolveUrl, reject) => {
+    const timer = setTimeout(() => reject(new Error("Chrome printed no DevTools URL")), 15_000);
+    chromeProcess.stderr?.on("data", (chunk: Buffer) => {
+      const match = chunk.toString().match(/ws:\/\/\S+/);
+      if (match) {
+        clearTimeout(timer);
+        resolveUrl(match[0]);
+      }
+    });
+  });
+  const browser = await chromium.connectOverCDP(wsUrl);
+  cleanups.push(() => browser.close().catch(() => {}));
+  const cdpContext = browser.contexts()[0];
+  assert(cdpContext, "no default context");
+  const cdp = await browser.newBrowserCDPSession();
+  const install = async () => ((await cdp.send("Extensions.loadUnpacked" as never, { path: EXT_PLAIN } as never)) as { id: string }).id;
+  let openTab: Page | undefined;
+
+  async function saveInOpenTab(comment: string): Promise<Pin> {
+    assert(openTab, "no open tab");
+    const tab = openTab;
+    const before = pinsOnDisk().length;
+    await altClick(tab, "nav a:has-text('Hjem')");
+    assertEqual(new URL(tab.url()).pathname, "/", "path after ⌥-click on a link");
+    await tab.keyboard.type(comment);
+    await tab.keyboard.press("Enter");
+    await waitFor(`toast for «${comment}»`, async () => (await tab.locator("pek-overlay .pek-toast").textContent({ timeout: 300 }))?.includes("lagret"), 5000).catch(
+      async (error: unknown) => {
+        const popoverError = await tab.locator("pek-overlay .pek-popover__error").textContent({ timeout: 500 }).catch(() => null);
+        throw new Error(`${String(error)}; popover error: ${popoverError}`);
+      },
+    );
+    assertEqual(pinsOnDisk().length, before + 1, "pins on disk");
+    const pin = pinsOnDisk().at(-1);
+    assert(pin, "no pin");
+    return pin;
+  }
+
+  await step("a tab opened before install gets the overlay right away; token via the options form", async () => {
+    const tab = cdpContext.pages()[0] ?? (await cdpContext.newPage());
+    openTab = tab;
+    let tabDownloads = 0;
+    tab.on("download", () => tabDownloads++);
+    await tab.goto(`${APP}/`, { waitUntil: "networkidle" });
+    assertEqual(await tab.locator("pek-overlay").count(), 0, "overlay before install");
+    const extensionId = await install();
+    await waitFor("overlay injected into the open tab", async () => (await tab.locator("pek-overlay").count()) === 1, 8000);
+
+    const options = await cdpContext.newPage();
+    await options.goto(`chrome-extension://${extensionId}/options.html`);
+    await options.locator("input[name=token]").fill(token);
+    await options.locator("input[name=port]").fill(String(DAEMON_PORT));
+    await options.getByRole("button", { name: "Lagre og test" }).click();
+    await waitFor("connected", async () => (await options.getByTestId("connection").textContent())?.includes("Tilkoblet"));
+    assert((await options.getByTestId("screenshots").textContent())?.includes("av"), "screenshots should be off by default");
+    await options.close();
+
+    const pin = await saveInOpenTab("lagt inn før installasjon");
+    assertEqual(pin.lazy.hasScreenshot, false, "hasScreenshot without the permission");
+    assertEqual(tabDownloads, 0, "downloads");
+  });
+
+  await step("after an extension update the same tab still works (orphaned script replaced)", async () => {
+    assert(openTab, "no open tab");
+    await install(); // same path = update
+    await openTab.waitForTimeout(1500);
+    assertEqual(await openTab.locator("pek-overlay").count(), 1, "hosts after update");
+    const pin = await saveInOpenTab("etter oppdatering");
+    assert(pin.target.kind === "element" && pin.target.componentChain.at(-1) === "NavButton", `chain ${JSON.stringify(pin.target)}`);
+  });
+}
+
+let failed = false;
+try {
+  await main();
+} catch {
+  failed = true;
+} finally {
+  for (const cleanup of cleanups.reverse()) {
+    try {
+      await cleanup();
+    } catch {
+      // best effort
+    }
+  }
+}
+const passed = results.filter((r) => r.ok).length;
+console.log(`\n${failed ? "✗" : "✓"} ${passed}/${results.length} steg grønne. Skjermbilder: ${shotsDir}${KEEP ? `\n  Repo beholdt: ${repo}` : ""}`);
+process.exit(failed ? 1 : 0);

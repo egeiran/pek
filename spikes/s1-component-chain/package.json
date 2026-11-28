@@ -1,0 +1,7 @@
+{
+  "name": "pek-spike-s1",
+  "private": true,
+  "type": "module",
+  "scripts": { "run": "node run.mjs" },
+  "devDependencies": { "playwright-core": "1.65.1" }
+}

@@ -1,0 +1,159 @@
+// Spawns the built `pek mcp` like Claude Code does (stdio, cwd = project) and talks to it
+// with the official MCP client.
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Pin } from "@pek/shared";
+import { execFileSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanupAll, fakeResolver, ORIGIN, pinCreate, startDaemon, tempDir, tempRepo, TINY_PNG_BASE64, type TestDaemon } from "./helpers.js";
+
+const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+const clients: Client[] = [];
+
+afterEach(async () => {
+  while (clients.length) await clients.pop()?.close();
+  await cleanupAll();
+});
+
+async function connect(cwd: string, env: Record<string, string>): Promise<Client> {
+  const transport = new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp"], cwd, env: { PATH: process.env.PATH ?? "", ...env }, stderr: "pipe" });
+  const client = new Client({ name: "pek-test", version: "0.0.0" });
+  await client.connect(transport);
+  clients.push(client);
+  return client;
+}
+
+async function createPin(daemon: TestDaemon, overrides: Record<string, unknown> = {}): Promise<Pin> {
+  const response = await fetch(`${daemon.url}/pins`, { method: "POST", headers: daemon.headers(), body: JSON.stringify(pinCreate(overrides)) });
+  return Pin.parse(await response.json());
+}
+
+type ToolResult = { content: { type: string; text?: string; data?: string; mimeType?: string }[]; isError?: boolean };
+const call = async (client: Client, name: string, args: Record<string, unknown> = {}) => (await client.callTool({ name, arguments: args })) as ToolResult;
+
+describe("pek mcp", () => {
+  it("ask puts a question on the pin; get_replies waits for the answer from the page", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const pin = await createPin(daemon);
+    const client = await connect(repo, daemon.env());
+    const asked = await call(client, "ask", { id: pin.id, question: "Tallet eller hele kortet?" });
+    expect(asked.content[0]?.text).toContain(`Spørsmålet står på pin #${pin.number}`);
+    expect((await call(client, "get_replies", { id: pin.id })).content[0]?.text).toBe(`Ingen svar på #${pin.number} ennå.`);
+    setTimeout(() => {
+      void fetch(`${daemon.url}/pins/${pin.id}/messages`, { method: "POST", headers: daemon.headers(), body: JSON.stringify({ from: "user", text: "Hele\nkortet" }) });
+    }, 600);
+    const started = Date.now();
+    const answer = await call(client, "get_replies", { id: pin.id, wait_seconds: 10 });
+    expect(answer.content[0]?.text).toBe(`Brukeren svarte på #${pin.number}: «Hele kortet»`);
+    expect(Date.now() - started).toBeLessThan(5000);
+    const listed = await call(client, "list_pins");
+    expect(listed.content[0]?.text).toContain("brukeren svarte: «Hele kortet»");
+    expect((await call(client, "get_replies", { id: pin.id, wait_seconds: 99 })).isError).toBe(true); // over the 45 s cap
+  });
+
+  it("advertises the M1 tools and ask/get_replies with populated input schemas", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const client = await connect(repo, daemon.env());
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name).sort()).toEqual(["ask", "get_pin", "get_replies", "get_screenshot", "list_pins", "set_status"]);
+    const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+    expect(byName.get_pin?.inputSchema.required).toEqual(["id"]);
+    expect(Object.keys(byName.set_status?.inputSchema.properties ?? {})).toEqual(["id", "status", "note"]);
+    expect(JSON.stringify(byName.set_status?.inputSchema)).toContain("needs_input");
+    expect(byName.get_screenshot?.description).toContain("Only fetch the screenshot when");
+  });
+
+  it("lists, reads, screenshots and updates pins for the repo it was started in", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const pin = await createPin(daemon, { screenshotPngBase64: TINY_PNG_BASE64 });
+    const sub = join(repo, "apps", "web");
+    mkdirSync(sub, { recursive: true });
+    const client = await connect(sub, daemon.env());
+
+    const list = await call(client, "list_pins");
+    expect(list.isError).toBeFalsy();
+    expect(list.content[0]?.text).toBe(`#1 «gjør denne mindre og mer diskret» – NavButton (Header > NavMenu) – button.px-4 – / [open] (id: ${pin.id})`);
+
+    const details = await call(client, "get_pin", { id: pin.id });
+    expect(Pin.parse(JSON.parse(details.content[0]?.text ?? "")).id).toBe(pin.id);
+
+    const shot = await call(client, "get_screenshot", { id: pin.id });
+    expect(shot.content[0]).toEqual({ type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" });
+
+    const updated = await call(client, "set_status", { id: pin.id, status: "fixed", note: "Mindre padding" });
+    expect(updated.content[0]?.text).toContain("[fixed]");
+    const stored = Pin.parse(await (await fetch(`${daemon.url}/pins/${pin.id}`, { headers: daemon.headers() })).json());
+    expect(stored).toMatchObject({ status: "fixed", statusNote: "Mindre padding" });
+
+    expect((await call(client, "list_pins")).content[0]?.text).toContain("Ingen pins");
+    expect((await call(client, "list_pins", { status: ["fixed"] })).content[0]?.text).toContain("[fixed]");
+  });
+
+  it("returns readable tool errors instead of crashing", async () => {
+    const repo = tempRepo();
+    const other = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: other }) });
+    const foreign = await createPin(daemon);
+    const client = await connect(repo, daemon.env());
+
+    const wrongRepo = await call(client, "get_pin", { id: foreign.id });
+    expect(wrongRepo.isError).toBe(true);
+    expect(wrongRepo.content[0]?.text).toContain("annet repo");
+
+    const missing = await call(client, "get_pin", { id: "abcdefghij" });
+    expect(missing).toMatchObject({ isError: true });
+    expect(missing.content[0]?.text).toContain("Fant ingen pin");
+
+    const badStatus = await call(client, "set_status", { id: foreign.id, status: "done" });
+    expect(badStatus.isError).toBe(true);
+
+    const noShot = await call(client, "get_screenshot", { id: foreign.id });
+    expect(noShot.isError).toBe(true);
+  });
+
+  it("says the daemon is down when it is", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({}) });
+    await daemon.close();
+    const home = tempDir();
+    const client = await connect(repo, { PEK_HOME: daemon.home, PEK_PORT: String(daemon.port) });
+    const result = await call(client, "list_pins");
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("pek start");
+
+    const noToken = await connect(repo, { PEK_HOME: home, PEK_PORT: String(daemon.port) });
+    expect((await call(noToken, "list_pins")).content[0]?.text).toContain("token");
+  });
+
+  it("works from a linked worktree: sees and updates the main checkout's pins, still not other repos'", async () => {
+    const repo = tempRepo();
+    const other = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo, "http://localhost:4000": other }) });
+    const pin = await createPin(daemon);
+    const foreign = await createPin(daemon, { page: { ...pinCreate().page, url: "http://localhost:4000/", origin: "http://localhost:4000" } });
+    execFileSync("git", ["-C", repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]);
+    const worktree = join(tempDir("pek-wt-"), "wt");
+    execFileSync("git", ["-C", repo, "worktree", "add", "-q", worktree]);
+
+    const client = await connect(worktree, daemon.env());
+    expect((await call(client, "list_pins")).content[0]?.text).toContain(`(id: ${pin.id})`);
+    expect((await call(client, "set_status", { id: pin.id, status: "fixed", note: "ok" })).isError).toBeFalsy();
+    const refused = await call(client, "get_pin", { id: foreign.id });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]?.text).toContain("et annet repo");
+  });
+
+  it("explains when the session is not in a git repo", async () => {
+    const daemon = await startDaemon({ resolver: fakeResolver({}) });
+    const client = await connect(tempDir(), daemon.env());
+    const result = await call(client, "list_pins");
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("git-repo");
+  });
+});

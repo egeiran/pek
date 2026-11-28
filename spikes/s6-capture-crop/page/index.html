@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<title>S6 capture page</title>
+<style>
+  body { margin: 0; background: #ffffff; font-family: -apple-system, system-ui, sans-serif; height: 3000px; position: relative; }
+  .target {
+    position: absolute; width: 200px; height: 100px; box-sizing: border-box;
+    border: 1px solid #ff0000; background: #ffffff; color: #111; font-size: 11px; padding: 8px;
+  }
+  /* 0.5 CSS px = 1 device px at DPR 2: survives only if the crop keeps device resolution */
+  .hairline { position: absolute; left: 100px; top: 40px; width: 0; height: 50px; border-left: 0.5px solid #000; }
+  #target { top: 1200px; left: 300px; }   /* needs scrolling: tests non-zero scroll offset */
+  #edge   { top: 1200px; left: 4px; }      /* 4px from the left edge: margin must clamp */
+</style>
+</head>
+<body>
+  <div id="target" class="target">Liten tekst 11px – Pek S6 ✓<br>ÆØÅ æøå 0123456789<div class="hairline"></div></div>
+  <div id="edge" class="target">Kant-element (left: 4px)</div>
+</body>
+</html>

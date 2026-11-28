@@ -1,0 +1,19 @@
+import { defineConfig } from "wxt";
+import { DEV_MATCHES, SCREENSHOT_ORIGINS } from "./lib/settings";
+
+export default defineConfig({
+  modules: ["@wxt-dev/module-react"],
+  manifest: ({ mode }) => ({
+    name: "Pek",
+    description: "Pek på et element på localhost, skriv hva du vil, og la kodeagenten fikse det.",
+    permissions: ["storage", "scripting"],
+    // Local dev pages (overlay) and the daemon on 127.0.0.1 (S5: lets background skip CORS).
+    // `--mode e2e` (packages/e2e) pre-grants screenshots: automation cannot click Chrome's prompt.
+    host_permissions: mode === "e2e" ? [...DEV_MATCHES, ...SCREENSHOT_ORIGINS] : DEV_MATCHES,
+    optional_host_permissions: SCREENSHOT_ORIGINS,
+    action: { default_title: "Pek – innstillinger" },
+  }),
+  // WXT's dev server defaults to localhost:3000, the port the playground (and most dev apps) use.
+  // It can even bind [::1]:3000 next to an app on *:3000 and hijack `localhost:3000` in Chrome.
+  dev: { server: { port: 3737 } },
+});

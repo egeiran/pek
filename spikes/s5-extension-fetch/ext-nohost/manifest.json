@@ -1,0 +1,6 @@
+{
+  "manifest_version": 3,
+  "name": "Pek spike S5 – no host_permissions",
+  "version": "0.0.1",
+  "background": { "service_worker": "background.js" }
+}

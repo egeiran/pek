@@ -1,0 +1,6 @@
+{
+  "name": "pek-spike-s5",
+  "private": true,
+  "type": "module",
+  "devDependencies": { "playwright-core": "1.65.1" }
+}

@@ -1,0 +1,299 @@
+# Teste Pek
+
+Denne guiden tar deg gjennom en full manuell test, steg for steg. Alt kjører lokalt.
+Hva Pek er, og en kortere oppsettsguide: [`README.md`](README.md). Kjente feil og det som gjenstår: [issues](https://github.com/egeiran/pek/issues).
+Har du allerede satt opp M1, gå rett til **«Nytt i M2»** under. Ellers: start på §1 (ca. 20 minutter første gang).
+
+> Stiene under antar at repoet ligger i `~/dev/Prosjekter/pek`. Ligger det et annet sted, bytt ut den delen.
+> Bytter du Node-versjon med nvm, endres stien til `node`. Kjør da `pek uninstall` og `pek install` (eller `pek setup` og gjør det for hånd).
+
+## Nytt i M2: «Send til økt» (test dette nå)
+
+**Først (28.11): kjør `pek install` én gang.** Den legger til Stop-hooken ved siden av den du har. Da plukker en økt som
+jobber, opp pins du sender den, så snart den er ferdig med det den holder på med. `pek doctor` sier «Stop-hook: ikke
+registrert» til du har gjort det. Start deretter nye Claude-økter.
+- [ ] Send en pin (⌘ + Enter) til en økt som jobber med noe annet. Når den er ferdig, oppsummerer agenten pinen og spør
+      «Skal jeg ta #… nå?». Svar «ja», så tar den den.
+- [ ] Send en pin til en økt som står og venter: den får pinen når du skriver noe der (som før).
+
+**Oppdater først** (etter `git pull`, eller når jeg sier at en ny versjon er bygget):
+1. Terminalfane 1: stopp daemonen (Ctrl+C) og kjør `pek start` igjen. Den skal skrive `claude: …/claude`.
+2. `chrome://extensions` → ↻ på Pek. Last fanene med dev-sidene på nytt.
+3. `pek doctor http://localhost:3000` i repoet: ingen ✗ eller !, og en linje «Claude-økter i repoet».
+   Kjører daemonen et eldre bygg enn det som ligger på disk, sier `pek doctor` fra.
+
+**Sjekkliste** (bruk gjerne et ekte prosjekt):
+- [ ] Start `claude` i repoet i en terminal og skriv én melding (f.eks. «hei»).
+- [ ] ⌥-klikk et element, skriv en kommentar og trykk **⌘ + Enter**. Velgeren åpnes. Økten din står øverst med
+      «forslag»: øktens tittel, det du sist skrev der i kursiv, og «terminal · ledig · aktiv nå · <navn>» eller lignende.
+      Nederst står «Ny økt i Terminal». Har du to økter i repoet: ser du hvilken som er hvilken?
+- [ ] Trykk **Enter**. Toasten sier «sendt til «…». Skriv noe der» (eller «står i kø hos «…»» hvis økten jobber).
+      Kortet på prikken sier «i kø hos «…»» til agenten har fått den, så «levert til «…»» (navnet på økten, aldri id-en).
+- [ ] Skriv f.eks. «fiks den» i økten. Agenten har pinen fra hooken («Brukeren sendte 1 pin til denne økten»), fikser
+      den, og prikken blir grønn.
+- [ ] ⌥-klikk noe annet, ⌘ + Enter, **↓** til «Ny økt i Terminal», **Tab** til «redigerer fritt», og **Enter**. Et nytt
+      Terminal-vindu åpner seg med `claude` og prompten «Fiks Pek-pinen #…». Agenten begynner selv, og prikken blir gul og så grønn.
+      (Sier Claude at mappen ikke er godkjent: godta, og prøv igjen.)
+- [ ] Lagre to pins med vanlig **Enter**. Skriv noe i en økt i repoet: du får bare én linje, «[Pek] 2 nye pins venter
+      i køen (#…)». Skriv «fiks pinsene mine»: agenten henter dem selv med `list_pins`.
+- [ ] Klikk en åpen prikk → **Send til økt …** på kortet → samme velger.
+- [ ] **Esc** i velgeren: «Pin #… ligger i køen».
+- [ ] **Fjern:** klikk en prikk og søppelbøtta. Prikken forsvinner, og toasten sier «Pin #… fjernet» med «Angre». Angre gir
+      prikken tilbake. En fjernet pin kommer ikke i hooken eller i `list_pins`.
+- [ ] **Fikset skjules:** når agenten setter en pin til fikset mens siden er åpen, forsvinner prikken og toasten sier
+      «Pin #… er fikset: …» med «Vis». Haken på skinnen til høyre viser de grønne prikkene igjen.
+- [ ] **Utseende:** i innstillingene (høyreklikk Pek-ikonet → Alternativer) velger du «Følger siden» eller «Alltid mørkt
+      glass med cyan». Det skifter med en gang i åpne faner. Ser panelene riktige ut på en mørk side?
+- [ ] Kort og utkast: åpne kortet til en prikk og ⌥-klikk noe: kortet lukkes. Klikk en prikk mens et tomt utkast er åpent:
+      utkastet lukkes. Har du skrevet noe i utkastet, blir det liggende, men det du klikket sist ligger øverst.
+- [ ] **VS Code og desktop-appen** (hvis du bruker dem): start Claude Code i samme repo der og skriv én melding. Står
+      økten i velgeren? Står det «terminal» eller «annen app»? Det svarer på S7.
+
+**Spørsmål i tråden** (nytt, §7.10 i planen):
+- [ ] Lag en tvetydig pin («gjør den større») og send den til en økt. Be agenten: «spør meg på pinen hvis noe er uklart».
+      Prikken blir gul, og toasten viser spørsmålet med «Svar».
+- [ ] Klikk «Svar», skriv svaret og trykk Enter. Venter agenten (`get_replies`), fortsetter den med en gang. Ellers: skriv
+      noe i økten, så får den svaret fra hooken.
+
+**Område og hele siden** (nytt, §7.9 i planen):
+- [ ] Hold ⌥ og **dra** over noe som henger sammen, f.eks. to kort. Et stiplet område med mål følger musa, og popoveren
+      sier «Område B×H · <komponent>». Skriv og trykk Enter. Prikken havner i områdets øvre høyre hjørne.
+- [ ] Start draget på en lenke og på tekst: siden skal ikke navigere eller markere tekst.
+- [ ] Hold ⌥: skinnen til høyre viser et side-ikon med pluss. Klikk det (⌥ kan slippes først). Popoveren sier «Hele siden».
+      Lagre: pinen ligger bak side-ikonet på skinnen.
+- [ ] Be agenten fikse et område. Fant den riktig komponent ut fra «område … i <komponent> – «tekst»»?
+- [ ] Last siden på nytt: område-prikken kommer tilbake på samme sted.
+
+**Rediger tekst** (nytt, §7.7 i planen). Som standard skriver Pek *ikke* i koden selv: endringen blir en pin med
+nøyaktig fil og linje. Vil du prøve direkte skriving, legg `"textEdits": { "write": true }` i `~/.pek/config.json`
+(den leses ved hver redigering, ingen omstart). Les §7.7 og «Åpne spørsmål» i planen først.
+- [ ] Med skriving **av** (standard): ⌥ + dobbeltklikk på en overskrift, skriv ny tekst, Enter. Popoveren blir en kommentar
+      «Endre teksten «…» til «…» (står trolig i <fil>:<linje>)». Enter legger den i køen, ⌘↵ sender den til en økt.
+Med skriving **på**:
+- [ ] **⌥ + dobbeltklikk** på en overskrift eller knapp med bare tekst (eller ⌥-klikk og «Rediger teksten» i popoveren):
+      et tekstfelt med samme skrift legger seg over teksten, med teksten markert. Skriv ny tekst og trykk **Enter**.
+      Toasten sier «Endret i <fil>:<linje>», og siden viser den nye teksten etter et øyeblikk (HMR). `git diff` viser én linje.
+- [ ] Trykk **Angre** i toasten: teksten og filen er som før.
+- [ ] Prøv en tekst som kommer fra data (et kort eller en liste fra `const FEATURES = [...]`): Pek skriver den *ikke* selv.
+      Popoveren blir en kommentar «Endre teksten «…» til «…» (står trolig i <fil>:<linje>)», med grunnen over. Enter legger
+      den i køen, ⌘↵ sender den til en økt.
+- [ ] Skriv `<b>` i den nye teksten: samme fallback, med grunnen «{ } < >».
+
+**`pek install`** (nytt): registrerer MCP-serveren (gjennom `claude mcp add`) og legger hooken i `~/.claude/settings.json`,
+så du slipper å lime inn noe. Den rører bare Pek sine oppføringer, tar backup av settings.json før den endrer den, og nekter
+å endre en settings.json som ikke er gyldig JSON.
+- [ ] I repoet, med oppsettet du har fra før: `pek install --dry-run`. Den skal si **«Alt er allerede satt opp»** og ikke vise
+      noen → eller ✗. Står det noe annet, lim inn utskriften (ikke kjør `pek install` før vi har sett på det).
+- [ ] (Valgfritt, f.eks. på en annen maskin, eller etter `pek uninstall`): `pek install` registrerer MCP og hook. Etterpå
+      sier `pek doctor` ✓ for begge, og `pek install --dry-run` sier «Alt er allerede satt opp».
+
+Fortell meg: Er forslaget øverst riktig økt? Er velgeren rask nok? Er «Skriv noe der» et greit kompromiss for en økt
+som allerede kjører?
+
+## 0. Det som allerede er testet automatisk
+
+| Hva | Kommando | Resultat 27.11 |
+|---|---|---|
+| Enhetstester (skjema og grenser, daemon, lagring, økter, sending, worktrees, MCP, hook, `pek doctor`, `pek install`/`uninstall` mot en falsk `claude` og midlertidige mapper, tekstsøk og -skriving med JS og oxc som orakler, økttitler, selector, komponentkjede, re-ankring, crop, velgeren) | `pnpm -r test` | 275 grønne (shared 24, extension 48, daemon 203) |
+| Hele løkken i ekte Chrome uten agent (28 steg, inkl. rediger tekst og angre). Inkluderer at siden ikke kan lage falske pins eller styre velgeren, at ⌥-klikk mens siden laster ikke laster ned, at kort og utkast ikke legger seg oppå hverandre, og «Send til økt» med en falsk `claude` og Terminal | `pnpm e2e` | 28/28 grønne |
+| «Send til økt» mot det ekte: `claude agents` gjennom `/sessions`, og et ekte Terminal-vindu fra launcheren | (manuelt skript) | Riktige økter; vinduet startet `claude` med riktig økt-id, navn og modus |
+| Skjermbilde på Retina (synlig vindu på MacBook-skjermen) | `PEK_E2E_HEADED=1 pnpm e2e` | 2×, skarpt |
+| Registreringskommandoen fra `pek setup` (mot en midlertidig `HOME`) | `claude mcp add …` + `claude mcp list` | ✔ Connected |
+| Uavhengig kodegjennomgang (korrekthet og sikkerhet) | – | Se under |
+| Ekte agent (Sonnet) mot en kopi av playground: (1) kø + «fiks pinsene mine» → `list_pins`; (2) sendt pin + oppstartsprompten fra «Ny økt i Terminal»; (3) område over to kort → riktig komponent; (4) agenten spør med `ask`, svaret gis på siden | `pnpm --filter e2e agent` (`AGENT_SCENARIOS=3,4` for bare noen) | 1–2 bestått 27.11, 3–4 bestått 28.11 (i 4 ble agenten bedt om å spørre; om den spør av seg selv er ikke testet) |
+| Ferdig-kriteriet manuelt, på et ekte prosjekt | – | Bestått: seks pins `fixed` med notater |
+| Ekte Claude Code i Terminal leser hooken og bruker MCP-verktøyene | (manuelt skript) | Bestått |
+
+**Gjennomgangen:** de 3 alvorlige funnene er rettet, og hver av dem har en test som feilet før rettelsen:
+- en pin-fil i repoet kunne styre hvor daemonen skrev;
+- teksten fra hooken kunne forfalskes og bli vilkårlig lang;
+- siden kunne lage en pin selv.
+
+Av de mindre funnene er 4 rettet med test:
+- symlinket `.pek/` og skjermbilder;
+- for stort skjermbilde;
+- ødelagt id gir nå 400, ikke 500;
+- ⌥-klikk mens siden laster.
+
+Tre punkter står åpne i `plan.md` §12: levert, men aldri vist; hook og MCP i ulike repoer; åpen Shadow DOM.
+
+Ikke testet automatisk: at et ekte Terminal-vindu åpner seg fra velgeren (testet for seg i spike S9), og om økter i
+VS Code og desktop-appen dukker opp i velgeren (S7). Se sjekklisten over.
+
+## 1. Bygg (én gang, og etter hver `git pull`)
+
+```bash
+cd ~/dev/Prosjekter/pek
+pnpm install
+pnpm -r build
+```
+
+Valgfritt, men praktisk: et alias i `~/.zshrc`:
+
+```bash
+alias pek="node ~/dev/Prosjekter/pek/packages/daemon/dist/cli.js"
+```
+
+Resten av guiden skriver `pek …`. Uten alias, skriv `node ~/dev/Prosjekter/pek/packages/daemon/dist/cli.js …`.
+
+## 2. Start daemonen (terminalfane 1)
+
+```bash
+pek start
+```
+
+Du skal se `pek 0.0.0 lytter på http://127.0.0.1:4747`. La den stå. Her logges hver pin som lagres.
+Første gang lages tokenet i `~/.pek/token`.
+
+## 3. Installer extensionen i Chrome
+
+1. **Fjern spike-extensionen fra M0** hvis den fortsatt er lastet («Pek spike S1 – component chain»). Den fanger også ⌥-klikk.
+2. Gå til `chrome://extensions`, slå på **Utviklermodus** (øverst til høyre), klikk **Last inn upakket** og velg mappen
+   `~/dev/Prosjekter/pek/packages/extension/.output/chrome-mv3`.
+3. Innstillingssiden åpnes når du klikker Pek-ikonet i verktøylinjen (fest det via puslespill-ikonet).
+4. Kopier tokenet: `pek token | pbcopy`. Lim det inn, la porten stå på 4747, og klikk **Lagre og test**.
+   ✅ Forventet: «Tilkoblet pek 0.0.0 ✓».
+5. **Skjermbilder (ikke testet før, se punkt 0):** klikk **Tillat skjermbilder**. Chrome spør om tilgang til
+   «alle nettsteder». Godta.
+   ✅ Forventet: «Skjermbilder er på ✓». Fortell meg hvis dialogen ikke kommer, eller hvis den sier noe rart.
+
+Etter en ny `pnpm -r build`: klikk ↻ på Pek-kortet i `chrome://extensions`. Åpne localhost-faner får det nye scriptet automatisk.
+(Bruk den bygde mappen. `pnpm --filter extension dev` virker også, men åpner ikke Chrome selv: da laster du inn `.output/chrome-mv3-dev` i stedet, og har to Pek-er hvis begge er lastet inn.)
+
+## 4. Start playground (terminalfane 2)
+
+```bash
+cd ~/dev/Prosjekter/pek
+pnpm --filter playground dev
+```
+
+Åpne adressen Next skriver ut, vanligvis `http://localhost:3000`. Er 3000 opptatt (f.eks. av et annet prosjekt), velger Next selv 3001. Pek virker på alle porter, men bruk den adressen Next viser i resten av guiden.
+
+> ⚠️ Hvis et ⌥-klikk på en lenke **laster ned en fil**, mangler content scriptet i fanen. Last fanen på nytt (⌘R) og si fra.
+> Det skal ikke skje lenger, heller ikke mens siden laster: extensionen injiserer seg i åpne faner ved installasjon og oppdatering.
+
+## 5. Test i nettleseren (uten agent)
+
+Gå gjennom listen og noter det som ikke stemmer:
+
+- [ ] Hold **⌥** og beveg musen over «Priser» i headeren. Du skal se en rosa ramme og en etikett som `NavButton · a.rounded-lg.px-4:nth-of-type(2)`.
+- [ ] Slipp ⌥. Rammen forsvinner.
+- [ ] **⌥ + klikk** på «Priser». En popover åpner seg under knappen, og siden **navigerer ikke** og laster ikke ned noe.
+- [ ] Skriv `gjør denne mindre og mer diskret` og trykk **Enter**. Toasten viser «Pin #1 lagret», og en rosa prikk med «1» sitter i hjørnet av knappen.
+- [ ] I terminalfane 1 logger daemonen pinen. I repoet: `ls .pek/pins`, `cat .pek/QUEUE.md`, og `open .pek/shots/*.png` for å se utsnittet. Det skal være skarpt og vise knappen med litt marg.
+- [ ] ⌥-klikk på «Legg i kurv» og trykk **Esc**. Knappen skal fortsatt si «Legg i kurv», så siden fikk ikke klikket.
+- [ ] Klikk «Bestill nå» (vanlig klikk) for å åpne modalen. ⌥-klikk «Send bestilling», skriv litt og trykk **Esc**. Bare popoveren lukkes, modalen blir stående, og ingenting havner i e-postfeltet.
+- [ ] I modalen: ⌥-klikk «Send bestilling», skriv `gjør knappen grønn` og trykk **⌘ + Enter**. Velgeren åpnes (se «Nytt i M2»). Trykk **Esc**: pinen ligger i køen, og modalen er fortsatt åpen.
+- [ ] Lukk modalen. Pin #2 ligger bak lenke-ikonet på skinnen til høyre, fordi knappen ikke er på siden lenger.
+- [ ] Last siden på nytt. Prikk #1 kommer tilbake på samme sted.
+- [ ] Gå til «Priser» (vanlig klikk). Prikkene fra forsiden vises ikke på `/pricing`.
+
+Pins fra playground havner i `~/dev/Prosjekter/pek/.pek/`. Mappen er lagt i `.git/info/exclude`, så git ser den ikke.
+Start på nytt med `rm -rf ~/dev/Prosjekter/pek/.pek`.
+
+## 6. Koble Pek til Claude Code
+
+**Enklest:** `pek install`. Se gjerne først hva den vil gjøre med `pek install --dry-run`. Den registrerer MCP-serveren
+(gjennom `claude mcp add`) og legger hooken i `~/.claude/settings.json` med backup ved siden av. Alt annet i filen blir stående,
+og er filen ikke gyldig JSON, endrer den ingenting. Den lager også tokenet. Kjøres den på nytt, endrer den ingenting.
+
+**For hånd:** `pek setup` skriver ut kommandoene med de riktige stiene for din maskin: absolutt sti til `node` og til
+`packages/daemon/dist/cli.js` (GUI-apper har ofte ikke skallets PATH, og `npx` er for tregt for hooken). I korthet:
+
+```bash
+claude mcp add --scope user pek -- <node> <pek>/packages/daemon/dist/cli.js mcp
+```
+
+og i `~/.claude/settings.json` samme kommando, `<node> <pek>/packages/daemon/dist/cli.js hook`, under både
+`hooks.UserPromptSubmit` og `hooks.Stop` (se §8 i planen). Har filen allerede `"hooks"`, legg dem inn i det eksisterende objektet.
+
+Hooken kjører på hver prompt og hver gang en tur er ferdig, i alle prosjekter. Den tar ca. 60–100 ms og er helt stille
+når det ikke finnes noe til økten, når repoet ikke har pins, eller når daemonen er nede.
+
+**Sjekk:** start `claude` i repoet, skriv `/mcp`. `pek` skal stå som tilkoblet, med seks verktøy (`list_pins`, `get_pin`,
+`get_screenshot`, `set_status`, `ask`, `get_replies`).
+
+**Eller kjør `pek doctor` i repoet** (med adressen til playground som argument, f.eks. `pek doctor http://localhost:3001`).
+Rapporten bare leser, og viser:
+- om token, daemon, MCP og hook er på plass;
+- hvilket repo adressen havner i;
+- alle pins, og hvilke som fortsatt venter på neste prompt.
+
+Den leverer ingenting og endrer ingenting.
+
+## 7. Ferdig-kriteriet (Terminal)
+
+Fra plan.md §3: *Jeg ⌥-klikker en knapp på localhost:3000, skriver «gjør mindre», skriver «fiks pins» i Claude Code (Terminal), og knappen blir mindre, uten at jeg har limt inn noe.*
+
+1. Daemonen og playground kjører, og extensionen er tilkoblet.
+2. Start gjerne med en tom kø: `rm -rf ~/dev/Prosjekter/pek/.pek` og last siden på nytt.
+3. ⌥-klikk «Priser», skriv `gjør mindre` og trykk Enter.
+4. I en ny terminal: `cd ~/dev/Prosjekter/pek/examples/playground && claude`. Skriv `fiks pins`.
+
+   > Fra M2 nevner hooken nye pins i køen med én linje, i hver økt, og agenten henter dem med `list_pins`. Ingen økt «spiser» dem lenger.
+5. ✅ Forventet:
+   - Agenten vet om pin #1 uten at du har limt inn noe (hooken nevnte den, og agenten henter den med `list_pins`).
+   - Den kaller kanskje `get_pin` eller `get_screenshot`, endrer `components/NavButton.tsx` og/eller `NavMenu.tsx`, og kaller `set_status` med `fixed` og et notat.
+   - I nettleseren blir knappen mindre (HMR), og prikken blir **grønn** innen 2 sekunder. Klikk prikken for å se notatet.
+6. Rydd etterpå: `git checkout examples/playground` og `rm -rf .pek`.
+
+## 8. VS Code og desktop (valgfritt, men nyttig)
+
+Gjenta punkt 7 i Claude Code i VS Code og i desktop-appen (**lokal** økt, ikke sky).
+For desktop er dette samtidig den manglende S2-testen: kommer hookens tekst fram til agenten?
+
+## 9. Hva jeg vil høre om
+
+Når noe ikke virker: lim inn utskriften fra `pek doctor <adressen>` sammen med beskrivelsen.
+
+- Feil komponentkjede eller etikett på et element (send et skjermbilde og hva du forventet).
+- Popover eller prikker som havner feil eller dekker noe viktig.
+- Alt der siden reagerer på et ⌥-klikk eller på tastetrykk i popoveren.
+- Om skjermbildet er uskarpt eller feil utsnitt.
+- Om agenten bommer på hvilken kode den skal endre. Hva sto i pinen (`get_pin`), og hva gjorde den?
+- Treghet: hooken, lagring av en pin, eller polling.
+
+## 10. Feilsøking
+
+| Symptom | Sjekk |
+|---|---|
+| Usikker på hva som er galt | `pek doctor <adressen>` i repoet. Linjer med ✗ er feil, ! er advarsler |
+| «Pek-daemonen svarer ikke» | Kjører `pek start`? Samme port i innstillingene som daemonen (4747)? |
+| «Tokenet stemmer ikke» | `pek token \| pbcopy` og lim inn på nytt |
+| «Fant ingen dev-server i et git-repo» | Kjører dev-serveren, og ligger mappen i et git-repo? Test: `curl -s -H "x-pek-token: $(cat ~/.pek/token)" "http://127.0.0.1:4747/resolve?origin=http://localhost:3000"` |
+| ⌥-hover virker, men ⌥-klikk gjør ingenting | Spike-extensionen fra M0 («Pek spike S1 – component chain») er fortsatt lastet og spiser klikket. Fjern den i `chrome://extensions` og last fanen på nytt |
+| ⌥-klikk laster ned en fil | Content scriptet mangler. Last fanen på nytt |
+| Ingen prikker etter reload | Samme path? Prikker vises bare på siden pinen ble laget på. Ellers ligger den bak lenke-ikonet på skinnen til høyre. Fiksede pins er skjult: haken på skinnen viser dem |
+| Agenten ser ingen pins | `/mcp` i Claude Code, og om hooken står i `~/.claude/settings.json`. Hooken nevner kø-pins én gang per økt; be agenten bruke `list_pins` |
+| Velgeren viser ingen økter | Kjører `claude` i samme repo? Skriv én melding i økten, så har hooken sett den. `pek doctor <adressen>` viser hvilke økter daemonen ser |
+| «Daemonen er eldre enn extensionen» | Stopp `pek start` (Ctrl+C) og start den igjen |
+| Tekstredigering blir pins selv om `write` er `true` | `pek doctor` sier «Config: … er ikke gyldig JSON» hvis f.eks. `{ }` rundt mangler. Hele filen skal være `{ "textEdits": { "write": true } }` |
+| Velgeren viser bare navn som «repo-40» | Økten har ingen tittel ennå (ingen melding skrevet), eller Claude Code har endret transkripsjonsformatet. Skriv én melding i økten og åpne velgeren igjen |
+| Vil ikke at Pek skriver i koden selv | `~/.pek/config.json`: `{ "textEdits": { "write": false } }`. Da blir hver redigering en pin med fil og linje |
+| «Fant ikke `claude`» | Daemonen ble startet fra et skall uten `claude` på PATH. Start `pek start` fra en vanlig terminal |
+| Logger | Daemonen: terminalfane 1. Extensionen: `chrome://extensions` → Pek → «service worker» (background) og DevTools-konsollen på siden |
+
+## 11. Fjerne alt igjen
+
+```bash
+pek uninstall                # fjerner MCP-registreringen og hooken (se først: pek uninstall --dry-run)
+rm -rf ~/.pek ~/dev/Prosjekter/pek/.pek
+```
+
+For hånd i stedet for `pek uninstall`: `claude mcp remove --scope user pek`, og fjern UserPromptSubmit-hooken med
+«cli.js hook» fra `~/.claude/settings.json`.
+
+Og fjern Pek i `chrome://extensions`.
+
+## Automatiske tester (for utvikling)
+
+```bash
+pnpm -r test                 # enhetstester (vitest)
+pnpm e2e                     # bygger alt og kjører hele løkken i Chrome for Testing (ca. 30 s)
+PEK_E2E_HEADED=1 pnpm e2e    # samme, med synlig nettleservindu
+pnpm --filter e2e agent      # ferdig-kriteriet med ekte claude -p (koster tokens; krever at playground kjører)
+```
+
+E2E og agent-testen kjører isolert: midlertidig `PEK_HOME`, egne porter (4791/4793) og pins i et midlertidig repo.
+De rører ikke `~/.pek`, port 4747 eller repoene dine; pins havner i et midlertidig repo selv om siden er din playground.
+Next 16 tillater bare én `next dev` per mappe, så testene **gjenbruker playground-en du har i gang** (de leser `examples/playground/.next/dev/lock`). Kjører den ikke, starter `pnpm e2e` sin egen på port 3100 og stopper den etterpå. Agent-testen krever at den kjører.

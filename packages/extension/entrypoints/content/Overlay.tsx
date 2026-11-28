@@ -1,0 +1,1447 @@
+// The overlay: ⌥-hover outline + label, ⌥-click popover, numbered pin dots, status polling.
+// Lives in a Shadow DOM host; never touches the page's DOM outside that host.
+import type { PermissionMode, Pin, SendRequest, SessionInfo } from "@pek/shared";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { LIMITS } from "@pek/shared/limits";
+import { containerFor, describeArea, dragged, fromOffset, locateArea, MIN_AREA, normalizeRect, offsetIn } from "@/lib/area";
+import { describePage, describeTarget, lazyDetails, toRect } from "@/lib/capture";
+import { dotPosition } from "@/lib/dot";
+import type { Rect } from "@/lib/crop";
+import { hoverLabel, toComponentChain } from "@/lib/component-chain";
+import { ERROR_TEXT, type PekErrorCode, type PinDraft } from "@/lib/messages";
+import { editableText, fallbackComment, fallbackReason, sameText } from "@/lib/text-edit";
+import { deliveryLabel, nextPermission, PERMISSION_LABEL, pickerOptions, sessionMeta, sessionPrompt, sessionTitle, type PickerOption } from "@/lib/picker";
+import { requestChainEntries } from "@/lib/probe-client";
+import { reanchor } from "@/lib/reanchor";
+import { selectorFor } from "@/lib/selector";
+import { send } from "@/lib/send";
+import { ACTIVE_STATUSES, askToast, fixedToast, newlyAsking, newlyFixed, removedStatus, shownOnPage, STATUS_LABEL } from "@/lib/status";
+import { DEFAULT_LOOK, LOOK_KEY, normalizeLook, surfaceFor, type Surface, type Theme } from "@/lib/look";
+import { CheckIcon, CloseIcon, Kbd, PageIcon, PagePlusIcon, PenIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "./icons";
+
+const POLL_MS = 2000;
+const POPOVER_WIDTH = 320;
+const POPOVER_HEIGHT = 150;
+
+/** Mouse/pointer events that an ⌥-click must never deliver to the page. */
+const BLOCKED_POINTER_EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick"] as const;
+/** Events from inside the overlay that the page must not see (modals, shortcuts, focus traps). */
+const ISOLATED_EVENTS = ["keydown", "keyup", "keypress", "focusin", "focusout"] as const;
+
+interface Hover {
+  el: Element;
+  selector: string;
+  label: string;
+}
+
+interface Draft {
+  el: Element;
+  selector: string;
+  chain: string[];
+  label: string;
+  rect: DOMRect;
+  text: string;
+  saving: boolean;
+  error?: PekErrorCode;
+  errorDetail?: string;
+  /** The element's own text when it can be edited in place (plan §7.7). */
+  editable: string | null;
+  /** «comment»: a pin; «edit»: change the text itself (⌥ + double-click or «Rediger teksten»). */
+  mode: "comment" | "edit";
+  /** Why an attempted text edit became a pin instead. */
+  notice?: string;
+  /** ⌥ + drag or «hele siden» (plan §7.9): `el` is then the smallest element around the area. */
+  area?: { offset: Rect; wholePage: boolean };
+}
+
+interface Toast {
+  text: string;
+  action?: { label: string; run: () => void };
+}
+
+/** «Send til økt» for a saved pin (plan §7.6). */
+interface Picker {
+  pin: Pin;
+  rect: DOMRect;
+  sessions: SessionInfo[] | null; // null while loading
+  selected: number;
+  permissionMode: PermissionMode;
+  sending: boolean;
+  error?: PekErrorCode;
+  errorDetail?: string;
+}
+
+interface RepoState {
+  repo: string | null;
+  error?: PekErrorCode;
+  checkedAt: number;
+}
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return "";
+  }
+}
+
+/** The element's typography, so the inline editor looks like the text it replaces. */
+function fontOf(el: Element): CSSProperties {
+  if (!el.isConnected) return {};
+  const style = getComputedStyle(el);
+  return {
+    fontFamily: style.fontFamily,
+    fontSize: style.fontSize,
+    fontWeight: style.fontWeight as CSSProperties["fontWeight"],
+    fontStyle: style.fontStyle,
+    lineHeight: style.lineHeight,
+    letterSpacing: style.letterSpacing,
+    textTransform: style.textTransform as CSSProperties["textTransform"],
+    textAlign: style.textAlign as CSSProperties["textAlign"],
+    // Our own colour on our own background: the page cannot make the text in the field unreadable.
+  };
+}
+
+/**
+ * A click from a pointer, not keyboard activation (detail 0): a page script can focus our button and
+ * wait for the user's next Enter, which Chrome turns into a trusted click.
+ */
+function realPointerClick(event: { isTrusted: boolean; detail: number }): boolean {
+  return event.isTrusted && event.detail > 0;
+}
+
+/** Below the element if it fits, else above; like the popover, but its height depends on the rows. */
+/** Rows are two lines, three when a session shows its last prompt. */
+function pickerHeight(options: readonly PickerOption[] | null): number {
+  if (!options) return 70 + 44;
+  return 70 + options.reduce((sum, option) => sum + (option.kind === "session" && sessionPrompt(option.session) ? 60 : 44), 0);
+}
+
+function pickerStyle(rect: DOMRect, height: number): CSSProperties {
+  const below = rect.bottom + 8 + height < innerHeight;
+  const top = below ? rect.bottom + 8 : Math.max(8, rect.top - 8 - height);
+  const left = Math.min(Math.max(8, rect.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
+  return { top, left, width: POPOVER_WIDTH };
+}
+
+function nextFrames(count: number): Promise<void> {
+  return new Promise((resolve) => {
+    const step = (left: number) => (left <= 0 ? resolve() : requestAnimationFrame(() => step(left - 1)));
+    step(count);
+  });
+}
+
+/** Where the draft's target is now: the element, the area inside its container, or the viewport. */
+function liveRect(draft: Draft): DOMRect {
+  if (draft.area?.wholePage) return new DOMRect(0, 0, innerWidth, innerHeight);
+  if (!draft.el.isConnected) return draft.rect;
+  if (!draft.area) return draft.el.getBoundingClientRect();
+  const rect = fromOffset(draft.el.getBoundingClientRect(), draft.area.offset);
+  return new DOMRect(rect.x, rect.y, rect.width, rect.height);
+}
+
+/** Something the user typed that closing the draft would throw away (an untouched edit is not). */
+function hasInput(draft: Draft | null): boolean {
+  if (!draft) return false;
+  return draft.mode === "edit" ? draft.text !== (draft.editable ?? "") : draft.text.trim() !== "";
+}
+
+export function Overlay({ host }: { host: HTMLElement }) {
+  const [hover, setHover] = useState<Hover | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [picker, setPicker] = useState<Picker | null>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [pins, setPins] = useState<Pin[]>([]);
+  const [repoState, setRepoState] = useState<RepoState | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [openPin, setOpenPin] = useState<string | null>(null);
+  /** A dot's card and a draft with text can both be open: the one clicked last is on top. */
+  const [front, setFront] = useState<"card" | "draft">("draft");
+  /** Which list the rail has open: pins without an element, or pins for the whole page. */
+  const [list, setList] = useState<"loose" | "page" | null>(null);
+  /** ⌥ is down (or was a moment ago): the rail offers «pin for hele siden». */
+  const [altHeld, setAltHeld] = useState(false);
+  const altTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const railHovered = useRef(false);
+  /** ⌥ + drag (plan §7.9): where it started, and whether it went past the click threshold. */
+  const gesture = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
+  /** Answers being written to the agent's questions, by pin id (plan §7.10). */
+  const [replies, setReplies] = useState<Record<string, string>>({});
+  const repliesRef = useRef(replies);
+  repliesRef.current = replies;
+  const sendingReply = useRef(new Set<string>());
+  /** Pins that have a dot right now; the rest are reached through the rail's lists. */
+  const placedIds = useRef(new Set<string>());
+  const focusReply = useRef<string | null>(null);
+  /** Who a pin was sent to from this tab, by pin id: the card says «i kø hos «Pek #3»» instead of an id. */
+  const [sentTo, setSentTo] = useState<Record<string, string>>({});
+  /** The repo's running sessions by id → name, fetched when a card for a sent pin opens. */
+  const [sessionNames, setSessionNames] = useState<{ at: number; names: Record<string, string> } | null>(null);
+  const sessionNamesRef = useRef(sessionNames);
+  sessionNamesRef.current = sessionNames;
+  /** Fixed pins are hidden until the user asks to see them (plan §7.5). */
+  const [showFixed, setShowFixed] = useState(false);
+  const pinsRef = useRef(pins);
+  pinsRef.current = pins;
+  const showFixedRef = useRef(showFixed);
+  showFixedRef.current = showFixed;
+  const [path, setPath] = useState(location.pathname);
+  const [domVersion, setDomVersion] = useState(0);
+  const [, setFrame] = useState(0);
+
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const pickerRef = useRef(picker);
+  pickerRef.current = picker;
+  const pickerElRef = useRef<HTMLDivElement>(null);
+  /** Set by ⌥ + double-click before the draft for that element exists. */
+  const editWanted = useRef<Element | null>(null);
+  const hoverRef = useRef(hover);
+  hoverRef.current = hover;
+  const repoRef = useRef(repoState);
+  repoRef.current = repoState;
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const chainCache = useRef(new WeakMap<Element, string[]>());
+  const anchorCache = useRef(new Map<string, { el: Element | null; version: number }>());
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [theme, setTheme] = useState<Theme>(DEFAULT_LOOK.theme);
+  const surfaceCache = useRef({ version: -1, map: new WeakMap<Element, Surface>() });
+
+  // The look (plan §7.8) is chosen on the options page; follow changes without a reload.
+  useEffect(() => {
+    void browser.storage.local.get(LOOK_KEY).then((stored) => setTheme(normalizeLook(stored[LOOK_KEY]).theme));
+    const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+      if (area === "local" && changes[LOOK_KEY]) setTheme(normalizeLook(changes[LOOK_KEY].newValue).theme);
+    };
+    browser.storage.onChanged.addListener(onChanged);
+    return () => browser.storage.onChanged.removeListener(onChanged);
+  }, []);
+
+  const isOurs = useCallback((event: Event) => event.composedPath().includes(host), [host]);
+
+  const showToast = useCallback((text: string, action?: Toast["action"]) => {
+    const next: Toast = { text, action };
+    setToast(next);
+    setTimeout(() => setToast((current) => (current === next ? null : current)), action ? 10_000 : 2500);
+  }, []);
+
+  // ---- repo + pins ----
+
+  /**
+   * A found repo sticks for the tab's lifetime (the daemon resolves the repo from the origin on
+   * every POST anyway). `force` only skips the 2 s cache of a failed lookup, e.g. right before saving.
+   */
+  const resolveRepo = useCallback(async (force = false): Promise<RepoState> => {
+    const current = repoRef.current;
+    if (current?.repo || (!force && current && Date.now() - current.checkedAt < 2000)) return current;
+    const result = await send("resolve", { origin: location.origin });
+    const next: RepoState = result.ok
+      ? { repo: result.data.repo, error: result.data.repo ? undefined : "no_repo", checkedAt: Date.now() }
+      : { repo: null, error: result.error, checkedAt: Date.now() };
+    repoRef.current = next;
+    setRepoState(next);
+    return next;
+  }, []);
+
+  const refreshPins = useCallback(async () => {
+    const repo = repoRef.current?.repo;
+    if (!repo) return;
+    const result = await send("listPins", { repo });
+    if (!result.ok) return;
+    // The agent just finished one on this page: say so, since its dot is hidden from now on.
+    const here = (pin: Pin) => pathOf(pin.page.url) === location.pathname;
+    const fixed = newlyFixed(pinsRef.current, result.data).filter(here);
+    const asking = newlyAsking(pinsRef.current, result.data).filter(here);
+    pinsRef.current = result.data;
+    setPins(result.data);
+    const question = asking[0];
+    if (question) {
+      // The agent asked something: the answer is the next thing to do, so it wins over «fikset».
+      showToast(askToast(question), {
+        label: "Svar",
+        run: () => {
+          focusReply.current = question.id;
+          if (placedIds.current.has(question.id)) setOpenPin(question.id);
+          else setList(question.target.kind === "area" && question.target.wholePage ? "page" : "loose");
+        },
+      });
+    } else if (fixed.length && !showFixedRef.current) showToast(fixedToast(fixed), { label: "Vis", run: () => setShowFixed(true) });
+  }, [showToast]);
+
+  /** Send the answer typed under the agent's question. */
+  const sendReply = useCallback(
+    async (id: string) => {
+      const text = repliesRef.current[id]?.trim();
+      if (!text || sendingReply.current.has(id)) return;
+      sendingReply.current.add(id);
+      const result = await send("replyToPin", { id, text });
+      sendingReply.current.delete(id);
+      if (!result.ok) return showToast(ERROR_TEXT[result.error]);
+      setReplies((current) => ({ ...current, [id]: "" }));
+      setPins((list) => list.map((pin) => (pin.id === id ? result.data : pin)));
+      // Say what happens next: an interactive session cannot be woken (plan §7.6, §7.10).
+      showToast(
+        result.data.deliverTo
+          ? `Svar sendt på #${result.data.number}. Venter agenten, får den det nå – ellers når du skriver i økten.`
+          : `Svar sendt på #${result.data.number}. Be agenten hente pinsene igjen.`,
+      );
+    },
+    [showToast],
+  );
+
+  /** «Fjern»: hidden everywhere, the file stays, «Angre» sets the old status back. */
+  const removePin = useCallback(
+    async (pin: Pin) => {
+      setOpenPin(null);
+      const replace = (updated: Pin) => setPins((list) => list.map((p) => (p.id === updated.id ? updated : p)));
+      const result = await send("setPinStatus", { id: pin.id, status: removedStatus(pin.status) });
+      if (!result.ok) return showToast(ERROR_TEXT[result.error]);
+      replace(result.data);
+      showToast(`Pin #${pin.number} fjernet`, {
+        label: "Angre",
+        run: () =>
+          void send("setPinStatus", { id: pin.id, status: pin.status }).then((back) =>
+            back.ok ? replace(back.data) : showToast(ERROR_TEXT[back.error]),
+          ),
+      });
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    void resolveRepo(true).then((state) => {
+      if (state.repo) void refreshPins();
+    });
+  }, [resolveRepo, refreshPins]);
+
+  const samePath = pins.filter((pin) => pathOf(pin.page.url) === path);
+  const pagePins = samePath.filter((pin) => shownOnPage(pin.status, showFixed));
+  const fixedHere = samePath.filter((pin) => pin.status === "fixed").length;
+  const hasActive = pagePins.some((pin) => ACTIVE_STATUSES.includes(pin.status));
+
+  // Poll every 2 s while this page has active pins (plan §7.5), and on focus.
+  useEffect(() => {
+    if (!hasActive) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void refreshPins();
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [hasActive, refreshPins]);
+
+  useEffect(() => {
+    const onFocus = () => void refreshPins();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [refreshPins]);
+
+  // Client-side navigation (Next Link) changes the path without a reload.
+  useEffect(() => {
+    const timer = setInterval(() => setPath((current) => (current === location.pathname ? current : location.pathname)), 500);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Re-anchor after HMR / re-renders: bump a version on (debounced) DOM changes outside our host.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new MutationObserver((records) => {
+      if (records.every((record) => host.contains(record.target) || record.target === host)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => setDomVersion((v) => v + 1), 300);
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "data-testid"] });
+    return () => {
+      observer.disconnect();
+      clearTimeout(timer);
+    };
+  }, [host]);
+
+  // Keep dots and popover glued to their elements while scrolling/resizing.
+  useEffect(() => {
+    let scheduled = false;
+    const schedule = () => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        setFrame((f) => f + 1);
+      });
+    };
+    window.addEventListener("scroll", schedule, { capture: true, passive: true });
+    window.addEventListener("resize", schedule);
+    const timer = setInterval(schedule, 1000); // layout shifts
+    return () => {
+      window.removeEventListener("scroll", schedule, { capture: true });
+      window.removeEventListener("resize", schedule);
+      clearInterval(timer);
+    };
+  }, []);
+
+  // ---- hover ----
+
+  const chainOf = useCallback(async (el: Element): Promise<string[]> => {
+    const cached = chainCache.current.get(el);
+    if (cached) return cached;
+    const chain = toComponentChain(await requestChainEntries(el));
+    chainCache.current.set(el, chain);
+    return chain;
+  }, []);
+
+  const hoverElement = useCallback(
+    (el: Element | null) => {
+      if (!el || el === document.documentElement || el === document.body) {
+        if (hoverRef.current) setHover(null);
+        return;
+      }
+      if (hoverRef.current?.el === el) return;
+      const selector = selectorFor(el);
+      const known = chainCache.current.get(el);
+      setHover({ el, selector, label: hoverLabel(known ?? [], selector) });
+      if (!known) {
+        void chainOf(el).then((chain) => {
+          setHover((current) => (current?.el === el ? { ...current, label: hoverLabel(chain, selector) } : current));
+        });
+      }
+    },
+    [chainOf],
+  );
+
+  const elementAtPointer = useCallback((): Element | null => {
+    const at = pointer.current;
+    if (!at) return null;
+    const el = document.elementFromPoint(at.x, at.y);
+    return el && el !== host && !host.contains(el) ? el : null;
+  }, [host]);
+
+  // ---- composing ----
+
+  const startDraft = useCallback(
+    async (el: Element) => {
+      // A new ⌥-click is what the user looks at now: an open card (nothing unsaved in it) goes.
+      setOpenPin(null);
+      setFront("draft");
+      const current = draftRef.current;
+      if (hasInput(current)) {
+        textareaRef.current?.focus();
+        return;
+      }
+      setHover(null);
+      const selector = selectorFor(el);
+      const rect = el.getBoundingClientRect();
+      const chain = await chainOf(el);
+      const state = await resolveRepo();
+      // Both clicks of an ⌥ + double-click start a draft; the later one must not undo the edit mode.
+      const latest = draftRef.current;
+      if (latest && latest.el === el && latest.mode === "edit") return;
+      setDraft({
+        el,
+        selector,
+        chain,
+        label: hoverLabel(chain, selector),
+        rect,
+        text: "",
+        saving: false,
+        error: state.repo ? undefined : state.error,
+        editable: editableText(el),
+        mode: editWanted.current === el && editableText(el) !== null ? "edit" : "comment",
+        ...(editWanted.current === el && editableText(el) !== null ? { text: editableText(el) ?? "" } : {}),
+      });
+      if (editWanted.current === el) editWanted.current = null;
+    },
+    [chainOf, resolveRepo],
+  );
+
+  /** ⌥ + drag, or the rail's «hele siden»: a pin for an area, held by the smallest element around it. */
+  const startAreaDraft = useCallback(
+    async (area: Rect, wholePage = false) => {
+      setOpenPin(null);
+      setFront("draft");
+      setList(null);
+      if (hasInput(draftRef.current)) {
+        textareaRef.current?.focus();
+        return;
+      }
+      setHover(null);
+      const container = wholePage ? document.body : containerFor(document, area, (el) => el === host || host.contains(el));
+      const chain = wholePage ? [] : await chainOf(container);
+      const state = await resolveRepo();
+      const name = chain.at(-1);
+      setDraft({
+        el: container,
+        selector: wholePage ? "body" : selectorFor(container),
+        chain,
+        label: wholePage ? `Hele siden · ${location.pathname}` : `Område ${Math.round(area.width)}×${Math.round(area.height)}${name ? ` · ${name}` : ""}`,
+        rect: new DOMRect(area.x, area.y, area.width, area.height),
+        text: "",
+        saving: false,
+        error: state.repo ? undefined : state.error,
+        editable: null,
+        mode: "comment",
+        area: { offset: offsetIn(container.getBoundingClientRect(), area), wholePage },
+      });
+    },
+    [chainOf, resolveRepo, host],
+  );
+
+  const cancelDraft = useCallback(() => setDraft(null), []);
+
+  /**
+   * Switch a fresh draft to editing its text (⌥ + double-click, or «Rediger teksten»). Not after a
+   * fallback, and not over a comment the user has started typing.
+   */
+  const enterEditMode = useCallback((el?: Element) => {
+    const current = draftRef.current;
+    if (!current || current.saving || current.editable === null || current.mode === "edit") return;
+    if (el && current.el !== el) return;
+    if (current.notice || current.text.trim()) return;
+    editWanted.current = null;
+    setDraft({ ...current, mode: "edit", text: current.editable, error: undefined });
+  }, []);
+
+  /**
+   * The page should show the new text within a few seconds (HMR). If it does not, the match may
+   * have been in the wrong place: say so, and offer undo once more.
+   */
+  const watchEdit = useCallback(
+    async (draftAtSave: Draft, newText: string, where: string, undo: () => void, undone: () => boolean) => {
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (undone()) return;
+        const el = draftAtSave.el.isConnected ? draftAtSave.el : document.querySelector(draftAtSave.selector);
+        if (el && sameText(el.textContent, newText)) return;
+      }
+      if (!undone()) showToast(`Endret i ${where}, men siden viser det ikke ennå`, { label: "Angre", run: undo });
+    },
+    [showToast],
+  );
+
+  const applyEdit = useCallback(async () => {
+    const current = draftRef.current;
+    if (!current || current.saving || current.mode !== "edit" || current.editable === null) return;
+    const newText = current.text;
+    if (sameText(newText, current.editable)) {
+      cancelDraft();
+      return;
+    }
+    setDraft({ ...current, saving: true, error: undefined });
+    const result = await send("editText", {
+      edit: { origin: location.origin, oldText: current.editable, newText, componentChain: current.chain },
+    });
+    if (!result.ok) {
+      setDraft((latest) => (latest ? { ...latest, saving: false, error: result.error, errorDetail: result.message } : latest));
+      return;
+    }
+    const data = result.data;
+    if (data.status !== "applied") {
+      // Not unique, not found, or not safe to write: the same change as a pin, for an agent.
+      setDraft({ ...current, saving: false, mode: "comment", text: fallbackComment(current.editable, newText, data), notice: fallbackReason(data) });
+      return;
+    }
+    setDraft(null);
+    draftRef.current = null;
+    const where = `${data.edit.file}:${data.edit.line}`;
+    let undone = false;
+    const undo = () => {
+      undone = true;
+      void send("undoTextEdit", { id: data.edit.id }).then((r) => showToast(r.ok ? `Angret i ${where}` : `Kunne ikke angre: ${r.message}`));
+    };
+    showToast(`Endret i ${where}`, { label: "Angre", run: undo });
+    void watchEdit(current, newText, where, undo, () => undone);
+  }, [cancelDraft, showToast, watchEdit]);
+
+  const openPicker = useCallback(async (pin: Pin, rect: DOMRect) => {
+    if (hasInput(draftRef.current)) {
+      showToast("Lagre eller avbryt utkastet først");
+      return;
+    }
+    setDraft(null);
+    setOpenPin(null);
+    setPicker({ pin, rect, sessions: null, selected: 0, permissionMode: "auto", sending: false });
+    const result = await send("listSessions", { repo: pin.repo });
+    setPicker((current) =>
+      current && current.pin.id === pin.id
+        ? result.ok
+          ? { ...current, sessions: result.data }
+          : { ...current, sessions: [], error: result.error, errorDetail: result.message }
+        : current,
+    );
+  }, [showToast]);
+
+  const closePicker = useCallback(() => {
+    const current = pickerRef.current;
+    setPicker(null);
+    if (current && !current.sending) {
+      showToast(current.pin.deliverTo ? `Pin #${current.pin.number}: uendret` : `Pin #${current.pin.number} ligger i køen`);
+    }
+  }, [showToast]);
+
+  const sendFromPicker = useCallback(
+    async (index?: number) => {
+      const current = pickerRef.current;
+      if (!current || current.sending || !current.sessions) return;
+      const options = pickerOptions(current.sessions);
+      const option: PickerOption | undefined = options[index ?? current.selected];
+      if (!option) return;
+      const request: SendRequest =
+        option.kind === "session"
+          ? { to: "session", sessionId: option.session.sessionId }
+          : { to: "terminal", permissionMode: current.permissionMode };
+      setPicker({ ...current, selected: index ?? current.selected, sending: true, error: undefined });
+      const result = await send("sendPin", { id: current.pin.id, send: request });
+      // The user may have closed this picker (or opened another) while the request ran.
+      const same = (latest: Picker | null) => latest?.pin.id === current.pin.id;
+      if (!result.ok) {
+        setPicker((latest) => (latest && same(latest) ? { ...latest, sending: false, error: result.error, errorDetail: result.message } : latest));
+        return;
+      }
+      setPins((list) => list.map((pin) => (pin.id === result.data.pin.id ? result.data.pin : pin)));
+      setPicker((latest) => (same(latest) ? null : latest));
+      const number = result.data.pin.number;
+      const title = option.kind === "session" ? sessionTitle(option.session) : `Pek #${number}`;
+      setSentTo((current) => ({ ...current, [result.data.pin.id]: title }));
+      // A busy session takes it when its turn ends (the Stop hook, plan §7.6); an idle one at the next prompt.
+      showToast(
+        option.kind === "terminal"
+          ? `Pin #${number}: ny økt åpnes i Terminal (${PERMISSION_LABEL[current.permissionMode]})`
+          : option.session.status === "busy"
+            ? `Pin #${number} står i kø hos «${title}». Når agenten er ferdig, spør den deg om den skal ta den.`
+            : `Pin #${number} sendt til «${title}». Skriv noe der, så får agenten den.`,
+      );
+    },
+    [showToast],
+  );
+
+  const save = useCallback(
+    async (thenPick: boolean) => {
+      const current = draftRef.current;
+      if (!current || current.saving || !current.text.trim()) return;
+      const state = await resolveRepo(true);
+      if (!state.repo) {
+        setDraft({ ...current, error: state.error ?? "no_repo" });
+        return;
+      }
+      setDraft({ ...current, saving: true, error: undefined });
+      // Hide the overlay so the screenshot shows the page as the user sees it.
+      setCapturing(true);
+      await nextFrames(2);
+      const el = current.el.isConnected ? current.el : null;
+      const rect = liveRect(current);
+      const ignore = (node: Element) => node === host || host.contains(node);
+      const pinDraft: PinDraft = {
+        comment: current.text.trim(),
+        sendNow: false, // set by the daemon when the pin is actually sent somewhere
+        target: current.area
+          ? describeArea(document, current.el, current.chain, rect, { wholePage: current.area.wholePage, ignore, scroll: { x: scrollX, y: scrollY } })
+          : describeTarget(current.el, current.selector, current.chain, rect),
+        page: describePage(),
+        references: [],
+        ...(el && !current.area ? { lazy: lazyDetails(el) } : {}),
+      };
+      const result = await send("createPin", {
+        draft: pinDraft,
+        // A whole-page shot is scaled down: the agent needs the layout, not every pixel.
+        crop: { rect: toRect(rect), viewport: { width: innerWidth, height: innerHeight }, ...(current.area?.wholePage ? { maxWidth: 1600 } : {}) },
+      });
+      setCapturing(false);
+      if (result.ok) {
+        setPins((list) => [...list.filter((pin) => pin.id !== result.data.id), result.data]);
+        setDraft(null);
+        draftRef.current = null; // openPicker checks for an unsaved draft before the next render
+        if (thenPick) void openPicker(result.data, rect);
+        else showToast(`Pin #${result.data.number} lagret i køen`);
+      } else {
+        const latest = draftRef.current ?? current;
+        setDraft({ ...latest, saving: false, error: result.error, errorDetail: result.message });
+      }
+    },
+    [resolveRepo, showToast, openPicker, host],
+  );
+
+  /** Keys while the picker has focus: ↑↓ choose, Tab permission mode, Enter send, Esc close. */
+  const pickerKey = useCallback(
+    (event: KeyboardEvent) => {
+      const current = pickerRef.current;
+      if (!current) return;
+      // A held ⌘↵ must not also confirm the picker it just opened: sending (or starting a new
+      // session in auto mode) always takes a fresh key press.
+      if (event.repeat) {
+        event.preventDefault();
+        return;
+      }
+      const count = current.sessions ? pickerOptions(current.sessions).length : 0;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closePicker();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (!count) return;
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setPicker({ ...current, selected: (current.selected + step + count) % count });
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        setPicker({ ...current, permissionMode: nextPermission(current.permissionMode) });
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        void sendFromPicker();
+      }
+    },
+    [closePicker, sendFromPicker],
+  );
+
+  // ---- window listeners (capture phase, so we run before the page's own handlers) ----
+
+  useEffect(() => {
+    const onPointer = (event: MouseEvent) => {
+      // ⌥ + press started a gesture: its release and click are ours, even if ⌥ was let go meanwhile.
+      const current = gesture.current;
+      if (current && (event.type === "pointerup" || event.type === "mouseup" || event.type === "click")) {
+        if (event.type === "click" && isOurs(event)) {
+          gesture.current = null;
+          return;
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type === "pointerup" && current.moved) {
+          setMarquee(null);
+          const area = normalizeRect(current.x, current.y, event.clientX, event.clientY);
+          if (event.isTrusted && area.width >= MIN_AREA && area.height >= MIN_AREA) {
+            if (pickerRef.current) setPicker(null);
+            void startAreaDraft(area);
+          }
+        }
+        if (event.type === "click") {
+          gesture.current = null;
+          if (!current.moved && event.altKey && event.isTrusted && event.button === 0 && event.target instanceof Element) {
+            if (pickerRef.current) setPicker(null);
+            void startDraft(event.target);
+          }
+        }
+        return;
+      }
+      if (event.type === "pointerdown") gesture.current = null; // a leftover from a gesture without a click
+      if (!event.altKey || isOurs(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      // Only a real click: a page script can dispatch an alt-click (and Enter) to fake a pin.
+      if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
+      if (event.type === "pointerdown") {
+        gesture.current = { x: event.clientX, y: event.clientY, moved: false };
+      } else if (event.type === "click") {
+        if (pickerRef.current) setPicker(null);
+        void startDraft(event.target);
+      } else if (event.type === "dblclick") {
+        // ⌥ + double-click: edit the text in place (plan §7.7). The draft may still be loading.
+        editWanted.current = event.target;
+        enterEditMode(event.target);
+      }
+    };
+    /**
+     * ⌥ + drag. `pointermove`, not `mousemove`: once pointerdown is cancelled (it is, so the page
+     * neither selects text nor drags a link), Chrome sends no mouse events until the button is released.
+     */
+    const onPointerMove = (event: PointerEvent) => {
+      const current = gesture.current;
+      if (!current || !event.isPrimary) return;
+      pointer.current = { x: event.clientX, y: event.clientY };
+      if (!(event.buttons & 1)) {
+        // Released outside the window: no pointerup came.
+        if (current.moved) {
+          gesture.current = null;
+          setMarquee(null);
+        }
+        return;
+      }
+      if (!current.moved && dragged(current, pointer.current)) {
+        current.moved = true;
+        setHover(null);
+      }
+      if (current.moved) setMarquee(normalizeRect(current.x, current.y, event.clientX, event.clientY));
+    };
+    const onMove = (event: MouseEvent) => {
+      pointer.current = { x: event.clientX, y: event.clientY };
+      if (gesture.current?.moved) return;
+      if (!event.altKey || draftRef.current) {
+        if (hoverRef.current && !event.altKey) setHover(null);
+        return;
+      }
+      hoverElement(isOurs(event) ? null : event.target instanceof Element ? event.target : null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isOurs(event)) {
+        // Typing still works (no preventDefault); the page just never hears about it.
+        event.stopImmediatePropagation();
+        if (!event.isTrusted) return;
+        const field = event.composedPath()[0];
+        if (field instanceof HTMLTextAreaElement && field.dataset.replyPin) {
+          if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            void sendReply(field.dataset.replyPin);
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            field.blur();
+          }
+          return;
+        }
+        if (pickerRef.current) {
+          pickerKey(event);
+          return;
+        }
+        if (!draftRef.current) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          cancelDraft();
+        } else if (event.key === "Enter" && !event.isComposing && (draftRef.current.mode === "edit" || !event.shiftKey)) {
+          event.preventDefault();
+          if (draftRef.current.mode === "edit") void applyEdit();
+          else void save(event.metaKey || event.ctrlKey);
+        }
+        return;
+      }
+      if (event.key === "Alt") {
+        clearTimeout(altTimer.current);
+        if (event.isTrusted) setAltHeld(true);
+      }
+      if (event.key === "Alt" && !draftRef.current) {
+        void resolveRepo();
+        hoverElement(elementAtPointer());
+      } else if (event.key === "Escape" && draftRef.current && !draftRef.current.text.trim()) {
+        cancelDraft();
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (isOurs(event)) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (event.key === "Alt") {
+        setHover(null);
+        // The rail stays a moment, so it can be reached with ⌥ let go; and while the pointer is on it.
+        const hide = () => {
+          if (railHovered.current) altTimer.current = setTimeout(hide, 500);
+          else setAltHeld(false);
+        };
+        clearTimeout(altTimer.current);
+        altTimer.current = setTimeout(hide, 1500);
+      }
+    };
+    const onIsolated = (event: Event) => {
+      if (isOurs(event)) event.stopImmediatePropagation();
+    };
+    const onBlur = () => {
+      setHover(null);
+      setAltHeld(false);
+      gesture.current = null;
+      setMarquee(null);
+    };
+
+    const options = { capture: true } as const;
+    for (const type of BLOCKED_POINTER_EVENTS) window.addEventListener(type, onPointer as EventListener, options);
+    window.addEventListener("mousemove", onMove, options);
+    window.addEventListener("pointermove", onPointerMove, options);
+    window.addEventListener("keydown", onKeyDown, options);
+    window.addEventListener("keyup", onKeyUp, options);
+    for (const type of ISOLATED_EVENTS) if (type !== "keydown" && type !== "keyup") window.addEventListener(type, onIsolated, options);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      for (const type of BLOCKED_POINTER_EVENTS) window.removeEventListener(type, onPointer as EventListener, options);
+      window.removeEventListener("mousemove", onMove, options);
+      window.removeEventListener("pointermove", onPointerMove, options);
+      window.removeEventListener("keydown", onKeyDown, options);
+      window.removeEventListener("keyup", onKeyUp, options);
+      for (const type of ISOLATED_EVENTS) if (type !== "keydown" && type !== "keyup") window.removeEventListener(type, onIsolated, options);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [isOurs, startDraft, startAreaDraft, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply]);
+
+  useEffect(() => {
+    if (!draft || draft.saving) return;
+    textareaRef.current?.focus();
+    if (draft.mode === "edit") textareaRef.current?.select(); // type to replace, arrows to adjust
+  }, [draft?.el, draft?.saving, draft?.mode]);
+
+  // A sent pin's card names the session (not its id): look the names up when such a card opens.
+  useEffect(() => {
+    const pin = openPin ? pinsRef.current.find((p) => p.id === openPin) : undefined;
+    if (!pin?.deliverTo) return;
+    const cached = sessionNamesRef.current;
+    if (cached && Date.now() - cached.at < 10_000) return;
+    void send("listSessions", { repo: pin.repo }).then((result) => {
+      if (result.ok) setSessionNames({ at: Date.now(), names: Object.fromEntries(result.data.map((s) => [s.sessionId, sessionTitle(s)])) });
+    });
+  }, [openPin]);
+
+  // The picker takes focus so its keys stay inside the overlay (and out of the page).
+  useEffect(() => {
+    if (picker) pickerElRef.current?.focus();
+  }, [picker?.pin.id]);
+
+  // ---- render ----
+
+  if (capturing) return null;
+
+  /** An element pin's element, or an area pin's container with the area inside it (plan §7.4, §7.9). */
+  const anchorFor = (pin: Pin): { el: Element; rect: DOMRect } | null => {
+    const target = pin.target;
+    const ignore = (candidate: Element) => candidate === host || host.contains(candidate);
+    const cached = anchorCache.current.get(pin.id);
+    let el: Element | null;
+    if (cached && cached.version === domVersion && (!cached.el || cached.el.isConnected)) el = cached.el;
+    else {
+      el = target.kind === "element" ? reanchor(document, target, ignore) : (locateArea(document, target, ignore)?.el ?? null);
+      anchorCache.current.set(pin.id, { el, version: domVersion });
+    }
+    if (!el) return null;
+    if (target.kind === "area" && target.container) {
+      const rect = fromOffset(el.getBoundingClientRect(), target.container.offset);
+      return { el, rect: new DOMRect(rect.x, rect.y, rect.width, rect.height) };
+    }
+    return { el, rect: el.getBoundingClientRect() };
+  };
+
+  const placed: { pin: Pin; el: Element; rect: DOMRect }[] = [];
+  const loose: Pin[] = [];
+  const wholePagePins: Pin[] = [];
+  for (const pin of pagePins) {
+    if (pin.target.kind === "area" && pin.target.wholePage) {
+      wholePagePins.push(pin);
+      continue;
+    }
+    const found = anchorFor(pin);
+    if (found) placed.push({ pin, ...found });
+    else loose.push(pin);
+  }
+
+  // «auto» look: light or dark glass after what is behind each piece (cached per DOM version).
+  if (surfaceCache.current.version !== domVersion) surfaceCache.current = { version: domVersion, map: new WeakMap() };
+  const surfaceOf = (el: Element | null | undefined): Surface => {
+    if (theme !== "auto" || !el) return "dark";
+    const cached = surfaceCache.current.map.get(el);
+    if (cached) return cached;
+    const backgrounds: string[] = [];
+    for (let node: Element | null = el; node && backgrounds.length < 40; node = node.parentElement) {
+      backgrounds.push(getComputedStyle(node).backgroundColor);
+    }
+    const scheme = getComputedStyle(document.documentElement).colorScheme;
+    const prefersDark = scheme.includes("dark") && (scheme.trim() === "dark" || matchMedia("(prefers-color-scheme: dark)").matches);
+    const surface = surfaceFor(backgrounds, prefersDark);
+    surfaceCache.current.map.set(el, surface);
+    return surface;
+  };
+  const surfaceAt = (x: number, y: number): Surface =>
+    theme === "auto" ? surfaceOf(document.elementsFromPoint(x, y).find((el) => el !== host && !host.contains(el)) ?? document.body) : "dark";
+
+  const hoverRect = hover?.el.isConnected ? hover.el.getBoundingClientRect() : null;
+  const draftRect = draft ? liveRect(draft) : null;
+
+  let popoverStyle: CSSProperties | undefined;
+  if (draftRect && draft?.area?.wholePage) {
+    popoverStyle = { top: 16, left: Math.max(8, (innerWidth - POPOVER_WIDTH) / 2), width: POPOVER_WIDTH };
+  } else if (draftRect) {
+    const below = draftRect.bottom + 8 + POPOVER_HEIGHT < innerHeight;
+    const top = below ? draftRect.bottom + 8 : Math.max(8, draftRect.top - 8 - POPOVER_HEIGHT);
+    const left = Math.min(Math.max(8, draftRect.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
+    popoverStyle = { top, left, width: POPOVER_WIDTH };
+  }
+
+  const openPinData = openPin ? pagePins.find((pin) => pin.id === openPin) : undefined;
+  const openPlaced = openPinData ? placed.find((entry) => entry.pin.id === openPinData.id) : undefined;
+  const openPinRect = openPlaced?.rect;
+  placedIds.current = new Set(placed.map((entry) => entry.pin.id));
+  const listed = list === "page" ? wholePagePins : list === "loose" ? loose : [];
+
+  /** The conversation on a pin, and a field for the answer while the agent waits for one (plan §7.10). */
+  const thread = (pin: Pin) => (
+    <>
+      {pin.thread.length > 0 && (
+        <ol className="pek-thread">
+          {pin.thread.slice(-6).map((message, index) => (
+            <li key={`${message.at}-${index}`} className="pek-msg" data-from={message.from}>
+              {message.from === "agent" && <SparkIcon />}
+              <span>{message.text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {pin.status === "needs_input" && pin.thread.at(-1)?.from === "agent" && (
+        <label className="pek-reply">
+          <textarea
+            ref={(el) => {
+              if (el && focusReply.current === pin.id) {
+                focusReply.current = null;
+                el.focus();
+              }
+            }}
+            data-reply-pin={pin.id}
+            className="pek-reply__input"
+            placeholder="Svar agenten …"
+            rows={1}
+            maxLength={LIMITS.message}
+            value={replies[pin.id] ?? ""}
+            onChange={(event) => {
+              if (!event.nativeEvent.isTrusted) return;
+              const text = event.target.value;
+              setReplies((current) => ({ ...current, [pin.id]: text }));
+            }}
+          />
+          <Kbd>⏎</Kbd>
+        </label>
+      )}
+    </>
+  );
+  const railShown = altHeld || loose.length > 0 || fixedHere > 0 || wholePagePins.length > 0;
+  const railSurface = railShown ? surfaceAt(innerWidth - 28, innerHeight / 2) : "dark";
+
+  return (
+    <div className="pek-layer" data-theme={theme}>
+      {hoverRect && hover && (
+        <>
+          {/* Keyed by element: a new element restarts the shimmer's delay. */}
+          <div key={hover.selector} className="pek-outline" style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
+          <div className="pek-label" data-surface={surfaceOf(hover.el)} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
+            {hover.label}
+          </div>
+        </>
+      )}
+
+      {draftRect &&
+        (draft?.area?.wholePage ? (
+          <div className="pek-outline pek-outline--page" />
+        ) : draft?.area ? (
+          <div className="pek-area pek-area--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
+        ) : (
+          <div className="pek-outline pek-outline--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
+        ))}
+
+      {marquee && (
+        <div className="pek-area" style={{ top: marquee.y, left: marquee.x, width: marquee.width, height: marquee.height }}>
+          <span className="pek-area__size">
+            {Math.round(marquee.width)} × {Math.round(marquee.height)}
+          </span>
+        </div>
+      )}
+
+      {openPlaced && openPlaced.pin.target.kind === "area" && (
+        <div className="pek-area pek-area--pin" style={{ top: openPlaced.rect.top, left: openPlaced.rect.left, width: openPlaced.rect.width, height: openPlaced.rect.height }} />
+      )}
+
+      {placed.map(({ pin, el, rect }) => (
+        <button
+          key={pin.id}
+          type="button"
+          className="pek-dot"
+          data-status={pin.status}
+          data-pin-id={pin.id}
+          data-surface={surfaceOf(el)}
+          title={`#${pin.number} ${pin.comment} – ${STATUS_LABEL[pin.status]}`}
+          style={dotPosition(rect, { width: document.documentElement.clientWidth || innerWidth, height: innerHeight })}
+          tabIndex={-1}
+          onClick={(event) => {
+            if (!event.isTrusted) return;
+            if (openPin === pin.id) return setOpenPin(null);
+            // An empty draft just closes; one with text stays, under the card, until the user goes back to it.
+            if (draftRef.current && !hasInput(draftRef.current)) setDraft(null);
+            setOpenPin(pin.id);
+            setFront("card");
+          }}
+        >
+          {pin.number}
+        </button>
+      ))}
+
+      {openPinData && openPinRect && (
+        <div
+          className="pek-card pek-enter"
+          data-surface={surfaceOf(openPlaced?.el)}
+          style={{ top: openPinRect.top + 16, left: Math.min(openPinRect.right - 10, innerWidth - 292), zIndex: front === "card" ? 2 : 1 }}
+          onPointerDown={() => setFront("card")}
+        >
+          <div className="pek-card__head">
+            <span className="pek-card__num">#{openPinData.number}</span>
+            <span className="pek-state" data-status={openPinData.status}>
+              {STATUS_LABEL[openPinData.status]}
+            </span>
+            <button type="button" className="pek-close" aria-label="Lukk" tabIndex={-1} onClick={() => setOpenPin(null)}>
+              <CloseIcon />
+            </button>
+          </div>
+          <p className="pek-card__comment">{openPinData.comment}</p>
+          {openPinData.statusNote && (
+            <p className="pek-card__note">
+              <SparkIcon />
+              <span>{openPinData.statusNote}</span>
+            </p>
+          )}
+          {thread(openPinData)}
+          <div className="pek-card__actions">
+            {ACTIVE_STATUSES.includes(openPinData.status) && (
+              <button
+                type="button"
+                className="pek-button pek-button--primary"
+                data-testid="send"
+                aria-label="Send til økt"
+                title="Send til økt"
+                tabIndex={-1}
+                onClick={(event) => {
+                  if (realPointerClick(event)) void openPicker(openPinData, openPinRect);
+                }}
+              >
+                <SendIcon />
+              </button>
+            )}
+            <button
+              type="button"
+              className="pek-button pek-button--danger"
+              data-testid="remove"
+              aria-label="Fjern"
+              title={openPinData.status === "fixed" ? "Ferdig: skjul pinen" : "Fjern: skjul pinen fra siden, hooken og list_pins"}
+              tabIndex={-1}
+              onClick={(event) => {
+                if (realPointerClick(event)) void removePin(openPinData);
+              }}
+            >
+              <TrashIcon />
+            </button>
+            {openPinData.deliverTo && (
+              <span className="pek-card__meta">
+                {deliveryLabel(openPinData.delivered, sentTo[openPinData.id] ?? sessionNames?.names[openPinData.deliverTo], !!sessionNames)}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {railShown && (
+        <div
+          className="pek-rail"
+          data-surface={railSurface}
+          role="toolbar"
+          aria-label="Pek"
+          onPointerEnter={() => (railHovered.current = true)}
+          onPointerLeave={() => (railHovered.current = false)}
+        >
+          <button
+            type="button"
+            className="pek-rail__btn"
+            data-kind="new-page"
+            data-testid="page-pin"
+            aria-label="Ny pin for hele siden"
+            title="Ny pin for hele siden"
+            tabIndex={-1}
+            onClick={(event) => {
+              if (realPointerClick(event)) void startAreaDraft({ x: 0, y: 0, width: innerWidth, height: innerHeight }, true);
+            }}
+          >
+            <PagePlusIcon />
+          </button>
+          {wholePagePins.length > 0 && (
+            <button
+              type="button"
+              className="pek-rail__btn"
+              data-kind="page"
+              data-testid="page-pins"
+              aria-expanded={list === "page"}
+              aria-label={`${wholePagePins.length} ${wholePagePins.length === 1 ? "pin" : "pins"} for hele siden`}
+              title={`${wholePagePins.length} ${wholePagePins.length === 1 ? "pin" : "pins"} for hele siden`}
+              tabIndex={-1}
+              onClick={(event) => {
+                if (realPointerClick(event)) setList((v) => (v === "page" ? null : "page"));
+              }}
+            >
+              <PageIcon />
+              <span className="pek-rail__n">{wholePagePins.length}</span>
+            </button>
+          )}
+          {fixedHere > 0 && (
+            <button
+              type="button"
+              className="pek-rail__btn"
+              data-kind="fixed"
+              data-testid="toggle-fixed"
+              aria-pressed={showFixed}
+              aria-label={showFixed ? "Skjul fiksede pins" : `Vis ${fixedHere} fiksede pins`}
+              title={showFixed ? "Skjul fiksede pins" : `Vis ${fixedHere} fiksede pins`}
+              tabIndex={-1}
+              onClick={(event) => {
+                if (realPointerClick(event)) setShowFixed((v) => !v);
+              }}
+            >
+              <CheckIcon />
+              <span className="pek-rail__n">{fixedHere}</span>
+            </button>
+          )}
+          {loose.length > 0 && (
+            <button
+              type="button"
+              className="pek-rail__btn pek-loose__toggle"
+              data-kind="loose"
+              data-testid="loose"
+              aria-expanded={list === "loose"}
+              aria-label={`${loose.length} ${loose.length === 1 ? "pin" : "pins"} uten element på siden`}
+              title={`${loose.length} ${loose.length === 1 ? "pin" : "pins"} uten element på siden`}
+              tabIndex={-1}
+              onClick={() => setList((v) => (v === "loose" ? null : "loose"))}
+            >
+              <UnlinkIcon />
+              <span className="pek-rail__n">{loose.length}</span>
+            </button>
+          )}
+        </div>
+      )}
+      {listed.length > 0 && (
+        <ul className="pek-loose__list" data-surface={railSurface} data-list={list ?? undefined}>
+          {listed.map((pin) => (
+            <li key={pin.id} data-pin-id={pin.id}>
+              <div className="pek-loose__head">
+                <span className="pek-card__num">#{pin.number}</span>
+                <span className="pek-loose__comment">{pin.comment}</span>
+              </div>
+              {pin.statusNote && (
+                <p className="pek-card__note">
+                  <SparkIcon />
+                  <span>{pin.statusNote}</span>
+                </p>
+              )}
+              {thread(pin)}
+              <div className="pek-card__actions">
+                <span className="pek-state" data-status={pin.status}>
+                  {STATUS_LABEL[pin.status]}
+                </span>
+                <span style={{ marginLeft: "auto" }} />
+                {ACTIVE_STATUSES.includes(pin.status) && (
+                  <button
+                    type="button"
+                    className="pek-button pek-button--primary"
+                    data-testid="send"
+                    aria-label="Send til økt"
+                    title="Send til økt"
+                    tabIndex={-1}
+                    onClick={(event) => {
+                      if (!realPointerClick(event)) return;
+                      setList(null);
+                      void openPicker(pin, event.currentTarget.getBoundingClientRect());
+                    }}
+                  >
+                    <SendIcon />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="pek-button pek-button--danger"
+                  data-testid="remove"
+                  aria-label="Fjern"
+                  title="Fjern: skjul pinen fra siden, hooken og list_pins"
+                  tabIndex={-1}
+                  onClick={(event) => {
+                    if (realPointerClick(event)) void removePin(pin);
+                  }}
+                >
+                  <TrashIcon />
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {draft && popoverStyle && (draft.mode === "edit" && draftRect ? (
+        // Edit the text in place: same font as the element, inside our own layer (the page's DOM is untouched).
+        <div
+          className="pek-inline pek-enter"
+          data-surface={surfaceOf(draft.el)}
+          style={{ top: draftRect.top - 6, left: draftRect.left - 6, width: Math.max(draftRect.width + 12, 220), zIndex: front === "draft" ? 2 : 1 }}
+          onPointerDown={() => setFront("draft")}
+          role="dialog"
+          aria-label="Rediger teksten"
+        >
+          <textarea
+            ref={textareaRef}
+            className="pek-inline__input"
+            style={{ ...fontOf(draft.el), minHeight: draftRect.height + 4 }}
+            value={draft.text}
+            disabled={draft.saving}
+            rows={Math.max(1, Math.round(draftRect.height / 24))}
+            maxLength={LIMITS.editText}
+            onChange={(event) => {
+              if (!event.nativeEvent.isTrusted) return;
+              const text = event.target.value;
+              setDraft((current) => (current ? { ...current, text } : current));
+            }}
+          />
+          {draft.error && <div className="pek-popover__error">{ERROR_TEXT[draft.error]}</div>}
+          <div className="pek-keys">
+            {draft.saving ? (
+              "Skriver til koden …"
+            ) : (
+              <>
+                <span className="pek-keys__k"><Kbd>⏎</Kbd>lagre i koden</span>
+                <span className="pek-keys__k pek-keys__end"><Kbd>esc</Kbd></span>
+              </>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div
+          className="pek-popover pek-enter"
+          data-surface={surfaceOf(draft.el)}
+          style={{ ...popoverStyle, zIndex: front === "draft" ? 2 : 1 }}
+          onPointerDown={() => setFront("draft")}
+          role="dialog"
+          aria-label="Ny Pek-pin"
+        >
+          <div className="pek-popover__head">
+            <div className="pek-popover__label" title={draft.label}>{draft.label}</div>
+            {draft.editable !== null && !draft.notice && !draft.text.trim() && !draft.saving && (
+              <button
+                type="button"
+                className="pek-button pek-popover__edit"
+                title="Rediger teksten direkte (⌥ + dobbeltklikk)"
+                tabIndex={-1}
+                onClick={(event) => {
+                  if (realPointerClick(event)) enterEditMode();
+                }}
+              >
+                <PenIcon />
+                tekst
+              </button>
+            )}
+          </div>
+          {draft.notice && <div className="pek-popover__notice">{draft.notice}</div>}
+          <textarea
+            ref={textareaRef}
+            className="pek-popover__input"
+            placeholder="Hva vil du endre?"
+            value={draft.text}
+            disabled={draft.saving}
+            rows={3}
+            maxLength={LIMITS.comment}
+            onChange={(event) => {
+              // A page script can set the value and fire `input`; React then restores ours.
+              if (!event.nativeEvent.isTrusted) return;
+              const text = event.target.value;
+              setDraft((current) => (current ? { ...current, text } : current));
+            }}
+          />
+          {draft.error && (
+            <div className="pek-popover__error">
+              {ERROR_TEXT[draft.error]}
+              {draft.error === "no_repo" && <> ({location.origin})</>}
+              {(draft.error === "no_token" || draft.error === "bad_token") && (
+                <button type="button" className="pek-link" onClick={() => void send("openOptions", {})}>
+                  Åpne innstillinger
+                </button>
+              )}
+              {draft.error === "invalid" && draft.errorDetail && <div className="pek-popover__detail">{draft.errorDetail}</div>}
+            </div>
+          )}
+          <div className="pek-keys">
+            {draft.saving ? (
+              "Lagrer …"
+            ) : (
+              <>
+                <span className="pek-keys__k"><Kbd>⏎</Kbd>kø</span>
+                <span className="pek-keys__k"><Kbd>⌘⏎</Kbd>send til økt</span>
+                <span className="pek-keys__k pek-keys__end"><Kbd>esc</Kbd></span>
+              </>
+            )}
+          </div>
+        </div>
+      ))}
+
+      {picker && (
+        <div
+          ref={pickerElRef}
+          className="pek-popover pek-picker pek-enter"
+          data-surface={surfaceAt(picker.rect.left + picker.rect.width / 2, picker.rect.top + picker.rect.height / 2)}
+          style={pickerStyle(picker.rect, pickerHeight(picker.sessions ? pickerOptions(picker.sessions) : null))}
+          role="dialog"
+          aria-label={`Send pin #${picker.pin.number} til en Claude-økt`}
+          tabIndex={-1}
+        >
+          <div className="pek-popover__label">Send #{picker.pin.number} til</div>
+          {!picker.sessions ? (
+            <div className="pek-keys">Finner økter …</div>
+          ) : (
+            <ul className="pek-picker__list" role="listbox">
+              {pickerOptions(picker.sessions).map((option, index) => (
+                <li
+                  key={option.kind === "session" ? option.session.sessionId : "terminal"}
+                  role="option"
+                  aria-selected={index === picker.selected}
+                  className="pek-picker__option"
+                  data-kind={option.kind}
+                  onClick={(event) => {
+                    if (realPointerClick(event)) void sendFromPicker(index);
+                  }}
+                >
+                  {option.kind === "session" ? (
+                    <>
+                      <span className="pek-picker__title">
+                        <span className="pek-picker__name">{sessionTitle(option.session)}</span>
+                        {index === 0 && <span className="pek-picker__tag">forslag</span>}
+                      </span>
+                      {sessionPrompt(option.session) && <span className="pek-picker__prompt">{sessionPrompt(option.session)}</span>}
+                      <span className="pek-picker__meta">{sessionMeta(option.session, Date.now())}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="pek-picker__title">
+                        <TerminalIcon />
+                        Ny økt i Terminal
+                      </span>
+                      <span className="pek-picker__meta">
+                        tillatelser <strong data-testid="permission-mode">{PERMISSION_LABEL[picker.permissionMode]}</strong> · <Kbd>tab</Kbd> bytter
+                      </span>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {picker.error && (
+            <div className="pek-popover__error">
+              {ERROR_TEXT[picker.error]}
+              {picker.errorDetail && picker.error !== "old_daemon" && <div className="pek-popover__detail">{picker.errorDetail}</div>}
+            </div>
+          )}
+          <div className="pek-keys">
+            {picker.sending ? (
+              "Sender …"
+            ) : (
+              <>
+                <span className="pek-keys__k"><Kbd>↑↓</Kbd></span>
+                <span className="pek-keys__k"><Kbd>⏎</Kbd>send</span>
+                <span className="pek-keys__k pek-keys__end"><Kbd>esc</Kbd>behold i køen</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="pek-toast" data-surface={surfaceAt(innerWidth / 2, innerHeight - 44)} role="status">
+          <span className="pek-toast__text">{toast.text}</span>
+          {toast.action && (
+            <button
+              type="button"
+              className="pek-toast__action"
+              tabIndex={-1}
+              onClick={(event) => {
+                if (!realPointerClick(event)) return;
+                const run = toast.action?.run;
+                setToast(null);
+                run?.();
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
