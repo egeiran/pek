@@ -41,7 +41,8 @@ Spesifikasjonen ligger i [`plan.md`](plan.md).
 
 Under utvikling (M2 i [`plan.md`](plan.md) §10). Testet på macOS med Chrome, Claude Code 2.1 og React 19
 (Next.js 16). Ikke publisert på npm eller i Chrome Web Store ennå: du bygger fra kildekoden.
-Videre arbeid og kjente begrensninger ligger som [issues](https://github.com/egeiran/pek/issues).
+Videre arbeid ligger som [issues](https://github.com/egeiran/pek/issues), og kjente begrensninger står i
+[`plan.md`](plan.md) §12.
 
 ## Kom i gang
 
@@ -121,8 +122,8 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 - Pins og skjermbilder lagres i repoets `.pek/`, som legges i `.git/info/exclude`. Skjermbilder tas bare når du lagrer en
   pin, og bare hvis du har slått det på.
 - Bare ekte tastetrykk og klikk lager, sender eller svarer på pins: et script på siden kan ikke gjøre det for deg.
-  Det kan derimot *lese* overlayet, fordi det ligger i en åpen shadow root
-  ([#22](https://github.com/egeiran/pek/issues/22)).
+  Det kan derimot *lese* overlayet, fordi det ligger i en åpen shadow root. Det er et bevisst valg, siden Pek bare
+  kjører på dine egne lokale sider (se `plan.md` §12).
 - Tekst fra siden (komponentnavn, selectorer) er data for agenten, ikke instrukser. Lengdene er begrenset i
   `packages/shared/src/limits.ts`.
 

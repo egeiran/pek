@@ -26,7 +26,7 @@ uten copy-paste og uten å forlate siden.
 **Ikke-mål (foreløpig)**
 - Ingen sky, ingen konto, ingen telemetri. Alt kjører lokalt.
 - Ingen støtte for **skyøkter** (Claude Code som kjører i Anthropics sky, f.eks. desktop-appen med et sky-environment). De ser ikke `~/.claude/settings.json` og når ikke `localhost`. Pek krever lokal økt. (Mulig senere via sky-synk, se M3 «Deling».)
-- Ingen deling med andre (kunde/teammate) – det er v2+ (se §10).
+- Ingen deling med andre (kunde/teammate). Lagt bort 28.11 ([#19](https://github.com/egeiran/pek/issues/19)).
 - Ingen kildefil:linje-mapping i MVP (se §7.3).
 
 ## 3. Brukerflyt (MVP)
@@ -178,7 +178,7 @@ Verktøybeskrivelsene skal si eksplisitt: *«Hent skjermbilde bare når kommenta
 synlig tekst (maks 200 tegn), tagName, klasser, rolle/aria-label, komponentkjede, URL, route, viewport, devicePixelRatio, tidspunkt.
 
 **Fanges alltid, sendes kun ved behov (lazy):** skjermbilde-crop (med 24px margin), computed styles
-for et utvalg egenskaper (display, position, størrelser, margin/padding, font, farger), outerHTML (maks 2 kB), siste console-feil.
+for et utvalg egenskaper (display, position, størrelser, margin/padding, font, farger), outerHTML (maks 2 kB). (Console-feil er lagt bort 28.11, [#3](https://github.com/egeiran/pek/issues/3).)
 
 Skjermbilde: `chrome.tabs.captureVisibleTab` i background → crop med `OffscreenCanvas` → PNG → sendes til daemon.
 - Skala = `bitmap.width / innerWidth` (fungerer også med sidezoom). Marginen klemmes til viewporten. Skjul overlayet før capture. (S6)
@@ -194,14 +194,14 @@ Skjermbilde: `chrome.tabs.captureVisibleTab` i background → crop med `Offscree
 - **Next-interne** (`AppRouter`, `InnerLayoutRouter`, `SegmentViewNode`, `RedirectBoundary` …) filtreres med en eksakt blokkliste, testet mot Next 15 og 16. Navn som begynner med `__` hoppes over. Behold maks 6 nærmeste. Resultat: `["RootLayout", "Header", "NavMenu", "NavButton"]`.
 - Prod-bygg: navnene er minifisert (`c > p > d`). Ser alle navnene minifisert ut (≤ 2 tegn), sendes tom kjede i stedet for støy.
 - Kommunikasjon main world ↔ content script: det isolerte scriptet sender en `CustomEvent` på selve elementet (felles DOM gir element-identitet), og main world svarer med `window.postMessage`. Kanal-id-en hindrer kollisjoner, men er ingen sikkerhetsgrense. (Testet i S1.)
-- Ikke-React-sider: `componentChain = []`, alt annet fungerer likt. (Svelte/Vue-adaptere er v2.)
+- Ikke-React-sider: `componentChain = []`, alt annet fungerer likt. (Svelte/Vue-adaptere er lagt bort 28.11, [#18](https://github.com/egeiran/pek/issues/18).)
 
 ### 7.4 Re-ankring etter HMR/reload
 Ved innlasting: for hver åpen pin, prøv `selector`; hvis treff har annen tekst, søk etter element med samme tekst + tagName;
 hvis ingenting, vis pinen i listen bak lenke-ikonet på skinnen til høyre (pins uten element) i stedet for å plassere den feil.
 
 ### 7.5 Status-oppdatering
-Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins (WebSocket/SSE er v1), og ved fokus. Prikker vises for aktive pins på samme path (open, in_progress, needs_input). `fixed` skjules (28.11): når agenten fikser en pin mens siden er åpen, kommer toasten «Pin #3 er fikset: <note>» med «Vis», og hake-knappen på skinnen til høyre viser dem til siden lastes på nytt. `verified` og `wontfix` vises aldri.
+Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ved fokus (push med SSE er lagt bort 28.11, [#4](https://github.com/egeiran/pek/issues/4)). Prikker vises for aktive pins på samme path (open, in_progress, needs_input). `fixed` skjules (28.11): når agenten fikser en pin mens siden er åpen, kommer toasten «Pin #3 er fikset: <note>» med «Vis», og hake-knappen på skinnen til høyre viser dem til siden lastes på nytt. `verified` og `wontfix` vises aldri.
 
 **Fjern** (kortet til en prikk, 28.11): setter `verified` på en fikset pin og `wontfix` på alt annet, med `PATCH /pins/:id`. Begge skjules overalt: på siden, i hooken og i `list_pins` (som standard). Filen blir liggende i `.pek/pins/`, så tallet brukes aldri om igjen, og «Angre» i toasten setter den gamle statusen tilbake. Ingen endring i dataformatet. Ekte sletting av gamle filer: se «Åpne spørsmål».
 
@@ -227,14 +227,14 @@ Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins (WebSo
   `set_status`, og agenten ventet på brukeren. Derfor ber hooken agenten oppsummere pinen og spørre «Skal jeg ta #4 nå?»;
   brukerens «ja» i terminalen er klarsignalet. En økt som står og venter, får pinen ved neste prompt.
   Claude Codes «kanaler» (forhåndsversjon) kan også vekke en ledig økt, men krever et flagg ved oppstart og et
-  bekreftelsesvindu hver gang; utsatt (§12).
+  bekreftelsesvindu hver gang; lagt bort 28.11, siden køen og Stop-hooken dekker behovet ([#11](https://github.com/egeiran/pek/issues/11)).
 - **Ny økt i Terminal:** daemonen velger en UUID, merker pinen for den, skriver `~/.pek/launch/<uuid>.command`
   (kun eier) og åpner den med `open -a Terminal` (ingen AppleScript, ingen dialog). Filen kjører
   `claude --session-id <uuid> -n "Pek #3" --permission-mode <valgt> "<prompt>"` i repoet, på en tom skjerm, og blir et
   vanlig skall i repoet når Claude avslutter (ikke «[Process completed]»). Prompten bygges av daemonen fra
   pin-nummer og id, aldri fra tekst i forespørselen. Den nye øktens hook leverer pinen ved første prompt.
 - **Bakgrunnsøkt** (`claude --bg`) er ikke med ennå. Den redigerer i en egen git-worktree, så endringen synes ikke på
-  localhost, og `--bg` ignorerer `--session-id`. Kommer som et ekstra valg når en pin er fikset i bakgrunnen (S8 ⏳).
+  localhost, og `--bg` ignorerer `--session-id`. Lagt bort 28.11 ([#14](https://github.com/egeiran/pek/issues/14)).
 - Krever at mappen er godkjent i Claude Code (har man kjørt `claude` der, er den det).
 - Bare ekte *peker*-klikk og ekte tastetrykk styrer prikkene, kortet og velgeren. Et Enter på en av våre knapper som
   siden har gitt fokus, blir et «ekte» klikk i Chrome, så knappene krever `detail > 0` og står utenfor Tab-rekkefølgen.
@@ -396,25 +396,22 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
 - [x] **Rediger tekst** (§7.7): ⌥ + dobbeltklikk → en pin «endre X til Y (står i fil:linje)». Direkte skriving i koden finnes, men er **av som standard** (stopperegel etter fjerde gjennomgang); slås på med `textEdits.write`. Testet: enhetstester med oxc som orakel, alle tilfellene fra fire gjennomganger, e2e (22 steg, med skriving på), ekte HMR mot playground.
 - [ ] Direkte tekstskriving på som standard: krever en ny uavhengig gjennomgang uten viktige funn (se §12, [#5](https://github.com/egeiran/pek/issues/5)).
 - [x] **⌥ + dra (område) og pin for hele siden** (§7.9). Testet: enhetstester for geometri, beholder og re-ankring, e2e (drag fra tekst og fra lenke uten markering eller navigering, skjelvende klikk forblir klikk, falskt drag fra siden avvises, prikken kommer tilbake etter reload, sidepin fra skinnen), og utsnittene er sett på. Ekte agent (Sonnet, `AGENT_SCENARIOS=3`): fant `ProductList` fra område-pinen alene og økte `gap` (13 s).
-- [ ] Canvas-støtte (koordinater, ev. `window.__PEK_SCENE__`-hook for Three.js) ([#13](https://github.com/egeiran/pek/issues/13))
 - [x] **`ask` / `get_replies` + tråd i overlayet** (§7.10). Testet: daemon-tester (svaret går til økten som spurte, én gang; `get_replies` teller som levert; kø-pins nevnes igjen), MCP mot bygget shim (`get_replies` venter og får svaret innen et sekund), e2e (spørsmål via MCP → toast → svar på siden → hook og `get_replies` har svaret; siden kan ikke skrive eller sende svaret selv). Ekte agent (Sonnet, `AGENT_SCENARIOS=4`): spurte «større knapp, kontrastfarge, eller begge?» med `ask`, ventet med `get_replies`, fikk svaret fra siden og gjorde akkurat det (21 s).
 - [x] `pek install`: legger inn MCP + hook automatisk (+ `pek uninstall`, begge med `--dry-run`, §8). Testet: 26 enhetstester mot midlertidig `CLAUDE_CONFIG_DIR`/`PEK_HOME` og en falsk `claude` (ny installasjon, andre kjøring uten endringer, håndskrevet oppsett, gammel `cli.js` flyttes, ugyldig JSON avvises byte for byte, symlenke, filmodus, backup, `--dry-run`, uten `claude`, `claude` som feiler, uninstall som bare fjerner Pek sitt), og den bygde `cli.js` kjørt i et midlertidig miljø. Ikke kjørt mot ekte `~/.claude`.
-- [ ] Bakgrunnsøkt som ekstra valg i velgeren (etter S8: fikser en pin i en worktree, og `get_pin`/`set_status` fra worktreen) ([#14](https://github.com/egeiran/pek/issues/14))
-- [ ] Lazy-data: console-feil (computed styles og outerHTML finnes fra M1) ([#3](https://github.com/egeiran/pek/issues/3))
 - [x] Origin-mapping for preview/egne domener (`~/.pek/config.json` → `origins`; finnes, men er ikke dokumentert for brukere)
 - [x] **Utseende** (§7.8): mørkt glass eller «følger siden», ikoner, skinne, bevegelse. Testet: e2e med skjermbilder på lys og mørk flate.
 - [x] **Kø til en opptatt økt** (§7.6, §8): Stop-hooken leverer sendte pins når turen er ferdig, og agenten spør om den skal ta dem. Testet: daemon-tester, e2e med den ekte hook-prosessen, og en ekte økt (28.11).
 - [ ] Uavhengig gjennomgang av område, tråd, Stop-hook, `pek install` og utseende ([#1](https://github.com/egeiran/pek/issues/1))
-- [ ] SSE i stedet for polling ([#4](https://github.com/egeiran/pek/issues/4))
+- [ ] Fortløpende status mens agenten jobber: prikken endrer seg når pinen plukkes opp, og kortet viser hva agenten gjør ([#25](https://github.com/egeiran/pek/issues/25))
 
 **M3 – v2 → open source**
-- [ ] «Fiks nå»-knapp: daemon starter `claude -p "…"` i repoet for valgte pins (delvis dekket av «Ny økt i Terminal» i M2) ([#15](https://github.com/egeiran/pek/issues/15))
-- [ ] Verifiseringsloop: agenten åpner siden med egne browser-verktøy, legger ved etter-bilde på pinen ([#2](https://github.com/egeiran/pek/issues/2))
-- [ ] «Gjør som dette»: fang element (bilde + styles + HTML) fra *andres* sider som referanse på en pin ([#16](https://github.com/egeiran/pek/issues/16))
-- [ ] Stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17))
-- [ ] Adaptere for Svelte/Vue; valgfri dev-plugin for kildefil:linje hvis søk bommer ofte ([#18](https://github.com/egeiran/pek/issues/18))
-- [ ] Deling: lite script-tag på preview + enkel backend (f.eks. Supabase) → daemonen synker kundens pins ned i lokal kø ([#19](https://github.com/egeiran/pek/issues/19))
-- [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6)); samle arbeidet på `main` ([#7](https://github.com/egeiran/pek/issues/7))
+- [ ] «Gjør som dette»: fang element (bilde + styles + HTML) fra *andres* sider som referanse på en pin, gjerne i en bank med ting du liker som ikke vokser i det uendelige ([#16](https://github.com/egeiran/pek/issues/16))
+- [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
+- [x] Samle arbeidet på `main` og første push (28.11, [#7](https://github.com/egeiran/pek/issues/7))
+
+**Lagt bort 28.11** (lukket som «not planned», kan åpnes igjen): canvas ([#13](https://github.com/egeiran/pek/issues/13)), bakgrunnsøkt ([#14](https://github.com/egeiran/pek/issues/14)),
+console-feil på pinen ([#3](https://github.com/egeiran/pek/issues/3)), SSE ([#4](https://github.com/egeiran/pek/issues/4)), «Fiks nå»-knapp ([#15](https://github.com/egeiran/pek/issues/15)), før- og etter-bilde ([#2](https://github.com/egeiran/pek/issues/2)),
+stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue ([#18](https://github.com/egeiran/pek/issues/18)), deling via preview ([#19](https://github.com/egeiran/pek/issues/19)).
 
 ## 11. Agentens oppførsel (gjelder også verktøybeskrivelsene)
 
@@ -426,8 +423,8 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
 ## 12. Åpne spørsmål
 
 - ~~Navn på npm~~: trengs ikke før M3 (absolutte stier, §4.2). `pek` er tatt på npm, `@egeiran/pek` var ledig 27.11.
-- Skal pins slettes automatisk N dager etter `fixed`? ([#23](https://github.com/egeiran/pek/issues/23))
-- Flere dev-servere for samme repo (f.eks. web + storybook) – én kø eller to? ([#24](https://github.com/egeiran/pek/issues/24))
+- ~~Skal pins slettes automatisk N dager etter `fixed`?~~ Lagt bort 28.11: fiksede pins er skjult på siden. ([#23](https://github.com/egeiran/pek/issues/23))
+- ~~Flere dev-servere for samme repo (f.eks. web + storybook) – én kø eller to?~~ Lagt bort 28.11: én kø per repo. ([#24](https://github.com/egeiran/pek/issues/24))
 - ~~**Flere Claude Code-økter i samme repo**~~ (løst i M2, §7.6 og §8): kø-pins nevnes bare og merkes aldri som levert; sendte pins går bare til sin økt.
 - **Ser `claude agents --json` økter fra VS Code og desktop-appen?** (S7) Hvis ikke, vises de i velgeren først når hooken har kjørt der («annen app»). ([#20](https://github.com/egeiran/pek/issues/20))
 - **Direkte tekstskriving (av som standard, §7.7) – kjente begrensninger fra fjerde gjennomgang:** tillatelseslisten ser
@@ -449,17 +446,17 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   tekst med `document.execCommand("insertText")`. Det gir en ekte `input`-hendelse, så teksten havner i kommentaren
   (du ser den før du trykker Enter). En lukket shadow root (se over) ville stengt dette. ([#22](https://github.com/egeiran/pek/issues/22))
 - **Åpen Shadow DOM viser også økttitler og siste prompt:** et script på siden kan lese velgeren mens den er åpen: tittel, navn og de første 80 tegnene av det du sist skrev i hver Claude-økt i repoet. Det kan ikke styre den (bare ekte klikk og taster teller, testet i e2e). Siden er din egen dev-server, men tredjepartsscript på den (analyse, chat-widgets) ser det samme. Henger sammen med spørsmålet under. ([#22](https://github.com/egeiran/pek/issues/22))
-- **Lukket Shadow DOM?** Overlayet bruker WXT sin standard (åpen shadow root), så et script på siden kan *lese* overlayet: kommentarene på prikkene. Å *lage* pins krever ekte hendelser (§7.1). `mode: "closed"` ville stengt lesingen, men da når ikke Playwright inn, og e2e må skrives om. Avgjøres før M3 (deling). ([#22](https://github.com/egeiran/pek/issues/22))
-- **Levert, men aldri vist:** `/deliver` merker sendte pins som levert før hooken har skrevet dem ut. Svarer daemonen tregere enn hookens 400 ms, gir hooken opp, og pinen vises ikke. `list_pins` ser den fortsatt. Sjeldent, og gjelder nå bare sendte pins. ([#10](https://github.com/egeiran/pek/issues/10))
-- **Hook og MCP kan se ulike repoer:** hooken bruker `cwd` fra Claude Code (stdin), mens MCP-shimen bruker sin egen cwd ved oppstart. I et nøstet repo eller en submodul kan de være forskjellige, og da avviser `get_pin` en pin hooken nettopp leverte. Ikke observert. (Lenkede worktrees er håndtert: begge ser hovedrepoet.) ([#10](https://github.com/egeiran/pek/issues/10))
+- **Lukket Shadow DOM?** Overlayet bruker WXT sin standard (åpen shadow root), så et script på siden kan *lese* overlayet: kommentarene på prikkene. Å *lage* pins krever ekte hendelser (§7.1). `mode: "closed"` ville stengt lesingen, men da når ikke Playwright inn, og e2e må skrives om. Lagt bort 28.11: den åpne beholdes, siden Pek bare kjører på dine egne lokale sider. Tas opp igjen hvis det endrer seg. ([#22](https://github.com/egeiran/pek/issues/22))
+- **Levert, men aldri vist:** `/deliver` merker sendte pins som levert før hooken har skrevet dem ut. Svarer daemonen tregere enn hookens 400 ms, gir hooken opp, og pinen vises ikke. `list_pins` ser den fortsatt. Sjeldent, og gjelder nå bare sendte pins. Lagt bort 28.11. ([#10](https://github.com/egeiran/pek/issues/10))
+- **Hook og MCP kan se ulike repoer:** hooken bruker `cwd` fra Claude Code (stdin), mens MCP-shimen bruker sin egen cwd ved oppstart. I et nøstet repo eller en submodul kan de være forskjellige, og da avviser `get_pin` en pin hooken nettopp leverte. Ikke observert. (Lenkede worktrees er håndtert: begge ser hovedrepoet.) Lagt bort 28.11. ([#10](https://github.com/egeiran/pek/issues/10))
 - ~~Valgfri `<all_urls>` for skjermbilder~~: godkjenningsdialogen er testet manuelt 27.11 og virker; skjermbildene blir skarpe i 2×.
 - `~/.pek/config.json` med `origins` (M2) finnes allerede i daemonen, fordi e2e-testen bruker den for å skrive pins til et midlertidig repo.
 - **Pins på tekst som endrer seg** (en hero som bytter ord) finnes ikke igjen etter reload og havner i listen uten element:
   re-ankringen stoler bevisst ikke på en selector når teksten er endret (§7.4). ([#8](https://github.com/egeiran/pek/issues/8))
 - **En sides egen widget kan legge seg over Pek** (sett på en ekte app, årsak ikke funnet; top layer?). Knappene er flyttet
-  til skinnen midt på høyre kant. ([#9](https://github.com/egeiran/pek/issues/9))
-- **Vekke en ledig økt** med Claude Codes kanaler (forhåndsversjon): utsatt 28.11, se §7.6. ([#11](https://github.com/egeiran/pek/issues/11))
+  til skinnen midt på høyre kant. Lagt bort 28.11; åpnes igjen hvis det skjer på nytt. ([#9](https://github.com/egeiran/pek/issues/9))
+- ~~**Vekke en ledig økt** med Claude Codes kanaler~~: lagt bort 28.11, se §7.6. ([#11](https://github.com/egeiran/pek/issues/11))
 - **«Følger siden»** ser bare på `background-color`, ikke bilder og gradienter (§7.8). ([#12](https://github.com/egeiran/pek/issues/12))
-- **Spør agenten av seg selv** med `ask` når en pin er tvetydig? Testet bare når den ble bedt om det. ([#21](https://github.com/egeiran/pek/issues/21))
+- ~~**Spør agenten av seg selv** med `ask` når en pin er tvetydig?~~ Testet bare når den ble bedt om det. Lagt bort 28.11. ([#21](https://github.com/egeiran/pek/issues/21))
 - **Claude Code lar ikke en agent starte arbeid fra en hook** uten brukerens ja (auto mode stoppet det i en ekte økt
   28.11). Stop-hooken ber derfor agenten spørre (§7.6). Gjelder trolig også kanaler.
