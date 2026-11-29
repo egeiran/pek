@@ -431,6 +431,7 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   (§12). En lukket shadow root stopper ikke det (prøvd 29.11). Resten:
   §12, «Mindre funn».
 - [ ] Fortløpende status mens agenten jobber: prikken endrer seg når pinen plukkes opp, og kortet viser hva agenten gjør ([#25](https://github.com/egeiran/pek/issues/25))
+- [ ] Felles uttrykk for Peks egne sider: innstillingssiden, ikon og nye paneler får overlayets tokens og komponenter (§7.8) ([#26](https://github.com/egeiran/pek/issues/26))
 
 **M3 – v2 → open source**
 - [ ] «Gjør som dette»: fang element (bilde + styles + HTML) fra *andres* sider som referanse på en pin, gjerne i en bank med ting du liker som ikke vokser i det uendelige ([#16](https://github.com/egeiran/pek/issues/16))
