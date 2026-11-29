@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { DaemonClient } from "./client.js";
 import { daemonUrl, ensureToken, HOST, pekHome, pekPort, tokenPath } from "./config.js";
 import { launchInTerminal, launchPrompt, sessionName, terminalOpener } from "./launch.js";
+import { pinAttacher, Picks } from "./picks.js";
+import { RefStore } from "./refs.js";
 import { PortResolver, textEditsAllowed } from "./resolve.js";
 import { createPekServer, type Launcher } from "./server.js";
 import { agentsRunner, findClaudeBin, SessionDirectory } from "./sessions.js";
@@ -22,6 +24,11 @@ export async function start(): Promise<void> {
   const token = ensureToken(home);
   const store = new PinStore(home, log);
   await store.init();
+  const refs = new RefStore(home, log);
+  // Clean the bank at start (expired references go); later on every read and write.
+  await refs.list().catch((error: unknown) => log(`banken: ${error instanceof Error ? error.message : String(error)}`));
+  // A pick tied to a pin puts the picked references on it, as copies (like the extension does).
+  const picks = new Picks(refs, pinAttacher(store, refs));
   const claudeBin = findClaudeBin();
   const sessions = new SessionDirectory(agentsRunner(claudeBin), Date.now, new TranscriptLabels().read);
   const open = terminalOpener();
@@ -34,6 +41,9 @@ export async function start(): Promise<void> {
     : undefined;
   const server = createPekServer({
     store,
+    refs,
+    picks,
+    home,
     resolver: new PortResolver(undefined, join(home, "config.json")),
     sessions,
     launcher,

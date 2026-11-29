@@ -1,17 +1,28 @@
 // Isolated-world content script: mounts the overlay in a Shadow DOM host on local dev pages.
 import { createRoot, type Root } from "react-dom/client";
+import { isArmMessage, isPanelMessage, requestArm, requestPanel } from "@/lib/ref-mode";
 import { DEV_MATCHES } from "@/lib/settings";
 import { Overlay } from "./Overlay";
+import { RefCapture } from "./RefCapture";
 import "./style.css";
 
 const HOST_NAME = "pek-overlay";
+/** «Gjør som dette» (⇧⌥) gets its own host: its keys and clicks never reach the overlay's handlers. */
+const REFS_HOST_NAME = "pek-refs";
 
 export default defineContentScript({
   matches: DEV_MATCHES,
   cssInjectionMode: "ui",
   async main(ctx) {
     // An orphaned overlay from before an extension update: its script is dead, remove it.
-    for (const stale of document.querySelectorAll(HOST_NAME)) stale.remove();
+    for (const stale of document.querySelectorAll(`${HOST_NAME}, ${REFS_HOST_NAME}`)) stale.remove();
+    // The wake key (⌥⇧P) on a dev page: capture mode for a reference instead of a pin.
+    const onMessage = (message: unknown) => {
+      if (isArmMessage(message)) requestArm();
+      if (isPanelMessage(message)) requestPanel("toggle");
+    };
+    browser.runtime.onMessage.addListener(onMessage);
+    ctx.onInvalidated(() => browser.runtime.onMessage.removeListener(onMessage));
 
     const ui = await createShadowRootUi<Root>(ctx, {
       name: HOST_NAME,
@@ -30,6 +41,27 @@ export default defineContentScript({
       },
     });
     ui.mount();
-    ctx.onInvalidated(() => ui.remove());
+    const refs = await createShadowRootUi<Root>(ctx, {
+      name: REFS_HOST_NAME,
+      position: "inline",
+      anchor: "body",
+      append: "last",
+      // Closed (B1): the library's address and the capture note stay out of the page's reach. Open only for e2e.
+      mode: import.meta.env.MODE === "e2e" ? "open" : "closed",
+      isolateEvents: ["keydown", "keyup", "keypress", "input", "click", "pointerdown", "pointerup", "mousedown", "mouseup", "focusin", "focusout"],
+      onMount(container, _shadow, host) {
+        const root = createRoot(container);
+        root.render(<RefCapture host={host} where="dev" />);
+        return root;
+      },
+      onRemove(root) {
+        root?.unmount();
+      },
+    });
+    refs.mount();
+    ctx.onInvalidated(() => {
+      ui.remove();
+      refs.remove();
+    });
   },
 });

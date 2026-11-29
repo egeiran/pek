@@ -2,10 +2,47 @@
 
 Denne guiden tar deg gjennom en full manuell test, steg for steg. Alt kjører lokalt.
 Hva Pek er, og en kortere oppsettsguide: [`README.md`](README.md). Kjente feil og det som gjenstår: [issues](https://github.com/egeiran/pek/issues).
-Har du allerede satt opp M1, gå rett til **«Nytt i M2»** under. Ellers: start på §1 (ca. 20 minutter første gang).
+Har du allerede satt opp M1, gå rett til **«Nytt i M3»** og **«Nytt i M2»** under. Ellers: start på §1 (ca. 20 minutter første gang).
 
 > Stiene under antar at repoet ligger i `~/dev/Prosjekter/pek`. Ligger det et annet sted, bytt ut den delen.
 > Bytter du Node-versjon med nvm, endres stien til `node`. Kjør da `pek uninstall` og `pek install` (eller `pek setup` og gjør det for hånd).
+
+## Nytt i M3: «Gjør som dette» (referanser fra andres sider)
+
+Etter oppdatering: start daemonen på nytt (`pek doctor` sier fra om en gammel), last extensionen på nytt på
+`chrome://extensions`, og start nye Claude-økter. Det siste er viktig: en økt som startet før oppdateringen, kjører en
+gammel `pek mcp`, som verken har de nye verktøyene eller gjerdet rundt sidens innhold, og som viser referansene på en
+pin rett i JSON-en.
+- [ ] **Hurtigtasten:** på en hvilken som helst side (en du liker utseendet på), trykk **⌥⇧P**. En pille øverst
+      sier «Klikk et element». Klikk en knapp, skriv `liker radiusen #knapp`, Enter. Toasten sier «Lagret i banken».
+      `ls ~/.pek/refs` viser en `.json`, en `.png` og en `.thumb.png`. Står det ingen hurtigtast i innstillingene, sett
+      den på `chrome://extensions/shortcuts`.
+- [ ] **Område:** ⌥⇧P, og dra over en seksjon i stedet for å klikke.
+- [ ] **Vedlegg fra en annen fane:** ⌥-klikk noe på localhost (utkastet står åpent), gå til en annen side, ⌥⇧P og klikk.
+      Popoveren viser «Legg ved utkastet på localhost:3000» (på). Enter. Tilbake på localhost har utkastet et lite bilde
+      under «som denne». Skriv `gjør denne som referansen`, Enter.
+- [ ] **Vedlegg fra banken:** ⌥-klikk noe nytt på localhost: «som denne» viser de siste referansene. Klikk ett for å
+      legge det ved (klikk igjen tar det bort).
+- [ ] **⇧⌥ på localhost:** hold ⇧⌥ og beveg musa: lilla markering (en pin er blå). ⇧⌥-klikk lagrer en referanse, ikke en pin.
+- [ ] **«Fang på alle sider»** (innstillingene, av som standard): slå på, last en side på nytt, og hold ⇧⌥ over et
+      element: markeringen kommer uten hurtigtasten. Legg siden i «aldri her», last på nytt: ⇧⌥ gjør ingenting der
+      (hurtigtasten virker fortsatt).
+- [ ] **Agenten:** si «fiks pinsene mine». `list_pins` sier «– 1 referanse (siden du fanget fra)», og agenten henter den med
+      `get_pin`/`get_reference` og lager noe tilsvarende med prosjektets egne farger, uten å kopiere sidens tekst.
+- [ ] **Angre:** «Angre» i toasten etter en lagring fjerner referansen fra banken.
+- [ ] **Biblioteket:** klikk Pek-ikonet i verktøylinjen (på en hvilken som helst side), eller «alle» i raden «som denne».
+      Panelet flyter over siden. Dra det i toppen mot venstre kant: det fester seg der, og ligger der neste gang. Fold
+      det sammen (–) og åpne pillen igjen. Søk, klikk en tagg, merk «behold» (nålen), slett (to klikk). Med en pin
+      under arbeid på localhost legger et klikk på et bilde det ved pinen, og «som denne» i popoveren følger med.
+- [ ] **Innstillingene** ligger nå bak tannhjulet nederst i biblioteket (eller høyreklikk Pek-ikonet → Alternativer).
+      Fanen **Referanser** har «Fang på alle sider», smaksprofilen og hele biblioteket i stor visning.
+- [ ] **Bevegelse:** trykk ⌥⇧P på en side med en hover-effekt, klikk elementet, «Ta opp bevegelse», og før musa over
+      elementet når nedtellingen er ferdig. Popoveren sier «Bevegelse tatt opp · 8 bilder». Lagre, og be agenten se på
+      den (`get_reference` med `filmstrip`).
+- [ ] **Valg:** be agenten «finn noe i banken som passer til prisboksen, og la meg velge». En toast på localhost sier
+      «Agenten vil at du velger». «Velg» åpner biblioteket på valget; velg ett og «Send valget». Agenten fortsetter med det.
+- [ ] **Skills:** kjør `pek install` (den legger `pek-reference` og `pek-inspire` i `~/.claude/skills/`). I en ny økt:
+      `/pek-inspire pricing card`. `pek doctor` sier «Skills: pek-reference, pek-inspire».
 
 ## Nytt i M2: «Send til økt» (test dette nå)
 
@@ -82,8 +119,8 @@ Med skriving **på**:
 **`pek install`** (nytt): registrerer MCP-serveren (gjennom `claude mcp add`) og legger hooken i `~/.claude/settings.json`,
 så du slipper å lime inn noe. Den rører bare Pek sine oppføringer, tar backup av settings.json før den endrer den, og nekter
 å endre en settings.json som ikke er gyldig JSON.
-- [ ] I repoet, med oppsettet du har fra før: `pek install --dry-run`. Den skal si **«Alt er allerede satt opp»** og ikke vise
-      noen → eller ✗. Står det noe annet, lim inn utskriften (ikke kjør `pek install` før vi har sett på det).
+- [ ] I repoet, med oppsettet du har fra før: `pek install --dry-run`. Etter M3 viser den → for de to skillsene
+      (`pek-reference`, `pek-inspire`) og ellers ingen → eller ✗. Står det noe annet, lim inn utskriften (ikke kjør `pek install` før vi har sett på det).
 - [ ] (Valgfritt, f.eks. på en annen maskin, eller etter `pek uninstall`): `pek install` registrerer MCP og hook. Etterpå
       sier `pek doctor` ✓ for begge, og `pek install --dry-run` sier «Alt er allerede satt opp».
 
@@ -95,6 +132,8 @@ som allerede kjører?
 | Hva | Kommando | Resultat 27.11 |
 |---|---|---|
 | Enhetstester (skjema og grenser, daemon, lagring, økter, sending, worktrees, MCP, hook, `pek doctor`, `pek install`/`uninstall` mot en falsk `claude` og midlertidige mapper, tekstsøk og -skriving med JS og oxc som orakler, økttitler, selector, komponentkjede, re-ankring, crop, velgeren) | `pnpm -r test` | 291 grønne (shared 24, extension 55, daemon 212) |
+| Referanser (§7.11, 29.11): banken (utløp, «behold», tak, forslag, kopier på pins, symlinker), valg og smaksprofil, gjerdet rundt sidens innhold i MCP, skills i `pek install`/`uninstall`/`doctor`, rensing av HTML og designverdier, filmstripens geometri, panelets plassering, «aldri her», og at «arm» fra hurtigtasten ikke forsvinner før fangingen er lastet | `pnpm -r test` | 361 grønne (shared 31, extension 77, daemon 253) |
+| Referanser i ekte Chrome (13 steg): lytteren er av som standard; ⇧⌥-klikk på en annen side lagrer notat, tagger, designverdier og bilde uten at knappens handler kjører; siden kan ikke fake ⇧⌥-klikk; «Legg ved utkastet» fra en annen fane; «som denne» og biblioteket (søk, behold, legg ved, dra, fest, pille, verktøylinjeikonet; siden kan ikke lese det); et valg fra MCP via toasten til pinen; forslag, smaksprofil og Referanser-fanen; et ekte filmstripe-opptak; ⇧-tapp tilbake til pin; «aldri her» og fangemodus | `pnpm e2e` | 43/43 grønne (hele løkken) |
 | Hele løkken i ekte Chrome uten agent (30 steg, inkl. rediger tekst og angre). Inkluderer at siden ikke kan lage falske pins eller styre velgeren, at tekst siden setter inn i et felt ikke blir med ved neste tastetrykk, at siden ikke kan sende et svar med et Enter den styrer inn i feltet, at ⌥ under sidens eget trykk lar siden få slippet, at «hele siden» lukker velgeren, at et skjult element gir en pin uten element, at ⌥-klikk mens siden laster ikke laster ned, at kort og utkast ikke legger seg oppå hverandre, og «Send til økt» med en falsk `claude` og Terminal | `pnpm e2e` | 30/30 grønne |
 | «Send til økt» mot det ekte: `claude agents` gjennom `/sessions`, og et ekte Terminal-vindu fra launcheren | (manuelt skript) | Riktige økter; vinduet startet `claude` med riktig økt-id, navn og modus |
 | Skjermbilde på Retina (synlig vindu på MacBook-skjermen) | `PEK_E2E_HEADED=1 pnpm e2e` | 2×, skarpt |
@@ -150,7 +189,8 @@ Første gang lages tokenet i `~/.pek/token`.
 1. **Fjern spike-extensionen fra M0** hvis den fortsatt er lastet («Pek spike S1 – component chain»). Den fanger også ⌥-klikk.
 2. Gå til `chrome://extensions`, slå på **Utviklermodus** (øverst til høyre), klikk **Last inn upakket** og velg mappen
    `~/dev/Prosjekter/pek/packages/extension/.output/chrome-mv3`.
-3. Innstillingssiden åpnes når du klikker Pek-ikonet i verktøylinjen (fest det via puslespill-ikonet).
+3. Innstillingssiden åpnes av seg selv første gang. Senere: høyreklikk Pek-ikonet → Alternativer, eller tannhjulet nederst
+   i biblioteket (Pek-ikonet åpner nå biblioteket). Fest ikonet via puslespill-ikonet.
 4. Kopier tokenet: `pek token | pbcopy`. Lim det inn, la porten stå på 4747, og klikk **Lagre og test**.
    ✅ Forventet: «Tilkoblet pek 0.0.0 ✓».
 5. **Skjermbilder (ikke testet før, se punkt 0):** klikk **Tillat skjermbilder**. Chrome spør om tilgang til

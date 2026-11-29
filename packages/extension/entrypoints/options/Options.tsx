@@ -12,6 +12,14 @@ export function Options() {
   const [connection, setConnection] = useState<Connection>({ state: "idle" });
   const [screenshots, setScreenshots] = useState<boolean | null>(null);
   const [theme, setTheme] = useState<Theme>(DEFAULT_LOOK.theme);
+  // «Referanser» (plan §7.11) is the library page in settings mode, in an iframe: the overlay's look (#26), not this page's.
+  const [tab, setTab] = useState<"general" | "references">(location.hash === "#referanser" ? "references" : "general");
+  const [libraryKey, setLibraryKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (tab !== "references") return;
+    // The library page shows nothing without a one-time key (B1).
+    void send("issuePanelKey", {}).then((result) => setLibraryKey(result.ok ? result.data.key : ""));
+  }, [tab]);
 
   async function check() {
     setConnection({ state: "checking" });
@@ -29,6 +37,11 @@ export function Options() {
     void browser.permissions.contains({ origins: SCREENSHOT_ORIGINS }).then(setScreenshots);
     void browser.storage.local.get(LOOK_KEY).then((stored) => setTheme(normalizeLook(stored[LOOK_KEY]).theme));
   }, []);
+
+  function chooseTab(next: "general" | "references") {
+    setTab(next);
+    history.replaceState(null, "", next === "references" ? "#referanser" : "#");
+  }
 
   async function chooseTheme(next: Theme) {
     setTheme(next);
@@ -52,9 +65,21 @@ export function Options() {
   }
 
   return (
-    <main>
+    <main className={tab === "references" ? "wide" : undefined}>
       <h1>Pek</h1>
       <p className="lead">Pek på et element på localhost, skriv hva du vil, og la kodeagenten fikse det.</p>
+      <nav className="tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === "general"} onClick={() => chooseTab("general")}>
+          Generelt
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "references"} onClick={() => chooseTab("references")} data-testid="tab-references">
+          Referanser
+        </button>
+      </nav>
+      {tab === "references" ? (
+        libraryKey !== null && <iframe className="references" src={`/bank.html?mode=settings&key=${libraryKey}`} title="Pek – referanser" />
+      ) : (
+      <>
 
       <section>
         <h2>1. Koble til daemonen</h2>
@@ -141,9 +166,14 @@ export function Options() {
             <kbd>⌥</kbd> + dobbeltklikk på en tekst for å endre den.
           </li>
           <li>Spør agenten på en pin, svarer du rett på siden.</li>
+          <li>
+            <kbd>⇧⌥</kbd> + klikk lagrer et element som referanse (også på <code>localhost</code>). Har du en pin under arbeid, kan du legge det ved den.
+          </li>
           <li>Skriv «fiks pinsene mine» i Claude Code.</li>
         </ul>
       </section>
+      </>
+      )}
     </main>
   );
 }

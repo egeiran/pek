@@ -10,6 +10,7 @@ import { DaemonClient } from "../src/client.js";
 import { diagnose, findHookRegistrations, findMcpRegistrations } from "../src/doctor.js";
 import { formatOutcome, install, uninstall, type InstallEnv } from "../src/install.js";
 import { pekHookCli, setupCommands } from "../src/setup.js";
+import { SKILL_MARKER, SKILLS, writeSkill } from "../src/skills.js";
 import { cleanupAll, tempDir } from "./helpers.js";
 
 afterEach(cleanupAll);
@@ -95,16 +96,22 @@ function registerMcp(f: Fixture, cli: string, node = "/usr/bin/node"): void {
 const json = (data: unknown) => `${JSON.stringify(data, null, 2)}\n`;
 const hookEntry = (command: string, extra: Record<string, unknown> = {}) => ({ type: "command", command, ...extra });
 
-/** Everything in claudeDir (and the token) with content and mtime: "nothing changed" means this is equal. */
+/** Everything in claudeDir, skills included (and the token) with content and mtime: "nothing changed" means this is equal. */
 function snapshot(f: Fixture): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const name of readdirSync(f.env.claudeDir)) {
-    const path = join(f.env.claudeDir, name);
-    out[name] = `${statSync(path).mtimeMs} ${readFileSync(path, "utf8")}`;
-  }
+  const walk = (dir: string, prefix: string) => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path, `${prefix}${name}/`);
+      else out[`${prefix}${name}`] = `${statSync(path).mtimeMs} ${readFileSync(path, "utf8")}`;
+    }
+  };
+  walk(f.env.claudeDir, "");
   out.token = String(readToken(f.env.pekHome));
   return out;
 }
+
+const skillFile = (f: Fixture, name: string) => join(f.env.claudeDir, "skills", name, "SKILL.md");
 
 const backups = (f: Fixture) => readdirSync(f.env.claudeDir).filter((n) => n.includes("pek-backup"));
 const modeOf = (path: string) => statSync(path).mode & 0o777;
@@ -150,6 +157,7 @@ describe("pek install", () => {
     const mine = [{ hooks: [hookEntry(`/usr/bin/node ${CLI} hook`)] }];
     const handMade = JSON.stringify({ model: "opus", hooks: { UserPromptSubmit: mine, Stop: mine } });
     writeFileSync(f.settings, handMade);
+    for (const skill of SKILLS) await writeSkill(f.env.claudeDir, skill);
     mkdirSync(f.env.pekHome, { recursive: true });
     writeFileSync(join(f.env.pekHome, "token"), "tok-0123456789abcdef\n");
     const before = snapshot(f);
@@ -495,6 +503,95 @@ describe("pek uninstall", () => {
     expect(report).toContain("Tørrkjøring: ingenting er endret. Kjør `pek uninstall` for å gjøre det.");
     expect(snapshot(f)).toEqual(before);
     expect(f.calls()).toEqual([ADD()]);
+  });
+});
+
+describe("skills (plan §7.11)", () => {
+  it("install writes pek-reference and pek-inspire with the marker; a second run leaves them", async () => {
+    const f = fixture();
+    const report = formatOutcome(await install(f.env));
+    for (const skill of SKILLS) {
+      expect(report).toContain(`✓ Skill ${skill.name}: lagt i ${skillFile(f, skill.name)}`);
+      const text = readFileSync(skillFile(f, skill.name), "utf8");
+      expect(text).toBe(skill.content);
+      expect(text).toContain(SKILL_MARKER);
+    }
+    expect(readFileSync(skillFile(f, "pek-reference"), "utf8")).toMatch(/^---\nname: pek-reference\ndescription: /);
+    expect(readFileSync(skillFile(f, "pek-inspire"), "utf8")).toContain("disable-model-invocation: true");
+    expect(formatOutcome(await install(f.env))).toContain(`✓ Skill pek-reference: står i ${skillFile(f, "pek-reference")}`);
+  });
+
+  it("updates an older Pek skill, but never touches a skill of the user's own with the same name", async () => {
+    const f = fixture();
+    mkdirSync(join(f.env.claudeDir, "skills", "pek-reference"), { recursive: true });
+    writeFileSync(skillFile(f, "pek-reference"), `---\nname: pek-reference\n---\n${SKILL_MARKER}\nold`);
+    mkdirSync(join(f.env.claudeDir, "skills", "pek-inspire"), { recursive: true });
+    writeFileSync(skillFile(f, "pek-inspire"), "---\nname: pek-inspire\n---\nmy own");
+    const dry = formatOutcome(await install(f.env, { dryRun: true }));
+    expect(dry).toContain(`→ Skill pek-reference: oppdateres i`);
+    expect(readFileSync(skillFile(f, "pek-reference"), "utf8")).toContain("old");
+    const outcome = await install(f.env);
+    expect(outcome.ok).toBe(false); // the clash is reported
+    expect(formatOutcome(outcome)).toContain(`✗ Skill pek-inspire: ${skillFile(f, "pek-inspire")} er en annen skill med samme navn`);
+    expect(readFileSync(skillFile(f, "pek-reference"), "utf8")).toBe(SKILLS[0]?.content);
+    expect(readFileSync(skillFile(f, "pek-inspire"), "utf8")).toBe("---\nname: pek-inspire\n---\nmy own");
+    // uninstall removes ours, keeps theirs.
+    const removed = formatOutcome(await uninstall(f.env));
+    expect(removed).toContain("✓ Skill pek-reference: fjernet fra");
+    expect(existsSync(join(f.env.claudeDir, "skills", "pek-reference"))).toBe(false);
+    expect(readFileSync(skillFile(f, "pek-inspire"), "utf8")).toBe("---\nname: pek-inspire\n---\nmy own");
+  });
+
+  it("replaces a symlinked SKILL.md instead of writing through it", async () => {
+    const f = fixture();
+    const elsewhere = join(tempDir(), "target.md");
+    writeFileSync(elsewhere, `${SKILL_MARKER} somewhere else`);
+    mkdirSync(join(f.env.claudeDir, "skills", "pek-reference"), { recursive: true });
+    symlinkSync(elsewhere, skillFile(f, "pek-reference"));
+    await install(f.env);
+    expect(lstatSync(skillFile(f, "pek-reference")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(elsewhere, "utf8")).toBe(`${SKILL_MARKER} somewhere else`);
+  });
+
+  it("B2: an unreadable skill or a dangling symlink is someone's, not «missing»: never overwritten", async () => {
+    const f = fixture();
+    mkdirSync(join(f.env.claudeDir, "skills", "pek-reference"), { recursive: true });
+    writeFileSync(skillFile(f, "pek-reference"), "mine");
+    chmodSync(skillFile(f, "pek-reference"), 0o000);
+    mkdirSync(join(f.env.claudeDir, "skills", "pek-inspire"), { recursive: true });
+    symlinkSync(join(tempDir(), "nowhere.md"), skillFile(f, "pek-inspire"));
+    const dry = formatOutcome(await install(f.env, { dryRun: true }));
+    expect(dry).not.toContain("legges i");
+    await install(f.env);
+    chmodSync(skillFile(f, "pek-reference"), 0o644);
+    expect(readFileSync(skillFile(f, "pek-reference"), "utf8")).toBe("mine");
+    expect(lstatSync(skillFile(f, "pek-inspire")).isSymbolicLink()).toBe(true);
+  });
+
+  it("B3: the frontmatter is valid YAML: plain keys, and quoted strings that parse", () => {
+    for (const skill of SKILLS) {
+      const front = /^---\n([\s\S]*?)\n---\n/.exec(skill.content)?.[1];
+      expect(front, skill.name).toBeTruthy();
+      for (const line of (front ?? "").split("\n")) {
+        const match = /^([a-z-]+): (.*)$/.exec(line);
+        expect(match, line).toBeTruthy();
+        const value = match?.[2] ?? "";
+        // Either a bare word YAML reads as is, or a double-quoted string (JSON's are valid YAML).
+        if (value.startsWith('"')) expect(() => JSON.parse(value), line).not.toThrow();
+        else expect(value, line).toMatch(/^[a-z0-9-]+$/);
+      }
+    }
+    expect(SKILLS[0]?.content).toContain('description: "Use when a Pek pin has references («gjør som dette»: looks');
+  });
+
+  it("pek doctor says when the skills are missing", async () => {
+    const f = fixture();
+    const client = new DaemonClient({ baseUrl: "http://127.0.0.1:9", token: null, timeoutMs: 500 });
+    const before = await diagnose({ ...f.env, client, daemonUrl: "http://127.0.0.1:9", cwd: tempDir() });
+    expect(before.find((c) => c.label.startsWith("Skills:"))).toMatchObject({ state: "warn", label: "Skills: pek-reference mangler, pek-inspire mangler – kjør `pek install`" });
+    await install(f.env);
+    const after = await diagnose({ ...f.env, client, daemonUrl: "http://127.0.0.1:9", cwd: tempDir() });
+    expect(after.find((c) => c.label.startsWith("Skills:"))).toMatchObject({ state: "ok", label: "Skills: pek-reference, pek-inspire" });
   });
 });
 

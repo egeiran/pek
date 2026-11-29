@@ -1,11 +1,30 @@
 // HTTP API for the extension, the MCP shim and the hook (plan §5).
 // Security: listens on 127.0.0.1 only, every call needs X-Pek-Token, Host must be the
 // daemon's own address (DNS rebinding), and no CORS headers are ever sent.
-import { PinCreate, PinMessage, PinStatus, PinUpdate, SendRequest, TextEditRequest, type PermissionMode, type Pin } from "@pek/shared";
+import {
+  BankReferenceCreate,
+  BankReferenceUpdate,
+  PickAnswer,
+  PickCreate,
+  PinCreate,
+  PinMessage,
+  PinReferenceInput,
+  PinStatus,
+  PinUpdate,
+  ReferenceSuggestion,
+  SendRequest,
+  TasteUpdate,
+  TextEditRequest,
+  type PermissionMode,
+  type Pin,
+} from "@pek/shared";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { isValidPinId } from "./ids.js";
+import { PickError, type Picks } from "./picks.js";
+import { RefError, type ImageVariant, type ReferenceCopy, type RefStore } from "./refs.js";
+import { readTaste, writeTaste } from "./taste.js";
 import type { Resolver } from "./resolve.js";
 import type { SessionDirectory } from "./sessions.js";
 import { PinStore, StoreError } from "./store.js";
@@ -15,7 +34,7 @@ import { EditError, type TextEdits } from "./text-edit.js";
  * Bumped when the API changes in a way the hook or the extension depends on. `pek doctor` compares
  * it with its own, so a daemon started before an update says «start pek start på nytt».
  */
-export const PROTOCOL = 4;
+export const PROTOCOL = 5; // 5: the reference bank (/refs) and references on pins (plan §7.11)
 
 /** Starts new Claude sessions for «Send til → ny økt». Absent when `claude` is not on PATH. */
 export interface Launcher {
@@ -24,6 +43,12 @@ export interface Launcher {
 
 export interface ServerOptions {
   store: PinStore;
+  /** The reference bank (~/.pek/refs). Absent: /refs answers 503 and pins get no references. */
+  refs?: RefStore;
+  /** «Velg referanser»: the agent's picks, shown in the library. */
+  picks?: Picks;
+  /** ~/.pek, for taste.md. Absent: /taste answers 503. */
+  home?: string;
   resolver: Resolver;
   sessions?: SessionDirectory;
   launcher?: Launcher;
@@ -54,6 +79,34 @@ const MessageBody = PinMessage.pick({ from: true, text: true }).refine((m) => m.
   message: "text must not be empty",
   path: ["text"],
 });
+
+const RefQuery = z.object({
+  q: z.string().max(200).optional(),
+  tag: z.string().max(30).optional(),
+  state: z.enum(["saved", "suggested"]).optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
+});
+const ImageQuery = z.enum(["image", "thumb", "filmstrip"]).default("image");
+const ReferenceIndex = z.coerce.number().int().min(1).max(10);
+
+function sendPng(res: ServerResponse, png: Buffer): void {
+  res.writeHead(200, {
+    "content-type": "image/png",
+    "content-length": png.length,
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  res.end(png);
+}
+
+/** What the hook needs of a pin: everything but the lazy data and the references' page content. */
+function slimForHook(pin: Pin): Pin {
+  return {
+    ...pin,
+    lazy: { hasScreenshot: pin.lazy.hasScreenshot },
+    references: pin.references.map((ref) => ({ url: ref.url, kind: ref.kind, tags: [], ...(ref.bankId ? { bankId: ref.bankId } : {}) })),
+  };
+}
 
 function digest(value: string): Buffer {
   return createHash("sha256").update(value).digest();
@@ -115,7 +168,24 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 export function createPekServer(options: ServerOptions): Server {
-  const { store, resolver, version, sessions, launcher, textEdits } = options;
+  const { store, refs, picks, home, resolver, version, sessions, launcher, textEdits } = options;
+
+  function requireRefs(): RefStore {
+    if (!refs) throw new HttpError(503, "no_bank");
+    return refs;
+  }
+
+  /** Copies bank references for a pin in `repo`. One that has expired meanwhile is skipped: the pin matters more. Each id once. */
+  async function copies(ids: readonly { bankId: string }[], repo: string): Promise<ReferenceCopy[]> {
+    if (!refs) return [];
+    const result: ReferenceCopy[] = [];
+    for (const bankId of new Set(ids.map((ref) => ref.bankId))) {
+      const copy = await refs.copyForPin(bankId, repo);
+      if (copy) result.push(copy);
+      else log(`referanse ${bankId} finnes ikke lenger i banken; pinen lagres uten den`);
+    }
+    return result;
+  }
 
   async function locate(origin: string): Promise<{ repo: string; cwd: string } | null> {
     if (resolver.locate) return resolver.locate(origin);
@@ -173,13 +243,87 @@ export function createPekServer(options: ServerOptions): Server {
         if (!repo) {
           throw new HttpError(422, "no_repo", `fant ingen dev-server i et git-repo for ${input.page.origin}`);
         }
-        return send(res, 201, await store.create(repo, input));
+        return send(res, 201, await store.create(repo, input, await copies(input.references, repo)));
       }
       if (method === "GET") {
         const repo = requireRepo(url.searchParams.get("repo"));
         const statusParam = url.searchParams.get("status");
         const statuses = statusParam ? parse(z.array(PinStatus), statusParam.split(",").filter(Boolean)) : undefined;
         return send(res, 200, await store.list(repo, { statuses }));
+      }
+    }
+
+    // ---- the reference bank (plan §7.11) ----
+    if (path === "/refs") {
+      if (method === "GET") {
+        const query = parse(RefQuery, Object.fromEntries(url.searchParams));
+        // ?repo=… may repeat: a session's repo and its worktree family.
+        const repos = url.searchParams.getAll("repo").map((raw) => store.canonicalRepo(raw)).filter((repo): repo is string => repo !== null);
+        return send(res, 200, await requireRefs().list({ ...query, repos }));
+      }
+      if (method === "POST") {
+        const input = parse(BankReferenceCreate, await readJson(req, maxBodyBytes));
+        return send(res, 201, await requireRefs().create(input));
+      }
+    }
+    if (method === "POST" && path === "/refs/suggestions") {
+      const input = parse(ReferenceSuggestion, await readJson(req, maxBodyBytes));
+      return send(res, 201, await requireRefs().suggest(input));
+    }
+    if (parts[0] === "refs" && parts[1] && parts[1] !== "suggestions" && parts.length <= 3) {
+      const id = requireId(parts[1]);
+      const bank = requireRefs();
+      if (parts[2] === undefined && method === "GET") {
+        const ref = await bank.get(id);
+        if (!ref) throw new HttpError(404, "not_found");
+        return send(res, 200, ref);
+      }
+      if (parts[2] === undefined && method === "PATCH") {
+        return send(res, 200, await bank.update(id, parse(BankReferenceUpdate, await readJson(req, maxBodyBytes))));
+      }
+      if (parts[2] === undefined && method === "DELETE") {
+        if (!(await bank.remove(id))) throw new HttpError(404, "not_found");
+        return send(res, 200, { ok: true });
+      }
+      if (parts[2] === "image" && method === "GET") {
+        const variant: ImageVariant = parse(ImageQuery, url.searchParams.get("variant") ?? undefined);
+        const png = await bank.image(id, variant);
+        if (!png) throw new HttpError(404, "no_image");
+        return sendPng(res, png);
+      }
+    }
+
+    // ---- picks and taste (plan §7.11) ----
+    if (path === "/picks") {
+      if (!picks) throw new HttpError(503, "no_bank");
+      if (method === "POST") {
+        const input = parse(PickCreate, await readJson(req, maxBodyBytes));
+        return send(res, 201, await picks.create({ ...input, repo: requireRepo(input.repo) }));
+      }
+      if (method === "GET") {
+        const raw = url.searchParams.get("repo");
+        return send(res, 200, picks.open(raw ? requireRepo(raw) : undefined));
+      }
+    }
+    if (parts[0] === "picks" && parts[1] && parts.length <= 3) {
+      if (!picks) throw new HttpError(503, "no_bank");
+      const id = requireId(parts[1]);
+      if (parts[2] === undefined && method === "GET") {
+        const pick = picks.get(id);
+        if (!pick) throw new HttpError(404, "not_found");
+        return send(res, 200, pick);
+      }
+      if (parts[2] === "answer" && method === "POST") {
+        const { picked } = parse(PickAnswer, await readJson(req, maxBodyBytes));
+        return send(res, 200, await picks.answer(id, picked));
+      }
+    }
+    if (path === "/taste") {
+      if (!home) throw new HttpError(503, "no_bank");
+      if (method === "GET") return send(res, 200, await readTaste(home));
+      if (method === "PUT") {
+        const { markdown } = parse(TasteUpdate, await readJson(req, maxBodyBytes));
+        return send(res, 200, await writeTaste(home, markdown));
       }
     }
 
@@ -207,7 +351,8 @@ export function createPekServer(options: ServerOptions): Server {
       const repo = requireRepo(raw);
       if (sessionId) sessions?.touch(sessionId, repo);
       const { pins, waiting } = await store.deliver(repo, sessionId, { sentOnly });
-      return send(res, 200, { pins, waiting: waiting.map((pin) => ({ id: pin.id, number: pin.number })) });
+      // Slim: the hook prints summarizePin lines; whole references (HTML, styles) would only slow it past its timeout.
+      return send(res, 200, { pins: pins.map(slimForHook), waiting: waiting.map((pin) => ({ id: pin.id, number: pin.number })) });
     }
 
     if (parts[0] === "pins" && parts[1] && parts.length <= 3) {
@@ -224,16 +369,22 @@ export function createPekServer(options: ServerOptions): Server {
         return send(res, 200, await store.update(id, update));
       }
       if (sub === "screenshot" && method === "GET") {
-        const png = await store.screenshot(id);
+        // ?reference=n: the image of the pin's n-th reference (1-based); &filmstrip=1 for its filmstrip.
+        const rawIndex = url.searchParams.get("reference");
+        const png = rawIndex
+          ? await store.referenceImage(id, parse(ReferenceIndex, rawIndex), url.searchParams.get("filmstrip") === "1")
+          : await store.screenshot(id);
         if (!png) throw new HttpError(404, "no_screenshot");
-        res.writeHead(200, {
-          "content-type": "image/png",
-          "content-length": png.length,
-          "cache-control": "no-store",
-          "x-content-type-options": "nosniff",
-        });
-        res.end(png);
-        return;
+        return sendPng(res, png);
+      }
+      if (sub === "references" && method === "POST") {
+        const { bankId } = parse(PinReferenceInput, await readJson(req, maxBodyBytes));
+        const pin = await store.get(id);
+        if (!pin) throw new HttpError(404, "not_found");
+        if (pin.references.some((ref) => ref.bankId === bankId)) return send(res, 200, pin); // already on it
+        const [copy] = await copies([{ bankId }], pin.repo);
+        if (!copy) throw new HttpError(404, "no_reference", `referanse ${bankId} finnes ikke i banken`);
+        return send(res, 200, await store.addReference(id, copy));
       }
       if (sub === "send" && method === "POST") {
         const request = parse(SendRequest, await readJson(req, maxBodyBytes));
@@ -288,8 +439,16 @@ export function createPekServer(options: ServerOptions): Server {
         const status = error.code === "not_found" ? 404 : error.code === "changed" ? 409 : 400;
         return send(res, status, { error: error.code, message: error.message });
       }
+      if (error instanceof PickError) {
+        const status = error.code === "not_found" ? 404 : error.code === "answered" ? 409 : error.code === "no_candidates" ? 422 : 400;
+        return send(res, status, { error: error.code, message: error.message });
+      }
+      if (error instanceof RefError) {
+        const status = error.code === "not_found" ? 404 : error.code === "bank_full" ? 409 : error.code === "bad_home" ? 500 : 400;
+        return send(res, status, { error: error.code, message: error.message });
+      }
       if (error instanceof StoreError) {
-        const status = error.code === "not_found" ? 404 : error.code === "thread_full" ? 409 : 400;
+        const status = error.code === "not_found" ? 404 : error.code === "thread_full" || error.code === "too_many_references" ? 409 : 400;
         return send(res, status, { error: error.code, message: error.message });
       }
       log(`intern feil: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

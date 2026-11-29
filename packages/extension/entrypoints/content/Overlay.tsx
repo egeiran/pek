@@ -8,7 +8,8 @@ import { describePage, describeTarget, lazyDetails, toRect } from "@/lib/capture
 import { dotPosition } from "@/lib/dot";
 import type { Rect } from "@/lib/crop";
 import { hoverLabel, toComponentChain } from "@/lib/component-chain";
-import { ERROR_TEXT, type PekErrorCode, type PinDraft } from "@/lib/messages";
+import { ERROR_TEXT, type PekErrorCode, type PinDraft, type ReferenceChip } from "@/lib/messages";
+import { isReferenceGesture, onHide, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { editableText, fallbackComment, fallbackReason, sameText } from "@/lib/text-edit";
 import { deliveryLabel, nextPermission, PERMISSION_LABEL, pickerOptions, sessionMeta, sessionPrompt, sessionTitle, type PickerOption } from "@/lib/picker";
@@ -18,11 +19,17 @@ import { selectorFor } from "@/lib/selector";
 import { send } from "@/lib/send";
 import { ACTIVE_STATUSES, askToast, fixedToast, newlyAsking, newlyFixed, removedStatus, shownOnPage, STATUS_LABEL } from "@/lib/status";
 import { DEFAULT_LOOK, LOOK_KEY, normalizeLook, surfaceFor, type Surface, type Theme } from "@/lib/look";
-import { CheckIcon, CloseIcon, Kbd, PageIcon, PagePlusIcon, PenIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "./icons";
+import { CheckIcon, CloseIcon, Kbd, LibraryIcon, PageIcon, PagePlusIcon, PenIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "./icons";
 
 const POLL_MS = 2000;
+/** How often a dev page asks whether an agent wants you to pick references. */
+const PICK_POLL_MS = 3000;
 const POPOVER_WIDTH = 320;
 const POPOVER_HEIGHT = 150;
+/** One row of «som denne» thumbnails with their captions (refs.css). */
+const REFS_ROW_HEIGHT = 84;
+/** How many of the newest references the popover's strip offers; the rest are in the library. */
+const RECENT_REFS = 24;
 
 /** Mouse/pointer events that an ⌥-click must never deliver to the page. */
 const BLOCKED_POINTER_EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick"] as const;
@@ -53,6 +60,8 @@ interface Draft {
   notice?: string;
   /** ⌥ + drag or «hele siden» (plan §7.9): `el` is then the smallest element around the area. */
   area?: { offset: Rect; wholePage: boolean };
+  /** «Gjør som dette» (plan §7.11): references from the bank to put on the pin. */
+  references: ReferenceChip[];
 }
 
 interface Toast {
@@ -345,6 +354,27 @@ export function Overlay({ host }: { host: HTMLElement }) {
     return () => clearInterval(timer);
   }, [hasActive, refreshPins]);
 
+  // «Velg referanser» (plan §7.11): when an agent in this repo asks you to pick, say so with a toast
+  // whose «Velg» opens the library on the pick. Checked every 3 s while the tab is visible.
+  const repoKnown = repoState?.repo ?? null;
+  const seenPicks = useRef(new Set<string>());
+  useEffect(() => {
+    if (!repoKnown) return;
+    const check = async () => {
+      if (document.visibilityState !== "visible") return;
+      const result = await send("openPicks", { repo: repoKnown });
+      if (!result.ok) return;
+      for (const pick of result.data) {
+        if (seenPicks.current.has(pick.id)) continue;
+        seenPicks.current.add(pick.id);
+        showToast(`Agenten vil at du velger: «${pick.question}»`, { label: "Velg", run: () => requestPanel({ pick: pick.id }) });
+      }
+    };
+    void check();
+    const timer = setInterval(() => void check(), PICK_POLL_MS);
+    return () => clearInterval(timer);
+  }, [repoKnown, showToast]);
+
   useEffect(() => {
     const onFocus = () => void refreshPins();
     window.addEventListener("focus", onFocus);
@@ -463,6 +493,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         saving: false,
         error: state.repo ? undefined : state.error,
         editable: editableText(el),
+        references: [],
         mode: editWanted.current === el && editableText(el) !== null ? "edit" : "comment",
         ...(editWanted.current === el && editableText(el) !== null ? { text: editableText(el) ?? "" } : {}),
       });
@@ -498,6 +529,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         saving: false,
         error: state.repo ? undefined : state.error,
         editable: null,
+        references: [],
         mode: "comment",
         area: { offset: offsetIn(container.getBoundingClientRect(), area), wholePage },
       });
@@ -644,8 +676,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
         return;
       }
       setDraft({ ...current, saving: true, error: undefined });
-      // Hide the overlay so the screenshot shows the page as the user sees it.
+      // Hide the overlay (and the library panel) so the screenshot shows the page as the user sees it.
       setCapturing(true);
+      requestHide(true);
       await nextFrames(2);
       const el = current.el.isConnected ? current.el : null;
       const rect = liveRect(current);
@@ -657,7 +690,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
           ? describeArea(document, current.el, current.chain, rect, { wholePage: current.area.wholePage, ignore, scroll: { x: scrollX, y: scrollY } })
           : describeTarget(current.el, current.selector, current.chain, rect),
         page: describePage(),
-        references: [],
+        references: current.references.map((ref) => ({ bankId: ref.id })),
         ...(el && !current.area ? { lazy: lazyDetails(el) } : {}),
       };
       const result = await send("createPin", {
@@ -666,6 +699,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         crop: { rect: toRect(rect), viewport: { width: innerWidth, height: innerHeight }, ...(current.area?.wholePage ? { maxWidth: 1600 } : {}) },
       });
       setCapturing(false);
+      requestHide(false);
       if (result.ok) {
         setPins((list) => [...list.filter((pin) => pin.id !== result.data.id), result.data]);
         setDraft(null);
@@ -711,6 +745,87 @@ export function Overlay({ host }: { host: HTMLElement }) {
     [closePicker, sendFromPicker],
   );
 
+  // A reference's screenshot on this page (RefCapture, another host): the dots and the rail stay out of it.
+  useEffect(() => onHide(setCapturing), []);
+
+  // ---- «gjør som dette» (plan §7.11): references on the draft ----
+
+  const draftOpen = draft !== null && draft.mode === "comment";
+  const [recentRefs, setRecentRefs] = useState<ReferenceChip[]>([]);
+  useEffect(() => {
+    // Tell background a draft is open here: a ⇧⌥-capture on another site can then attach to it.
+    void send("setDraftTarget", { open: draftOpen });
+    if (!draftOpen) return;
+    let live = true;
+    void send("recentReferences", { limit: RECENT_REFS }).then((result) => {
+      if (live) setRecentRefs(result.ok ? result.data : []);
+    });
+    return () => {
+      live = false;
+    };
+  }, [draftOpen]);
+  useEffect(() => () => void send("setDraftTarget", { open: false }), []);
+
+  const toggleReference = useCallback((chip: ReferenceChip) => {
+    setDraft((current) => {
+      if (!current) return current;
+      const attached = current.references.some((ref) => ref.id === chip.id);
+      if (attached) return { ...current, references: current.references.filter((ref) => ref.id !== chip.id) };
+      if (current.references.length >= LIMITS.references) return current;
+      return { ...current, references: [...current.references, chip] };
+    });
+  }, []);
+
+  // From background: a capture elsewhere was attached to this draft («Legg ved utkastet»).
+  useEffect(() => {
+    const onMessage = (message: unknown, _sender: unknown, sendResponse: (answer: boolean | string[] | null) => void) => {
+      const data = message as { type?: string; chip?: ReferenceChip } | null;
+      if (data?.type === "pek:has-draft") {
+        sendResponse(draftRef.current?.mode === "comment");
+        return;
+      }
+      // The library panel: which references the draft has, and add or remove one.
+      if (data?.type === "pek:draft-refs") {
+        const current = draftRef.current;
+        sendResponse(current?.mode === "comment" ? current.references.map((ref) => ref.id) : null);
+        return;
+      }
+      if (data?.type === "pek:toggle-reference" && data.chip) {
+        const current = draftRef.current;
+        if (!current || current.mode !== "comment") {
+          sendResponse(null);
+          return;
+        }
+        const chip = data.chip;
+        const attached = current.references.some((ref) => ref.id === chip.id);
+        const references = attached
+          ? current.references.filter((ref) => ref.id !== chip.id)
+          : current.references.length >= LIMITS.references
+            ? current.references
+            : [...current.references, chip];
+        draftRef.current = { ...current, references };
+        setDraft((latest) => (latest ? { ...latest, references } : latest));
+        if (!attached) setRecentRefs((list) => [chip, ...list.filter((ref) => ref.id !== chip.id)].slice(0, RECENT_REFS));
+        sendResponse(references.map((ref) => ref.id));
+        return;
+      }
+      if (data?.type !== "pek:attach-reference" || !data.chip) return;
+      const chip = data.chip;
+      if (!draftRef.current || draftRef.current.mode !== "comment") {
+        sendResponse(false);
+        return;
+      }
+      setDraft((current) => {
+        if (!current || current.references.some((ref) => ref.id === chip.id) || current.references.length >= LIMITS.references) return current;
+        return { ...current, references: [...current.references, chip] };
+      });
+      setRecentRefs((list) => [chip, ...list.filter((ref) => ref.id !== chip.id)].slice(0, RECENT_REFS));
+      sendResponse(true);
+    };
+    browser.runtime.onMessage.addListener(onMessage);
+    return () => browser.runtime.onMessage.removeListener(onMessage);
+  }, []);
+
   // ---- window listeners (capture phase, so we run before the page's own handlers) ----
 
   useEffect(() => {
@@ -750,6 +865,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
         }
         return;
       }
+      // ⇧⌥ is «save as reference» (RefCapture, its own host): not ours, and neither is anything while it is armed or open.
+      if (isReferenceGesture(event) || refMode.armed || refMode.drafting) return;
       if (event.type === "pointerdown") {
         if (gesture.current) endGesture(); // a leftover from a gesture without a click
         pagePress.current = !event.altKey && !isOurs(event);
@@ -799,6 +916,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
     const onMove = (event: MouseEvent) => {
       pointer.current = { x: event.clientX, y: event.clientY };
       if (gesture.current?.moved) return;
+      if (isReferenceGesture(event) || refMode.armed || refMode.drafting) {
+        if (hoverRef.current) setHover(null);
+        return;
+      }
       if (!event.altKey || draftRef.current) {
         if (hoverRef.current && !event.altKey) setHover(null);
         return;
@@ -836,6 +957,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
         }
         return;
       }
+      if (isReferenceGesture(event) || refMode.armed || refMode.drafting) {
+        if (hoverRef.current) setHover(null);
+        return;
+      }
       if (event.key === "Alt") {
         clearTimeout(altTimer.current);
         if (event.isTrusted) setAltHeld(true);
@@ -850,6 +975,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
     const onKeyUp = (event: KeyboardEvent) => {
       if (isOurs(event)) {
         event.stopImmediatePropagation();
+        return;
+      }
+      // ⇧ let go while ⌥ is still held: from «referanse» back to «pin», without waiting for the mouse to move.
+      if (event.key === "Shift" && event.altKey && event.isTrusted && !refMode.armed && !refMode.drafting && !draftRef.current) {
+        hoverElement(elementAtPointer());
         return;
       }
       if (event.key === "Alt") {
@@ -983,12 +1113,17 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const hoverRect = hover?.el.isConnected ? hover.el.getBoundingClientRect() : null;
   const draftRect = draft ? liveRect(draft) : null;
 
+  // «Som denne» (plan §7.11): what is attached first, then the latest from the bank; a full row of 4 at least.
+  const refChips = draft ? [...draft.references, ...recentRefs.filter((chip) => !draft.references.some((ref) => ref.id === chip.id))] : [];
+  const showRefs = !!draft && draft.mode === "comment" && !draft.saving && refChips.length > 0;
+  const popoverHeight = POPOVER_HEIGHT + (showRefs ? REFS_ROW_HEIGHT + 26 : 0);
+
   let popoverStyle: CSSProperties | undefined;
   if (draftRect && draft?.area?.wholePage) {
     popoverStyle = { top: 16, left: Math.max(8, (innerWidth - POPOVER_WIDTH) / 2), width: POPOVER_WIDTH };
   } else if (draftRect) {
-    const below = draftRect.bottom + 8 + POPOVER_HEIGHT < innerHeight;
-    const top = below ? draftRect.bottom + 8 : Math.max(8, draftRect.top - 8 - POPOVER_HEIGHT);
+    const below = draftRect.bottom + 8 + popoverHeight < innerHeight;
+    const top = below ? draftRect.bottom + 8 : Math.max(8, draftRect.top - 8 - popoverHeight);
     const left = Math.min(Math.max(8, draftRect.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
     popoverStyle = { top, left, width: POPOVER_WIDTH };
   }
@@ -1392,6 +1527,54 @@ export function Overlay({ host }: { host: HTMLElement }) {
               if (text !== null) setDraft((current) => (current ? { ...current, text } : current));
             }}
           />
+          {showRefs && (
+            <div className="pek-refs" aria-label="Referanser">
+              <div className="pek-refs__head">
+                <span className="pek-refs__title">Som denne</span>
+                <span className="pek-refs__hint">{draft.references.length ? `${draft.references.length} lagt ved` : "klikk for å legge ved"}</span>
+              </div>
+              <div className="pek-refs__strip" data-testid="refs-strip">
+                {refChips.map((chip) => {
+                  const attached = draft.references.some((ref) => ref.id === chip.id);
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      className="pek-ref-chip"
+                      data-attached={attached}
+                      tabIndex={-1}
+                      title={`${chip.host}${chip.note ? ` – ${chip.note}` : ""}${attached ? " (klikk for å ta bort)" : " (klikk for å legge ved)"}`}
+                      aria-pressed={attached}
+                      onClick={(event) => {
+                        if (realPointerClick(event)) toggleReference(chip);
+                      }}
+                    >
+                      <span className="pek-ref-chip__frame">
+                        {chip.thumb ? <img src={chip.thumb} alt="" /> : <span className="pek-ref-chip__none">{chip.host.slice(0, 12)}</span>}
+                        <span className="pek-ref-chip__mark" aria-hidden="true">{attached ? <CheckIcon /> : "+"}</span>
+                      </span>
+                      <span className="pek-ref-chip__host">{chip.host}</span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  className="pek-ref-chip pek-ref-chip--all"
+                  data-testid="refs-all"
+                  tabIndex={-1}
+                  title="Åpne biblioteket: søk, tagger og alt du har lagret"
+                  onClick={(event) => {
+                    if (realPointerClick(event)) requestPanel(true);
+                  }}
+                >
+                  <span className="pek-ref-chip__frame">
+                    <LibraryIcon />
+                  </span>
+                  <span className="pek-ref-chip__host">alle</span>
+                </button>
+              </div>
+            </div>
+          )}
           {draft.error && (
             <div className="pek-popover__error">
               {ERROR_TEXT[draft.error]}

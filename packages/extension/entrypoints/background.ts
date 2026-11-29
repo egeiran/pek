@@ -1,8 +1,10 @@
 // Background service worker: the only place that talks to the daemon (S5: host_permissions
 // let it skip CORS), and the only place that can take screenshots.
-import type { Pin } from "@pek/shared";
+import { referenceExpiresAt, type BankReference, type Pick, type Pin } from "@pek/shared";
 import { cropRect, type Rect } from "@/lib/crop";
-import type { Message, PekErrorCode, RequestMap, RequestType, Result } from "@/lib/messages";
+import type { DraftTarget, LibraryItem, Message, PekErrorCode, ReferenceChip, RequestMap, RequestType, Result, SuggestionItem } from "@/lib/messages";
+import { addressOnly } from "@/lib/design-capture";
+import { isDevUrl, isNeverHere, listenerExcludes, normalizeRefSettings, REF_SETTINGS_KEY } from "@/lib/ref-settings";
 import { DEV_MATCHES, normalizeSettings, SCREENSHOT_ORIGINS, SETTINGS_KEY } from "@/lib/settings";
 
 class PekError extends Error {
@@ -44,6 +46,8 @@ async function daemon<T>(path: string, init: RequestInit = {}): Promise<T> {
             ? "launch_failed"
             : body.error === "not_active"
               ? "not_active"
+            : body.error === "bank_full"
+              ? "bank_full"
             : body.error === "no_route"
               ? "old_daemon" // a daemon from before /sessions and /send
               : response.status === 400
@@ -61,28 +65,300 @@ function toBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+/** The daemon's raw answer (images): same token and errors as `daemon`. */
+async function daemonPng(path: string): Promise<string | null> {
+  const { token, port } = await settings();
+  if (!token) return null;
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { "x-pek-token": token }, signal: AbortSignal.timeout(10_000) });
+    return response.ok ? `data:image/png;base64,${toBase64(await response.arrayBuffer())}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Crop a captured tab to `rect` as PNG base64, scaled down to `maxWidth` device px if wider. */
+async function cropToPng(bitmap: ImageBitmap, rect: Rect, viewport: { width: number; height: number }, maxWidth?: number): Promise<string | null> {
+  const source = cropRect(rect, viewport, bitmap.width);
+  if (!source) return null;
+  const scale = maxWidth && source.width > maxWidth ? maxWidth / source.width : 1;
+  const width = Math.max(1, Math.round(source.width * scale));
+  const height = Math.max(1, Math.round(source.height * scale));
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  context.imageSmoothingEnabled = scale !== 1; // crisp 1:1 crops, smooth when scaled down
+  context.drawImage(bitmap, source.x, source.y, source.width, source.height, 0, 0, width, height);
+  const png = await canvas.convertToBlob({ type: "image/png" });
+  return toBase64(await png.arrayBuffer());
+}
+
+/**
+ * A reference's image and thumbnail (plan §7.11). No permission check first: after the wake key
+ * Chrome grants activeTab, which is enough for captureVisibleTab (S6), even without `<all_urls>`.
+ */
+async function referenceShots(windowId: number, rect: Rect, viewport: { width: number; height: number }): Promise<{ image: string | null; thumb: string | null }> {
+  try {
+    const dataUrl = await browser.tabs.captureVisibleTab(windowId, { format: "png" });
+    const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    return { image: await cropToPng(bitmap, rect, viewport, 1600), thumb: await cropToPng(bitmap, rect, viewport, 320) };
+  } catch (error) {
+    console.warn("[pek] reference screenshot failed, saving it without", error);
+    return { image: null, thumb: null };
+  }
+}
+
 /** captureVisibleTab → crop with OffscreenCanvas → PNG base64. Null without the optional permission. */
 async function screenshot(windowId: number, rect: Rect, viewport: { width: number; height: number }, maxWidth?: number): Promise<string | null> {
   if (!(await browser.permissions.contains({ origins: SCREENSHOT_ORIGINS }))) return null;
   try {
     const dataUrl = await browser.tabs.captureVisibleTab(windowId, { format: "png" });
     const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
-    const source = cropRect(rect, viewport, bitmap.width);
-    if (!source) return null;
-    const scale = maxWidth && source.width > maxWidth ? maxWidth / source.width : 1;
-    const width = Math.round(source.width * scale);
-    const height = Math.round(source.height * scale);
-    const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-    context.imageSmoothingEnabled = scale !== 1; // crisp 1:1 crops, smooth when scaled down
-    context.drawImage(bitmap, source.x, source.y, source.width, source.height, 0, 0, width, height);
-    const png = await canvas.convertToBlob({ type: "image/png" });
-    return toBase64(await png.arrayBuffer());
+    return await cropToPng(bitmap, rect, viewport, maxWidth);
   } catch (error) {
     console.warn("[pek] screenshot failed, saving the pin without one", error);
     return null;
   }
+}
+
+// ---- «Gjør som dette» (plan §7.11) ----
+
+/** Pin drafts open in localhost tabs: a capture elsewhere can attach to the newest. Mirrored in session storage. */
+const DRAFTS_KEY = "pek:drafts";
+async function draftTargets(): Promise<Record<string, { origin: string; at: number }>> {
+  const stored = await browser.storage.session.get(DRAFTS_KEY);
+  return (stored[DRAFTS_KEY] as Record<string, { origin: string; at: number }> | undefined) ?? {};
+}
+
+/** Whether the overlay in `tabId` still has a pin draft open (it may have navigated or reloaded since). */
+async function stillDrafting(tabId: number): Promise<boolean> {
+  const answer = browser.tabs.sendMessage(tabId, { type: "pek:has-draft" }).catch(() => false);
+  const timeout = new Promise<false>((resolve) => setTimeout(() => resolve(false), 400));
+  return (await Promise.race([answer, timeout])) === true;
+}
+
+/** The references on the draft in `tabId`, or null when it has none open. */
+async function draftRefs(tabId: number): Promise<string[] | null> {
+  const answer = browser.tabs.sendMessage(tabId, { type: "pek:draft-refs" }).catch(() => null);
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 400));
+  const ids = await Promise.race([answer, timeout]);
+  return Array.isArray(ids) ? (ids as string[]) : null;
+}
+
+/** For the library: the draft in the panel's own tab if it has one, else the newest anywhere. */
+async function libraryTarget(tabId: number | undefined): Promise<{ tabId: number; origin: string; attached: string[] } | null> {
+  if (tabId !== undefined) {
+    const tab = await browser.tabs.get(tabId).catch(() => null);
+    const own = tab?.url && isDevUrl(tab.url) ? await draftRefs(tabId) : null;
+    if (own && tab?.url) return { tabId, origin: new URL(tab.url).origin, attached: own };
+  }
+  const newest = await newestDraft();
+  if (!newest) return null;
+  const attached = await draftRefs(newest.tabId);
+  return attached ? { ...newest, attached } : null;
+}
+
+async function newestDraft(): Promise<{ tabId: number; origin: string } | null> {
+  const drafts = await draftTargets();
+  const entries = Object.entries(drafts).sort((a, b) => b[1].at - a[1].at);
+  let changed = false;
+  let found: { tabId: number; origin: string } | null = null;
+  for (const [tabId, draft] of entries) {
+    if (await stillDrafting(Number(tabId))) {
+      found = { tabId: Number(tabId), origin: draft.origin };
+      break;
+    }
+    delete drafts[tabId];
+    changed = true;
+  }
+  if (changed) await browser.storage.session.set({ [DRAFTS_KEY]: drafts });
+  return found;
+}
+
+/**
+ * A tab's latest filmstrip, waiting for its save (two minutes at most). In session storage, so it
+ * survives the service worker going to sleep while the note is typed; in memory if that is full.
+ */
+const filmstrips = new Map<number, { png: string; at: number }>();
+const stripKey = (tabId: number) => `pek:strip:${tabId}`;
+
+async function keepFilmstrip(tabId: number, png: string): Promise<void> {
+  const entry = { png, at: Date.now() };
+  try {
+    await browser.storage.session.set({ [stripKey(tabId)]: entry });
+    filmstrips.delete(tabId);
+  } catch {
+    filmstrips.set(tabId, entry);
+  }
+}
+
+async function takeFilmstrip(tabId: number): Promise<string | null> {
+  const stored = (await browser.storage.session.get(stripKey(tabId)))[stripKey(tabId)] as { png: string; at: number } | undefined;
+  const entry = stored ?? filmstrips.get(tabId);
+  await browser.storage.session.remove(stripKey(tabId));
+  filmstrips.delete(tabId);
+  return entry && Date.now() - entry.at < 120_000 ? entry.png : null;
+}
+
+/** One offscreen document; two tabs recording at once must not both create it. */
+let offscreenReady: Promise<void> | null = null;
+function ensureOffscreen(): Promise<void> {
+  offscreenReady ??= (async () => {
+    if (await browser.offscreen.hasDocument()) return;
+    await browser.offscreen.createDocument({
+      url: "/offscreen.html",
+      reasons: ["USER_MEDIA"],
+      justification: "Records a few frames of the element the user chose, for a reference's filmstrip.",
+    });
+  })().catch((error: unknown) => {
+    offscreenReady = null;
+    throw error;
+  });
+  return offscreenReady;
+}
+
+/**
+ * One-time keys for the library page (B1): issued to our own scripts, claimed by one library
+ * document. The same document may ask again (React's StrictMode runs effects twice in a dev build);
+ * any other document, a reload included, may not. Unclaimed keys lapse after two minutes.
+ */
+const panelKeys = new Map<string, { at: number; document?: string }>();
+function issueKey(): string {
+  const now = Date.now();
+  for (const [key, entry] of panelKeys) if (now - entry.at > (entry.document ? 86_400_000 : 120_000)) panelKeys.delete(key);
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const key = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  panelKeys.set(key, { at: now });
+  return key;
+}
+
+function claimKey(key: string, sender: Browser.runtime.MessageSender): boolean {
+  const entry = panelKeys.get(key);
+  if (!entry) return false;
+  const document = (sender as { documentId?: string }).documentId;
+  if (entry.document) return entry.document === document;
+  if (Date.now() - entry.at > 120_000) {
+    panelKeys.delete(key);
+    return false;
+  }
+  if (document) entry.document = document;
+  else panelKeys.delete(key); // no document id (an older Chrome): strictly once
+  return true;
+}
+
+/** References a tab saved in the last two minutes: the only ones its «Angre» may delete. */
+const recentByTab = new Map<number, Map<string, number>>();
+function rememberRecent(tabId: number, id: string): void {
+  const now = Date.now();
+  const ids = recentByTab.get(tabId) ?? new Map<string, number>();
+  for (const [key, at] of ids) if (now - at > 120_000) ids.delete(key);
+  ids.set(id, now);
+  recentByTab.set(tabId, ids);
+}
+
+/** "example.com": for captions, without port or www. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+/** A reference as the library shows it, with its thumbnail. */
+async function libraryItem(ref: BankReference): Promise<LibraryItem> {
+  return {
+    id: ref.id,
+    kind: ref.kind,
+    host: hostOf(ref.url),
+    url: ref.url,
+    ...(ref.note ? { note: ref.note } : {}),
+    ...(ref.description ? { description: ref.description } : {}),
+    tags: [...new Set([...ref.tags, ...ref.agentTags])],
+    keep: ref.keep,
+    expiresAt: referenceExpiresAt(ref),
+    capturedAt: ref.capturedAt,
+    thumb: ref.hasThumb ? await daemonPng(`/refs/${encodeURIComponent(ref.id)}/image?variant=thumb`) : null,
+  };
+}
+
+async function chipOf(ref: BankReference, thumb?: string | null): Promise<ReferenceChip> {
+  return {
+    id: ref.id,
+    host: hostOf(ref.url),
+    ...(ref.note ? { note: ref.note } : {}),
+    thumb: thumb !== undefined ? thumb : ref.hasThumb ? await daemonPng(`/refs/${encodeURIComponent(ref.id)}/image?variant=thumb`) : null,
+  };
+}
+
+/** Load the capture UI in a tab that is not a dev page (from the wake key or the idle listener). */
+async function injectCapture(tabId: number, arm: boolean): Promise<void> {
+  await browser.scripting.executeScript({ target: { tabId }, files: ["/content-scripts/ref-capture.js"] as never[] });
+  if (arm) await browser.tabs.sendMessage(tabId, { type: "pek:arm-capture" }).catch(() => {});
+}
+
+/** The wake key (⌥⇧P): capture mode in this tab. Dev pages have the overlay already; others get the capture UI. */
+async function wake(tab: Browser.tabs.Tab | undefined): Promise<void> {
+  if (tab?.id === undefined || tab.incognito) return;
+  if (isDevUrl(tab.url ?? "")) {
+    await browser.tabs.sendMessage(tab.id, { type: "pek:arm-capture" }).catch(() => {});
+    return;
+  }
+  try {
+    await injectCapture(tab.id, true);
+  } catch (error) {
+    console.warn("[pek] cannot capture in this tab (chrome:// pages, the Web Store and PDFs are closed to extensions)", error);
+  }
+}
+
+/** The toolbar icon: the library panel in this tab. Pages Pek cannot run on (chrome://, the Web Store) get the settings. */
+async function togglePanel(tab: Browser.tabs.Tab | undefined): Promise<void> {
+  if (tab?.id === undefined || tab.incognito) return;
+  // Not set up yet: the settings (with the token field) are what you need first.
+  if (!(await settings()).token) {
+    await browser.runtime.openOptionsPage();
+    return;
+  }
+  try {
+    if (!isDevUrl(tab.url ?? "")) await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["/content-scripts/ref-capture.js"] as never[] });
+    await browser.tabs.sendMessage(tab.id, { type: "pek:toggle-panel" });
+  } catch {
+    await browser.runtime.openOptionsPage();
+  }
+}
+
+const LISTENER_ID = "pek-ref-listener";
+
+/**
+ * «Fang på alle sider» (off by default): a tiny listener on every page that does nothing until ⇧⌥.
+ * Registered only with the setting on and `<all_urls>` granted; «aldri her» goes in excludeMatches.
+ */
+let listenerSync: Promise<void> = Promise.resolve();
+/** One at a time: install, startup, a settings change and a permission change can all fire together. */
+function syncListener(): Promise<void> {
+  listenerSync = listenerSync.then(applyListener).catch((error: unknown) => console.warn("[pek] could not update the capture listener", error));
+  return listenerSync;
+}
+
+async function applyListener(): Promise<void> {
+  const stored = await browser.storage.local.get(REF_SETTINGS_KEY);
+  const refSettings = normalizeRefSettings(stored[REF_SETTINGS_KEY]);
+  const granted = await browser.permissions.contains({ origins: SCREENSHOT_ORIGINS });
+  const registered = (await browser.scripting.getRegisteredContentScripts({ ids: [LISTENER_ID] })).length > 0;
+  if (!refSettings.allSites || !granted) {
+    if (registered) await browser.scripting.unregisterContentScripts({ ids: [LISTENER_ID] });
+    return;
+  }
+  const script = {
+    id: LISTENER_ID,
+    matches: ["<all_urls>"],
+    excludeMatches: listenerExcludes(refSettings),
+    js: ["/content-scripts/ref-listener.js"],
+    runAt: "document_start" as const,
+    persistAcrossSessions: true,
+  };
+  if (registered) await browser.scripting.updateContentScripts([script]);
+  else await browser.scripting.registerContentScripts([script]);
 }
 
 type Handler<K extends RequestType> = (
@@ -96,9 +372,11 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   listPins: ({ repo }) => daemon<Pin[]>(`/pins?repo=${encodeURIComponent(repo)}`),
   createPin: async ({ draft, crop }, sender) => {
     // Area and whole-page pins need protocol 3: an older daemon would drop their new fields without a word.
-    if (draft.target.kind === "area") {
+    if (draft.target.kind === "area" || draft.references.length > 0) {
       const health = await daemon<{ protocol?: number }>("/health");
       if ((health.protocol ?? 1) < 3) throw new PekError("old_daemon", "the daemon predates area pins");
+      // References need protocol 5: an older daemon would reject them as invalid.
+      if (draft.references.length > 0 && (health.protocol ?? 1) < 5) throw new PekError("old_daemon", "the daemon predates references");
     }
     const windowId = sender.tab?.windowId;
     const png = crop && windowId !== undefined ? await screenshot(windowId, crop.rect, crop.viewport, crop.maxWidth) : null;
@@ -134,11 +412,193 @@ const handlers: { [K in RequestType]: Handler<K> } = {
     await browser.runtime.openOptionsPage();
     return null;
   },
+
+  recordFilmstrip: async ({ rect, viewport }, sender) => {
+    const tab = sender.tab;
+    if (!tab || tab.id === undefined || tab.incognito) throw new PekError("not_allowed", "a normal tab only");
+    let streamId: string;
+    try {
+      // Chrome allows this only after the user invoked Pek in the tab (wake key, toolbar icon), S10a.
+      streamId = await browser.tabCapture.getMediaStreamId({ targetTabId: tab.id });
+    } catch (error) {
+      throw new PekError("not_invoked", error instanceof Error ? error.message : String(error));
+    }
+    await ensureOffscreen();
+    const result = (await browser.runtime.sendMessage({ type: "pek:record-filmstrip", streamId, rect, viewport })) as
+      | { ok: true; png: string; frames: number }
+      | { ok: false; message: string }
+      | undefined;
+    if (!result?.ok) throw new PekError("unknown", result?.message ?? "the recording failed");
+    await keepFilmstrip(tab.id, result.png);
+    return { frames: result.frames };
+  },
+  saveReference: async ({ capture, note, tags, crop, attach, filmstrip }, sender) => {
+    const tab = sender.tab;
+    if (!tab || tab.id === undefined || tab.incognito) throw new PekError("not_allowed", "references are captured from a normal tab");
+    const shots = tab.windowId !== undefined ? await referenceShots(tab.windowId, crop.rect, crop.viewport) : { image: null, thumb: null };
+    // The address is the tab's, as Chrome reports it, without query or fragment (tokens live there).
+    const url = addressOnly(sender.url ?? tab.url ?? capture.url).slice(0, 4096);
+    const motion = filmstrip ? await takeFilmstrip(tab.id) : null;
+    const ref = await daemon<BankReference>("/refs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...capture,
+        url,
+        ...(note ? { note } : {}),
+        tags,
+        ...(shots.image ? { imagePngBase64: shots.image } : {}),
+        ...(shots.thumb ? { thumbPngBase64: shots.thumb } : {}),
+        ...(motion ? { filmstripPngBase64: motion } : {}),
+        // Where: a dev page (your own) or another site (where the page could have typed the note).
+        capturedOn: senderKind(sender) === "dev" ? "dev" : "other",
+      }),
+    });
+    rememberRecent(tab.id, ref.id);
+    let attachedTo: string | null = null;
+    if (attach) {
+      const target = await newestDraft();
+      if (target) {
+        const chip = await chipOf(ref, shots.thumb ? `data:image/png;base64,${shots.thumb}` : null);
+        const delivered = await browser.tabs.sendMessage(target.tabId, { type: "pek:attach-reference", chip }).catch(() => false);
+        if (delivered === true) attachedTo = target.origin;
+      }
+    }
+    return { ref, attachedTo, ...(filmstrip && !motion ? { filmstripLost: true } : {}) };
+  },
+  deleteReference: async ({ id }, sender) => {
+    // A page's «Angre» may only delete what that tab just saved; the panel and settings may delete anything.
+    if (senderKind(sender) !== "extension") {
+      const recent = sender.tab?.id !== undefined ? recentByTab.get(sender.tab.id) : undefined;
+      if (!recent?.has(id)) throw new PekError("not_allowed", "only a reference this tab just saved");
+      recent.delete(id);
+    }
+    await daemon(`/refs/${encodeURIComponent(id)}`, { method: "DELETE" });
+    return null;
+  },
+  recentReferences: async ({ limit }) => {
+    const refs = await daemon<BankReference[]>(`/refs?state=saved&limit=${Math.min(Math.max(1, limit), 24)}`);
+    return Promise.all(refs.map((ref) => chipOf(ref)));
+  },
+  referenceChip: async ({ id }) => chipOf(await daemon<BankReference>(`/refs/${encodeURIComponent(id)}`)),
+  setDraftTarget: async ({ open }, sender) => {
+    const tabId = sender.tab?.id;
+    if (tabId === undefined || !sender.url) return null;
+    const drafts = await draftTargets();
+    if (open) drafts[String(tabId)] = { origin: new URL(sender.url).origin, at: Date.now() };
+    else delete drafts[String(tabId)];
+    await browser.storage.session.set({ [DRAFTS_KEY]: drafts });
+    return null;
+  },
+  draftTarget: async (): Promise<DraftTarget | null> => {
+    const target = await newestDraft();
+    // Only the origin: the draft's label (component names) is the dev page's business.
+    return target ? { origin: target.origin } : null;
+  },
+  issuePanelKey: async () => ({ key: issueKey() }),
+  claimPanelKey: async ({ key }, sender) => ({ ok: claimKey(key, sender) }),
+  wakeCapture: async (_request, sender) => {
+    // Asked again here: a tab opened while «Fang på alle sider» was on still has the listener after it is switched off.
+    const tab = sender.tab;
+    const url = sender.url ?? tab?.url ?? "";
+    const stored = await browser.storage.local.get(REF_SETTINGS_KEY);
+    const refSettings = normalizeRefSettings(stored[REF_SETTINGS_KEY]);
+    const allowed =
+      tab?.id !== undefined &&
+      !tab.incognito &&
+      refSettings.allSites &&
+      !isDevUrl(url) &&
+      !isNeverHere(refSettings, url) &&
+      (await browser.permissions.contains({ origins: SCREENSHOT_ORIGINS }));
+    if (!allowed || tab?.id === undefined) throw new PekError("not_allowed", "capture on all sites is off here");
+    await injectCapture(tab.id, false);
+    return null;
+  },
+
+  libraryReferences: async ({ q, tag, limit }) => {
+    const query = new URLSearchParams({ state: "saved" });
+    if (q?.trim()) query.set("q", q.trim().slice(0, 200));
+    if (tag) query.set("tag", tag.slice(0, 30));
+    const refs = await daemon<BankReference[]>(`/refs?${query}`);
+    const shown = refs.slice(0, Math.min(Math.max(1, limit), 200));
+    const tagCounts = new Map<string, number>();
+    for (const ref of refs) for (const t of [...ref.tags, ...ref.agentTags]) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
+    const items = await Promise.all(shown.map(libraryItem));
+    const tags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([t]) => t);
+    return { items, total: refs.length, tags };
+  },
+  updateReference: async ({ id, keep }) => {
+    await daemon(`/refs/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ keep }) });
+    return null;
+  },
+  libraryDraft: async (_request, sender) => {
+    const target = await libraryTarget(sender.tab?.id);
+    return target ? { origin: target.origin, attached: target.attached } : null;
+  },
+  librarySuggestions: async () => {
+    const refs = await daemon<BankReference[]>("/refs?state=suggested");
+    return refs.map((ref): SuggestionItem => ({ id: ref.id, url: ref.url, host: hostOf(ref.url), why: ref.suggestedWhy ?? "", expiresAt: referenceExpiresAt(ref) }));
+  },
+  openPicks: ({ repo }) => daemon<Pick[]>(repo ? `/picks?repo=${encodeURIComponent(repo)}` : "/picks"),
+  pickCandidates: async ({ id }) => {
+    const pick = await daemon<Pick>(`/picks/${encodeURIComponent(id)}`);
+    const refs = await Promise.all(pick.candidates.map((ref) => daemon<BankReference>(`/refs/${encodeURIComponent(ref)}`).catch(() => null)));
+    return { pick, items: await Promise.all(refs.filter((ref): ref is BankReference => ref !== null).map(libraryItem)) };
+  },
+  answerPick: ({ id, picked }) =>
+    daemon<Pick>(`/picks/${encodeURIComponent(id)}/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ picked }) }),
+  getTaste: () => daemon("/taste"),
+  setTaste: ({ markdown }) => daemon("/taste", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ markdown }) }),
+  toggleOnDraft: async ({ id }, sender) => {
+    const target = await libraryTarget(sender.tab?.id);
+    if (!target) throw new PekError("not_allowed", "no pin draft is open");
+    const chip = await chipOf(await daemon<BankReference>(`/refs/${encodeURIComponent(id)}`));
+    const attached = await browser.tabs.sendMessage(target.tabId, { type: "pek:toggle-reference", chip }).catch(() => null);
+    if (!Array.isArray(attached)) throw new PekError("not_allowed", "the draft is gone");
+    return { attached: attached as string[] };
+  },
 };
+
+/** Only our own extension pages (the library panel, settings) may ask for these. */
+const EXTENSION_ONLY: ReadonlySet<RequestType> = new Set<RequestType>([
+  "libraryReferences",
+  "updateReference",
+  "libraryDraft",
+  "toggleOnDraft",
+  "librarySuggestions",
+  "pickCandidates",
+  "answerPick",
+  "getTaste",
+  "setTaste",
+  "claimPanelKey",
+]);
+
+/** Messages a page that is not a local dev page may send (its content scripts run in a page we don't trust). */
+const FOREIGN_ALLOWED: ReadonlySet<RequestType> = new Set<RequestType>([
+  "saveReference",
+  "deleteReference",
+  "draftTarget",
+  "wakeCapture",
+  "recordFilmstrip",
+  "issuePanelKey",
+]);
+
+/** Who sent it: our own extension pages (panel, settings), a content script on a dev page, or one on any other page. */
+function senderKind(sender: Browser.runtime.MessageSender): "extension" | "dev" | "foreign" {
+  if (sender.id !== browser.runtime.id) return "foreign";
+  const url = sender.url ?? "";
+  if (url.startsWith(browser.runtime.getURL("/"))) return "extension";
+  return isDevUrl(url) ? "dev" : "foreign";
+}
 
 async function handle(message: Message, sender: Browser.runtime.MessageSender): Promise<Result<unknown>> {
   const handler = handlers[message.type] as Handler<RequestType> | undefined;
   if (!handler) return { ok: false, error: "unknown", message: `unknown message ${String(message.type)}` };
+  // The capture UI on other sites lives in pages we don't control: it may save a reference, nothing else.
+  const kind = senderKind(sender);
+  if ((kind === "foreign" && !FOREIGN_ALLOWED.has(message.type)) || (kind !== "extension" && EXTENSION_ONLY.has(message.type))) {
+    return { ok: false, error: "not_allowed", message: `${message.type} is not allowed from this page` };
+  }
   try {
     return { ok: true, data: await handler(message as never, sender) };
   } catch (error) {
@@ -175,6 +635,27 @@ export default defineBackground(() => {
     void handle(message, sender).then(sendResponse);
     return true; // async response
   });
-  browser.runtime.onInstalled.addListener(() => void injectIntoOpenTabs());
-  browser.action.onClicked.addListener(() => void browser.runtime.openOptionsPage());
+  browser.runtime.onInstalled.addListener((details) => {
+    void injectIntoOpenTabs();
+    void syncListener();
+    // A new install: the settings first (the token), since the toolbar icon now opens the library.
+    if (details.reason === "install") void browser.runtime.openOptionsPage();
+  });
+  browser.runtime.onStartup.addListener(() => void syncListener());
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && REF_SETTINGS_KEY in changes) void syncListener();
+  });
+  browser.permissions.onAdded.addListener(() => void syncListener());
+  browser.permissions.onRemoved.addListener(() => void syncListener());
+  browser.commands.onCommand.addListener((command, tab) => {
+    if (command === "wake-capture") void wake(tab);
+  });
+  // Stale drafts (a closed tab, a page that moved on) are dropped by newestDraft, which asks the tab itself.
+  browser.tabs.onRemoved.addListener((tabId) => {
+    recentByTab.delete(tabId);
+    filmstrips.delete(tabId);
+    void browser.storage.session.remove(stripKey(tabId));
+  });
+  // The toolbar icon opens the library in this tab (and, being a click on the extension, grants activeTab there).
+  browser.action.onClicked.addListener((tab) => void togglePanel(tab));
 });

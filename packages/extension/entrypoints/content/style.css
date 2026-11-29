@@ -2,35 +2,13 @@
  * Pek's overlay (plan §7.8). Everything is fixed to the viewport and click-through, except the bits
  * you interact with. Two looks, all colours in variables: «auto» follows the page (light or dark
  * glass per panel, blue–violet accent) and «dark» is always dark glass with cyan.
- * System fonts only: the extension loads nothing from the network.
+ * System fonts only: the extension loads nothing from the network. The tokens live in lib/ui/tokens.css.
  */
 
-.pek-layer {
-  --accent: #22d3ee;
-  --accent-rgb: 34 211 238;
-  --accent-2: #22d3ee;
-  --accent-text: #67e8f9;
-  --on-accent: #04141a;
-  --panel: rgb(8 12 19 / 0.86);
-  --panel-solid: #0b1119;
-  --border: rgb(255 255 255 / 0.1);
-  --hi: rgb(255 255 255 / 0.07);
-  --text: #e8eef7;
-  --muted: #94a3b8;
-  --chip: rgb(255 255 255 / 0.06);
-  --hairline: rgb(255 255 255 / 0.09);
-  --shadow: 0 24px 60px -16px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.25);
-  --ok: #34d399;
-  --ok-rgb: 52 211 153;
-  --warn: #fbbf24;
-  --warn-rgb: 251 191 36;
-  --danger: #fca5a5;
-  --danger-rgb: 248 113 113;
-  --radius: 14px;
-  --blur: 18px;
-  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+@import "../../lib/ui/tokens.css";
+@import "./refs.css";
 
+.pek-layer {
   position: fixed;
   inset: 0;
   pointer-events: none;
@@ -38,33 +16,6 @@
   color: var(--text);
   font: 13px/1.4 var(--sans);
   -webkit-font-smoothing: antialiased;
-}
-
-.pek-layer[data-theme="auto"] {
-  --accent: #7c83ff;
-  --accent-rgb: 124 131 255;
-  --accent-2: #b46cff;
-  --accent-text: #a5abff;
-  --on-accent: #ffffff;
-  --panel: rgb(14 14 24 / 0.84);
-  --panel-solid: #12121c;
-  --radius: 16px;
-}
-
-.pek-layer[data-theme="auto"] [data-surface="light"] {
-  --panel: rgb(255 255 255 / 0.9);
-  --panel-solid: #ffffff;
-  --border: rgb(15 23 42 / 0.1);
-  --hi: rgb(255 255 255 / 0.9);
-  --text: #0f172a;
-  --muted: #526075;
-  --chip: rgb(15 23 42 / 0.05);
-  --hairline: rgb(15 23 42 / 0.1);
-  --accent-text: #4a50d4;
-  --shadow: 0 24px 50px -18px rgb(30 41 80 / 0.35), 0 2px 8px rgb(30 41 80 / 0.1);
-  --ok: #059669;
-  --warn: #b45309;
-  --danger: #b91c1c;
 }
 
 /* ---------- shared pieces ---------- */

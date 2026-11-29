@@ -87,3 +87,41 @@ label.choice {
   margin: 6px 0;
   font-weight: 500;
 }
+
+/* Tabs: «Generelt» and «Referanser» (the library page in settings mode, in its own look). */
+main.wide {
+  max-width: 1140px;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin: 8px 0 20px;
+  border-bottom: 1px solid rgb(0 0 0 / 0.1);
+}
+
+.tabs button {
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tabs button[aria-selected="true"] {
+  border-bottom-color: currentColor;
+  font-weight: 600;
+}
+
+iframe.references {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 180px);
+  min-height: 520px;
+  border: 0;
+  border-radius: 16px;
+  background: #0b1119;
+}

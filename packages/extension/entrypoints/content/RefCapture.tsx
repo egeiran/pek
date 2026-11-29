@@ -1,0 +1,473 @@
+// «Gjør som dette» (plan §7.11): ⇧⌥-hover outlines an element, ⇧⌥-click (or ⇧⌥-drag for an area)
+// opens a small popover, Enter saves it in the bank. After the wake key (⌥⇧P) a plain click does
+// the same until Esc. Runs on dev pages beside the overlay (its own Shadow DOM host), and on any
+// other site once the wake key or the idle listener loads it; there, nothing of your pins or
+// sessions is ever shown or fetched (background refuses it from those pages anyway).
+import { LIMITS } from "@pek/shared/limits";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
+import { containerFor, dragged, elementsInside, MIN_AREA, normalizeRect } from "@/lib/area";
+import { toRect } from "@/lib/capture";
+import type { Rect } from "@/lib/crop";
+import { captureArea, captureElement, parseTags } from "@/lib/design-capture";
+import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
+import { DEFAULT_LOOK, LOOK_KEY, normalizeLook, surfaceFor, type Surface, type Theme } from "@/lib/look";
+import { ERROR_TEXT, type DraftTarget, type PekErrorCode } from "@/lib/messages";
+import { isReferenceGesture, onArm, refMode, requestHide } from "@/lib/ref-mode";
+import { selectorFor } from "@/lib/selector";
+import { send } from "@/lib/send";
+import { BankPanel } from "./BankPanel";
+import { Kbd } from "./icons";
+
+const POPOVER_WIDTH = 300;
+const POPOVER_HEIGHT = 140;
+const BLOCKED = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick", "contextmenu"] as const;
+/** Not `input`: stopping it at the window would keep it from React's own listener in our shadow root. */
+const ISOLATED = ["keypress", "focusin", "focusout"] as const;
+
+interface Draft {
+  kind: "element" | "area";
+  el: Element;
+  rect: DOMRect;
+  area?: Rect;
+  label: string;
+  note: string;
+  saving: boolean;
+  error?: PekErrorCode;
+  target: DraftTarget | null;
+  attach: boolean;
+  /** Motion (plan §7.11): a filmstrip recorded for this capture, or on its way. */
+  motion: { state: "none" } | { state: "countdown"; left: number } | { state: "recording" } | { state: "done"; frames: number } | { state: "error"; error: PekErrorCode };
+}
+
+interface Toast {
+  text: string;
+  action?: { label: string; run: () => void };
+}
+
+function nextFrames(count: number): Promise<void> {
+  return new Promise((resolve) => {
+    const step = (left: number) => (left <= 0 ? resolve() : requestAnimationFrame(() => step(left - 1)));
+    step(count);
+  });
+}
+
+function realPointerClick(event: { isTrusted: boolean; detail: number }): boolean {
+  return event.isTrusted && event.detail > 0;
+}
+
+function labelOf(el: Element): string {
+  const selector = selectorFor(el);
+  return selector.length > 48 ? `${selector.slice(0, 47)}…` : selector;
+}
+
+export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | "foreign" }) {
+  const [hover, setHover] = useState<Element | null>(null);
+  const [armed, setArmed] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [capturing, setCapturing] = useState(false);
+  const [theme, setTheme] = useState<Theme>(DEFAULT_LOOK.theme);
+  const [, setFrame] = useState(0);
+  const draftRef = useRef<Draft | null>(null);
+  const armedRef = useRef(false);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const gesture = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const history = useRef(new FieldHistory());
+  draftRef.current = draft;
+  armedRef.current = armed;
+
+  useEffect(() => {
+    refMode.armed = armed;
+    refMode.drafting = draft !== null;
+  }, [armed, draft]);
+
+  useEffect(() => {
+    void browser.storage.local.get(LOOK_KEY).then((stored) => setTheme(normalizeLook(stored[LOOK_KEY]).theme));
+  }, []);
+
+  const isOurs = useCallback((event: Event) => event.composedPath().includes(host), [host]);
+
+  const showToast = useCallback((text: string, action?: Toast["action"]) => {
+    const next: Toast = { text, action };
+    setToast(next);
+    setTimeout(() => setToast((current) => (current === next ? null : current)), action ? 8000 : 3000);
+  }, []);
+
+  const elementAt = useCallback(
+    (x: number, y: number): Element | null => {
+      const el = document.elementsFromPoint(x, y).find((node) => node !== host && !host.contains(node)) ?? null;
+      return el && el !== document.documentElement && el !== document.body ? el : null;
+    },
+    [host],
+  );
+
+  const disarm = useCallback(() => {
+    setArmed(false);
+    setHover(null);
+  }, []);
+
+  const open = useCallback(async (kind: Draft["kind"], el: Element, area?: Rect) => {
+    setHover(null);
+    const targetResult = await send("draftTarget", {});
+    const target = targetResult.ok ? targetResult.data : null;
+    const rect = el.getBoundingClientRect();
+    setDraft({
+      kind,
+      el,
+      rect: area ? new DOMRect(area.x, area.y, area.width, area.height) : rect,
+      ...(area ? { area } : {}),
+      label: kind === "area" ? `område ${Math.round(area?.width ?? 0)}×${Math.round(area?.height ?? 0)}` : labelOf(el),
+      note: "",
+      saving: false,
+      target,
+      attach: target !== null,
+      motion: { state: "none" },
+    });
+  }, []);
+
+  /** The draft's rect now, in viewport CSS px. */
+  const rectOf = (current: Draft): Rect => current.area ?? toRect(current.el.isConnected ? current.el.getBoundingClientRect() : current.rect);
+
+  /** ⏺: count down (move the pointer over the element meanwhile), hide Pek, record ~2 s, come back. */
+  const recordMotion = useCallback(async () => {
+    const current = draftRef.current;
+    if (!current || current.saving || current.motion.state === "countdown" || current.motion.state === "recording") return;
+    for (let left = 3; left > 0; left--) {
+      setDraft((latest) => (latest ? { ...latest, motion: { state: "countdown", left } } : latest));
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      if (!draftRef.current) return; // cancelled
+    }
+    setDraft((latest) => (latest ? { ...latest, motion: { state: "recording" } } : latest));
+    setCapturing(true);
+    requestHide(true);
+    await nextFrames(2);
+    const latest = draftRef.current;
+    const result = latest ? await send("recordFilmstrip", { rect: rectOf(latest), viewport: { width: innerWidth, height: innerHeight } }) : null;
+    setCapturing(false);
+    requestHide(false);
+    if (!result) return;
+    setDraft((now) =>
+      now ? { ...now, motion: result.ok ? { state: "done", frames: result.data.frames } : { state: "error", error: result.error } } : now,
+    );
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, []);
+
+  const cancel = useCallback(() => {
+    setDraft(null);
+    history.current.forget("note");
+  }, []);
+
+  const save = useCallback(async () => {
+    const current = draftRef.current;
+    if (!current || current.saving) return;
+    setDraft({ ...current, saving: true, error: undefined });
+    const rect = rectOf(current);
+    const ignore = (node: Element) => node === host || host.contains(node);
+    const capture = current.kind === "area" ? captureArea(current.el, elementsInside(current.el, rect, ignore), rect) : captureElement(current.el);
+    const { note, tags } = parseTags(current.note);
+    // Hide Pek (here, and the overlay's dots and rail on a dev page) so the screenshot shows the page as you see it.
+    setCapturing(true);
+    requestHide(true);
+    await nextFrames(2);
+    const result = await send("saveReference", {
+      capture,
+      note,
+      tags,
+      crop: { rect, viewport: { width: innerWidth, height: innerHeight } },
+      attach: current.attach && current.target !== null,
+      filmstrip: current.motion.state === "done",
+    });
+    setCapturing(false);
+    requestHide(false);
+    if (!result.ok) {
+      setDraft((latest) => (latest ? { ...latest, saving: false, error: result.error } : latest));
+      return;
+    }
+    setDraft(null);
+    history.current.forget("note");
+    if (armedRef.current) disarm();
+    const id = result.data.ref.id;
+    const lost = result.data.filmstripLost ? " (bevegelsen gikk tapt: ta den opp på nytt)" : "";
+    showToast(`${result.data.attachedTo ? `Lagret i banken og lagt ved utkastet på ${result.data.attachedTo}` : "Lagret i banken · utløper om 60 dager uten bruk"}${lost}`, {
+      label: "Angre",
+      run: () => void send("deleteReference", { id }).then((undo) => showToast(undo.ok ? "Fjernet fra banken" : ERROR_TEXT[undo.error])),
+    });
+  }, [disarm, showToast, host]);
+
+  // Loaded by the idle listener's ⇧⌥-press: open on the element that was pressed (the listener kept the page from seeing it).
+  useEffect(() => {
+    const scope = globalThis as unknown as { __pekPendingCapture?: { x: number; y: number; at: number } };
+    const pending = scope.__pekPendingCapture;
+    delete scope.__pekPendingCapture;
+    if (!pending || Date.now() - pending.at > 5000) return;
+    const el = elementAt(pending.x, pending.y);
+    if (el) void open("element", el);
+  }, [elementAt, open]);
+
+  // The wake key (⌥⇧P), from background via the content script: arm capture mode in this tab.
+  useEffect(
+    () =>
+      onArm(() => {
+        setArmed(true);
+        if (pointer.current) setHover(elementAt(pointer.current.x, pointer.current.y));
+      }),
+    [elementAt],
+  );
+
+  // ---- window listeners, capture phase: before the page's own handlers ----
+  useEffect(() => {
+    const active = (event: MouseEvent | KeyboardEvent) => armedRef.current || isReferenceGesture(event);
+    const endGesture = () => {
+      gesture.current = null;
+      setMarquee(null);
+    };
+    const onPointer = (event: MouseEvent) => {
+      const current = gesture.current;
+      if (current && (event.type === "pointerup" || event.type === "mouseup" || event.type === "click")) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type === "pointerup" && current.moved) {
+          setMarquee(null);
+          const area = normalizeRect(current.x, current.y, event.clientX, event.clientY);
+          if (event.isTrusted && area.width >= MIN_AREA && area.height >= MIN_AREA) {
+            void open("area", containerFor(document, area, (el) => el === host || host.contains(el)), area);
+          }
+        }
+        if (event.type === "click") {
+          endGesture();
+          if (!current.moved && event.isTrusted && event.button === 0) {
+            const el = elementAt(event.clientX, event.clientY);
+            if (el) void open("element", el);
+          }
+        }
+        return;
+      }
+      if (isOurs(event) || !active(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      // Only real presses: a page script can dispatch a ⇧⌥-click to save something in your bank.
+      if (!event.isTrusted || event.button !== 0 || draftRef.current) return;
+      if (event.type === "pointerdown") gesture.current = { x: event.clientX, y: event.clientY, moved: false };
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (!event.isTrusted) return;
+      pointer.current = { x: event.clientX, y: event.clientY };
+      const current = gesture.current;
+      if (current && event.isPrimary) {
+        if (!(event.buttons & 1)) {
+          if (current.moved) endGesture();
+          return;
+        }
+        if (!current.moved && dragged(current, pointer.current)) {
+          current.moved = true;
+          setHover(null);
+        }
+        if (current.moved) setMarquee(normalizeRect(current.x, current.y, event.clientX, event.clientY));
+        return;
+      }
+      if (draftRef.current || isOurs(event)) return;
+      if (active(event)) setHover(elementAt(event.clientX, event.clientY));
+      else setHover((currentHover) => (currentHover ? null : currentHover));
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isOurs(event)) {
+        // Typing works (no preventDefault); the page just never hears about it.
+        event.stopImmediatePropagation();
+        if (!event.isTrusted || !draftRef.current) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          cancel();
+        } else if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          void save();
+        }
+        return;
+      }
+      if (event.key === "Escape" && event.isTrusted) {
+        if (draftRef.current) cancel();
+        else if (armedRef.current) disarm();
+        return;
+      }
+      if (event.isTrusted && (event.key === "Shift" || event.key === "Alt") && isReferenceGesture(event) && pointer.current && !draftRef.current) {
+        setHover(elementAt(pointer.current.x, pointer.current.y));
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (isOurs(event)) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      if ((event.key === "Shift" || event.key === "Alt") && !armedRef.current) setHover(null);
+    };
+    const onIsolated = (event: Event) => {
+      if (isOurs(event)) event.stopImmediatePropagation();
+    };
+    const onScroll = () => setFrame((n) => n + 1);
+    const options = { capture: true } as const;
+    for (const type of BLOCKED) window.addEventListener(type, onPointer as EventListener, options);
+    window.addEventListener("pointermove", onPointerMove, options);
+    window.addEventListener("keydown", onKeyDown, options);
+    window.addEventListener("keyup", onKeyUp, options);
+    for (const type of ISOLATED) window.addEventListener(type, onIsolated, options);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("blur", endGesture);
+    return () => {
+      for (const type of BLOCKED) window.removeEventListener(type, onPointer as EventListener, options);
+      window.removeEventListener("pointermove", onPointerMove, options);
+      window.removeEventListener("keydown", onKeyDown, options);
+      window.removeEventListener("keyup", onKeyUp, options);
+      for (const type of ISOLATED) window.removeEventListener(type, onIsolated, options);
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("blur", endGesture);
+    };
+  }, [host, isOurs, elementAt, open, cancel, save, disarm]);
+
+  const surfaceOf = (el: Element | null | undefined): Surface => {
+    if (theme !== "auto" || !el) return "dark";
+    const backgrounds: string[] = [];
+    for (let node: Element | null = el; node && backgrounds.length < 40; node = node.parentElement) backgrounds.push(getComputedStyle(node).backgroundColor);
+    return surfaceFor(backgrounds, matchMedia("(prefers-color-scheme: dark)").matches);
+  };
+
+  /** The note counts only as your own typing: a page script cannot write «your» note (lib/field-guard.ts). */
+  const onNote = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    const current = draftRef.current;
+    if (!current || !event.nativeEvent.isTrusted) return;
+    const next = event.target.value;
+    if (!history.current.get("note").includes(current.note)) history.current.forget("note");
+    if (!isOwnEdit(current.note, next, event.nativeEvent as Partial<InputEvent>, history.current.get("note"))) return;
+    history.current.remember("note", current.note, next);
+    setDraft({ ...current, note: next });
+  };
+
+  const surfaceAt = (x: number, y: number): Surface =>
+    surfaceOf(document.elementsFromPoint(x, y).find((el) => el !== host && !host.contains(el)) ?? document.body);
+
+  // The library is a sibling of the click-through layer, first in both branches so it keeps its state.
+  const panel = <BankPanel surfaceAt={surfaceAt} capturing={capturing} theme={theme} />;
+  if (capturing) return <>{panel}</>;
+
+  const hoverRect = hover?.isConnected ? hover.getBoundingClientRect() : null;
+  const draftRect = draft ? (draft.area ? new DOMRect(draft.area.x, draft.area.y, draft.area.width, draft.area.height) : draft.el.isConnected ? draft.el.getBoundingClientRect() : draft.rect) : null;
+  let popoverStyle: CSSProperties | undefined;
+  if (draftRect) {
+    const below = draftRect.bottom + 8 + POPOVER_HEIGHT < innerHeight;
+    const top = below ? draftRect.bottom + 8 : Math.max(8, draftRect.top - 8 - POPOVER_HEIGHT);
+    const left = Math.min(Math.max(8, draftRect.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
+    popoverStyle = { top, left, width: POPOVER_WIDTH };
+  }
+
+  return (
+    <>
+    {panel}
+    <div className="pek-layer" data-theme={theme} data-where={where}>
+      {hoverRect && !draft && (
+        <>
+          <div className="pek-outline pek-outline--ref" style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
+          <div className="pek-label pek-label--ref" data-surface={surfaceOf(hover)} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
+            referanse · {labelOf(hover as Element)}
+          </div>
+        </>
+      )}
+      {marquee && <div className="pek-area pek-area--ref" style={{ top: marquee.y, left: marquee.x, width: marquee.width, height: marquee.height }} />}
+      {draftRect && <div className="pek-outline pek-outline--ref pek-outline--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />}
+      {draft && (
+        <div className="pek-popover pek-ref-popover pek-enter" data-surface={surfaceOf(draft.el)} style={popoverStyle} role="dialog" aria-label="Ny referanse">
+          <div className="pek-popover__head">
+            <div className="pek-popover__label" title={draft.label}>
+              <span className="pek-ref-badge">referanse</span> {draft.label}
+            </div>
+          </div>
+          <textarea
+            ref={textareaRef}
+            // Focused in the same commit that shows it: a key typed right after the click lands here, not in the page.
+            autoFocus
+            className="pek-popover__input"
+            placeholder="Hva liker du her? #tagger (valgfritt)"
+            value={draft.note}
+            disabled={draft.saving}
+            rows={2}
+            maxLength={LIMITS.refNote}
+            onChange={onNote}
+          />
+          {draft.target && (
+            <button
+              type="button"
+              className="pek-ref-attach"
+              aria-pressed={draft.attach}
+              tabIndex={-1}
+              onClick={(event) => {
+                if (realPointerClick(event)) setDraft({ ...draft, attach: !draft.attach });
+              }}
+            >
+              <span className="pek-ref-attach__box" aria-hidden="true">{draft.attach ? "✓" : ""}</span>
+              Legg ved utkastet på {draft.target.origin.replace(/^https?:\/\//, "")}
+            </button>
+          )}
+          <div className="pek-ref-motion">
+            {draft.motion.state === "done" ? (
+              <span className="pek-ref-motion__done">
+                Bevegelse tatt opp · {draft.motion.frames} bilder
+                <button type="button" className="pek-ref-motion__x" tabIndex={-1} aria-label="Fjern bevegelsen" onClick={(event) => realPointerClick(event) && setDraft({ ...draft, motion: { state: "none" } })}>
+                  ✕
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="pek-ref-motion__record"
+                tabIndex={-1}
+                disabled={draft.saving || draft.motion.state === "countdown" || draft.motion.state === "recording"}
+                title="Ta opp ~2 sekunder av elementet (hover, animasjoner). Krever ⌥⇧P eller Pek-ikonet i fanen."
+                onClick={(event) => realPointerClick(event) && void recordMotion()}
+              >
+                <span className="pek-ref-motion__dot" aria-hidden="true" />
+                {draft.motion.state === "countdown" ? `Beveg musa over elementet … ${draft.motion.left}` : "Ta opp bevegelse"}
+              </button>
+            )}
+          </div>
+          {draft.motion.state === "error" && <div className="pek-popover__error">{ERROR_TEXT[draft.motion.error]}</div>}
+          {draft.error && <div className="pek-popover__error">{ERROR_TEXT[draft.error]}</div>}
+          <div className="pek-keys">
+            {draft.saving ? (
+              "Lagrer …"
+            ) : (
+              <>
+                <span className="pek-keys__k"><Kbd>⏎</Kbd>lagre i banken</span>
+                <span className="pek-keys__k pek-keys__end"><Kbd>esc</Kbd></span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {armed && !draft && (
+        <div className="pek-ref-armed" role="status">
+          <span className="pek-ref-badge">referanse</span> Klikk et element · dra for et område <Kbd>esc</Kbd>
+        </div>
+      )}
+      {toast && (
+        <div className="pek-toast" role="status">
+          <span className="pek-toast__text">{toast.text}</span>
+          {toast.action && (
+            <button
+              type="button"
+              className="pek-toast__action"
+              tabIndex={-1}
+              onClick={(event) => {
+                if (!realPointerClick(event)) return;
+                const run = toast.action?.run;
+                setToast(null);
+                run?.();
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+    </>
+  );
+}

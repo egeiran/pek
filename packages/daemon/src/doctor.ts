@@ -9,6 +9,7 @@ import { DaemonClient, DaemonError } from "./client.js";
 import { daemonUrl, pekHome, readToken, tokenPath } from "./config.js";
 import { findRepoRoot } from "./repo-root.js";
 import { PROTOCOL } from "./server.js";
+import { SKILLS, skillState } from "./skills.js";
 import { pekHookCli, thisCli } from "./setup.js";
 import { currentBuild, VERSION } from "./version.js";
 
@@ -189,6 +190,18 @@ export async function diagnose(env: DoctorEnv, url?: string): Promise<Check[]> {
     stop.length
       ? registrationCheck("Stop-hook", stop, env.cli, (r) => pekHookCli(r.command, env.cli) !== env.cli)
       : { state: "warn", label: "Stop-hook: ikke registrert – kjør `pek install`, så plukker en opptatt økt opp pins du sender den, uten at du skriver noe" },
+  );
+
+  // Skills (plan §7.11): optional, but `pek install` puts them in.
+  const skillStates = await Promise.all(SKILLS.map(async (skill) => ({ name: skill.name, state: await skillState(env.claudeDir, skill) })));
+  const needsInstall = skillStates.filter((s) => s.state === "missing" || s.state === "outdated");
+  const foreign = skillStates.filter((s) => s.state === "foreign");
+  checks.push(
+    foreign.length
+      ? { state: "warn", label: `Skills: ${foreign.map((s) => s.name).join(", ")} finnes, men er ikke Pek sine` }
+      : needsInstall.length
+        ? { state: "warn", label: `Skills: ${needsInstall.map((s) => `${s.name} ${s.state === "missing" ? "mangler" : "er utdatert"}`).join(", ")} – kjør \`pek install\`` }
+        : { state: "ok", label: `Skills: ${SKILLS.map((s) => s.name).join(", ")}` },
   );
 
   let repo = cwdRepo;

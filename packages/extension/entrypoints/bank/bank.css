@@ -1,0 +1,535 @@
+/* The library page inside the floating panel (plan §7.11). Same tokens as the overlay (#26). */
+@import "../../lib/ui/tokens.css";
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+}
+
+.pek-lib {
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: 10px 12px 0;
+  color: var(--text);
+  background: var(--panel-solid);
+  font: 13px/1.4 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.pek-lib[data-surface="light"][data-theme="auto"] {
+  --panel-solid: #ffffff;
+  --border: rgb(15 23 42 / 0.1);
+  --text: #0f172a;
+  --muted: #526075;
+  --chip: rgb(15 23 42 / 0.05);
+  --hairline: rgb(15 23 42 / 0.1);
+  --ref-text: #7e22ce;
+  --warn: #b45309;
+  --danger: #b91c1c;
+}
+
+.pek-lib button,
+.pek-lib input {
+  font: inherit;
+  color: inherit;
+}
+
+.pek-lib__search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--chip);
+  backdrop-filter: blur(8px);
+}
+
+.pek-lib__search svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  flex: none;
+}
+
+.pek-lib__search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+}
+
+.pek-lib__search input::placeholder {
+  color: var(--muted);
+}
+
+.pek-lib__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.pek-lib__tag {
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--chip);
+  font: 500 11.5px/1.2 var(--mono) !important;
+  color: var(--muted) !important;
+  cursor: pointer;
+}
+
+.pek-lib__tag[aria-pressed="true"] {
+  color: var(--ref-text) !important;
+  border-color: rgb(var(--ref-rgb) / 0.55);
+  background: rgb(var(--ref-rgb) / 0.12);
+}
+
+.pek-lib__draft {
+  margin: 10px 0 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.pek-lib__draft[data-open="true"] {
+  color: var(--ref-text);
+}
+
+.pek-lib__error {
+  margin: 8px 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.pek-lib__empty {
+  margin: 24px 4px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.pek-lib__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pek-lib-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pek-lib-card__thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  padding: 6px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background:
+    conic-gradient(var(--chip) 25%, transparent 0 50%, var(--chip) 0 75%, transparent 0) 0 0 / 12px 12px,
+    var(--chip);
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.pek-lib-card__thumb:disabled {
+  cursor: default;
+}
+
+.pek-lib-card__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.pek-lib-card__none {
+  font: 600 11px/1.2 var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.pek-lib-card__thumb:not(:disabled):hover {
+  border-color: rgb(var(--ref-rgb) / 0.55);
+}
+
+.pek-lib-card[data-attached="true"] .pek-lib-card__thumb {
+  border-color: var(--ref);
+  box-shadow: 0 0 0 1.5px rgb(var(--ref-rgb) / 0.55), 0 6px 18px -6px rgb(var(--ref-rgb) / 0.55);
+}
+
+.pek-lib-card__mark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  color: var(--on-accent);
+  background: var(--ref);
+  font: 700 14px/1 var(--sans);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+  opacity: 0;
+  transform: scale(0.85);
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.pek-lib-card__mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+.pek-lib-card[data-attached="true"] .pek-lib-card__mark,
+.pek-lib-card__thumb:not(:disabled):hover .pek-lib-card__mark {
+  opacity: 1;
+  transform: none;
+}
+
+.pek-lib-card__meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font: 500 10.5px/1.2 var(--mono);
+  color: var(--muted);
+}
+
+.pek-lib-card__host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pek-lib-card__expiry {
+  flex: none;
+}
+
+.pek-lib-card__expiry[data-soon="true"] {
+  color: var(--warn);
+}
+
+.pek-lib-card__note,
+.pek-lib-card__desc,
+.pek-lib-card__tags {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.pek-lib-card__desc {
+  color: var(--muted);
+}
+
+.pek-lib-card__tags {
+  font: 500 10.5px/1.3 var(--mono);
+  color: var(--ref-text);
+}
+
+.pek-lib-card__actions {
+  display: flex;
+  gap: 4px;
+}
+
+.pek-lib__icon {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  background: var(--chip);
+  color: var(--muted);
+  font: 600 12px/1 var(--sans);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pek-lib__icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pek-lib__icon:hover {
+  color: var(--text);
+}
+
+.pek-lib__icon[aria-pressed="true"] {
+  color: var(--ref-text);
+  border-color: rgb(var(--ref-rgb) / 0.5);
+  background: rgb(var(--ref-rgb) / 0.12);
+}
+
+.pek-lib__icon--danger:hover,
+.pek-lib__icon--danger[data-confirm="true"] {
+  color: var(--danger);
+  border-color: rgb(var(--danger-rgb) / 0.5);
+}
+
+.pek-lib__more {
+  display: block;
+  width: 100%;
+  margin: 12px 0 0;
+  padding: 8px;
+  border: 1px dashed rgb(var(--ref-rgb) / 0.45);
+  border-radius: 10px;
+  background: none;
+  color: var(--ref-text) !important;
+  cursor: pointer;
+}
+
+.pek-lib__foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px -12px 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--panel-solid);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ---- «Velg referanser»: the agent's question and your pick ---- */
+
+.pek-lib__ask,
+.pek-lib__banner {
+  display: block;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  border: 1px solid rgb(var(--ref-rgb) / 0.45);
+  border-radius: 10px;
+  background: rgb(var(--ref-rgb) / 0.1);
+  text-align: left;
+  font: 500 13px/1.35 var(--sans);
+}
+
+.pek-lib__banner {
+  cursor: pointer;
+}
+
+.pek-lib__banner:hover {
+  background: rgb(var(--ref-rgb) / 0.16);
+}
+
+.pek-lib__ask-label {
+  display: block;
+  margin-bottom: 3px;
+  font: 600 10.5px/1 var(--sans);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ref-text);
+}
+
+.pek-lib__pick-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  margin: 12px -12px 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--panel-solid);
+}
+
+.pek-lib__primary,
+.pek-lib__secondary {
+  padding: 7px 12px;
+  border-radius: 9px;
+  font: 600 12.5px/1 var(--sans) !important;
+  cursor: pointer;
+}
+
+.pek-lib__primary {
+  border: 1px solid var(--ref);
+  background: var(--ref);
+  color: var(--on-accent) !important;
+}
+
+.pek-lib__primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pek-lib__secondary {
+  border: 1px solid var(--hairline);
+  background: var(--chip);
+}
+
+.pek-lib__notice {
+  margin: 0 0 10px;
+  color: var(--ok);
+  font-size: 12px;
+}
+
+/* ---- the agent's suggestions: an address and why ---- */
+
+.pek-lib__suggestions {
+  margin-top: 10px;
+}
+
+.pek-lib__suggestions-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ref-text) !important;
+  font: 600 12px/1.2 var(--sans) !important;
+  cursor: pointer;
+}
+
+.pek-lib__suggestions-toggle::before {
+  content: "▸ ";
+}
+
+.pek-lib__suggestions-toggle[aria-expanded="true"]::before {
+  content: "▾ ";
+}
+
+.pek-lib__suggestion-list {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pek-lib__suggestion {
+  padding: 8px 10px;
+  border: 1px dashed rgb(var(--ref-rgb) / 0.4);
+  border-radius: 10px;
+}
+
+.pek-lib__suggestion p {
+  margin: 3px 0 6px;
+  font-size: 12px;
+}
+
+/* ---- the References tab in the settings ---- */
+
+.pek-lib[data-mode="settings"] {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 20px 24px 0;
+  border-radius: var(--radius);
+}
+
+.pek-lib[data-mode="settings"] .pek-lib__grid {
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
+}
+
+.pek-lib__section {
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--chip);
+}
+
+.pek-lib__section h2,
+.pek-lib__heading {
+  margin: 0 0 6px;
+  font: 600 14px/1.2 var(--sans);
+}
+
+.pek-lib__heading {
+  margin: 4px 0 10px;
+}
+
+.pek-lib__section p {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+
+.pek-lib__check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.pek-lib__check input {
+  margin-top: 3px;
+  accent-color: var(--ref);
+}
+
+.pek-lib__field {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pek-lib textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  background: var(--panel-solid);
+  color: var(--text);
+  font: 12.5px/1.45 var(--mono);
+  resize: vertical;
+}
+
+.pek-lib__taste-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.pek-lib code {
+  font: 12px var(--mono);
+  color: var(--ref-text);
+}
+
+.pek-kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font: 600 10.5px/1 var(--mono);
+  color: var(--accent-text);
+  background: rgb(var(--accent-rgb) / 0.1);
+  border: 1px solid rgb(var(--accent-rgb) / 0.32);
+}
+
+.pek-lib__locked {
+  margin: 24px;
+  font: 13px/1.4 system-ui, sans-serif;
+  color: #94a3b8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pek-lib-card__thumb,
+  .pek-lib-card__mark {
+    transition: none;
+  }
+}

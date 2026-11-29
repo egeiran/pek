@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "S10 spike",
+  "version": "0.0.1",
+  "permissions": ["scripting", "tabCapture", "offscreen", "activeTab"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "S10" },
+  "commands": { "wake": { "suggested_key": { "default": "Alt+Shift+P" }, "description": "wake" } },
+  "content_scripts": [{ "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_idle" }],
+  "web_accessible_resources": [{ "resources": ["panel.html"], "matches": ["<all_urls>"], "use_dynamic_url": true }]
+}

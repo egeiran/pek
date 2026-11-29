@@ -18,6 +18,9 @@ Alt kjører på din maskin. Ingen sky, ingen telemetri, ingen nettverkskall ut a
   spørsmål på pinen, og du svarer rett på siden.
 - **Endre tekst direkte:** ⌥ + dobbeltklikk på en tekst. Som standard blir endringen en pin med fil og linje; direkte
   skriving i koden kan slås på.
+- **«Gjør som dette»:** lagre et element fra en hvilken som helst side (en knapp, et kort, en hel seksjon) som
+  *referanse* i banken din, og legg det ved en pin. Agenten får bildet, designverdiene og en renset HTML-bit, og lager
+  noe tilsvarende med prosjektets egne farger og komponenter. Banken ligger lokalt i `~/.pek/refs` og rydder seg selv.
 
 ## Slik henger det sammen
 
@@ -28,8 +31,16 @@ Claude Code ── pek mcp  (verktøy: list_pins, get_pin, …) ──┤
             └─ pek hook (UserPromptSubmit og Stop) ───────┘
 ```
 
-- **Extensionen** (WXT + React, overlay i Shadow DOM) kjører bare på lokale dev-servere (`localhost`, `127.0.0.1`,
-  `*.localhost`). Den endrer aldri sidens egen DOM.
+- **Extensionen** (WXT + React, overlay i Shadow DOM) endrer aldri sidens egen DOM. Hvor den kjører:
+  - **Overlayet** (pins, prikker, økter) kjører bare på lokale dev-servere (`localhost`, `127.0.0.1`, `*.localhost`).
+  - **Fangingen av referanser** kjører på en annen side bare når du ber om det: **⌥⇧P** eller et klikk på Pek-ikonet
+    laster den i den ene fanen. Selve fangingen viser ingenting av pinsene, øktene eller banken din.
+  - **Biblioteket** (Pek-ikonet, eller «alle» i en pin) viser hele banken din som et panel over siden du står på, også
+    på andres sider. Det er en egen extension-side i en iframe som siden ikke kan lese eller bygge inn selv, men den
+    vises på skjermen.
+  - **«Fang på alle sider»** (av som standard) legger i tillegg en liten lytter på alle sider unntatt dev-serverne og
+    sidene du har lagt i «aldri her». Den gjør ingenting før du *trykker* med ⇧⌥ (taster alene vekker den ikke), og
+    da tar den hele trykket selv, så siden ikke får det. Aldri i inkognito.
 - **Daemonen** (`pek start`) lytter bare på `127.0.0.1:4747`, krever et token på hvert kall, finner repoet bak
   dev-serveren ut fra porten, og lagrer pins som filer i repoets `.pek/` (lagt i `.git/info/exclude`).
 - **Claude Code** får pins på to måter: MCP-verktøyene (`pek mcp`), og hooken (`pek hook`), som legger nye pins inn i
@@ -61,12 +72,13 @@ dev-modus på localhost (f.eks. `next dev` eller Vite).
    pek start
    ```
 3. **Installer extensionen:** `chrome://extensions` → slå på Utviklermodus → **Last inn upakket** →
-   `packages/extension/.output/chrome-mv3`. Klikk Pek-ikonet, lim inn tokenet fra `pek token` og trykk
+   `packages/extension/.output/chrome-mv3`. Innstillingene åpnes av seg selv første gang (senere: høyreklikk
+   Pek-ikonet → Alternativer, eller tannhjulet i biblioteket). Lim inn tokenet fra `pek token` og trykk
    **Lagre og test**. Klikk **Tillat skjermbilder** hvis du vil ha utsnitt på pinene.
 4. **Koble til Claude Code:**
    ```bash
    pek install --dry-run   # se hva som vil endres
-   pek install             # registrerer MCP-serveren og hooken (med backup av settings.json)
+   pek install             # registrerer MCP-serveren, hooken (med backup av settings.json) og to skills
    ```
    Start Claude-økter på nytt etterpå.
 5. **Sjekk at alt henger sammen:**
@@ -88,20 +100,42 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 | **Enter** | Lagre pinen i repoets kø |
 | **⌘ + Enter** | Lagre og send til en Claude-økt (↑↓ velg, Tab bytter tillatelser for en ny økt, Esc lar den ligge i køen) |
 | **Esc** | Avbryt |
+| **⇧⌥ + klikk** (eller **⇧⌥ + dra**) | Lagre elementet (eller området) som referanse i banken. På localhost alltid; på andre sider etter ⌥⇧P, eller med «Fang på alle sider» |
+| **⌥⇧P** på en hvilken som helst side | Fangemodus i fanen: klikk et element (eller dra), Esc avbryter |
+| Klikk et bilde under «som denne» i pin-popoveren | Legg en referanse fra banken ved pinen (raden scroller sidelengs; «alle» åpner biblioteket) |
+| Klikk **Pek-ikonet** i verktøylinjen | Biblioteket: et flytende panel over siden, på hvilken som helst side |
 
 - **Prikkene** viser status: en ring som pulserer (åpen), en bue som snurrer (agenten jobber), gul (venter på svar fra
   deg). Fiksede pins skjules; haken på skinnen viser dem. Pins som ikke finner elementet sitt etter en endring, ligger
   bak lenke-ikonet på skinnen.
 - **Kortet** på en prikk viser kommentaren, agentens notat og tråden, og har knapper for å sende pinen til en økt og
   fjerne den. Har agenten spurt, klikker du i svarfeltet (eller «Svar» i toasten), skriver og trykker Enter.
+- **Biblioteket** er et flytende panel over siden (siden beholder bredden): dra det i toppen, slipp det nær en kant så
+  fester det seg dit, fold det til en pille. Søk i notater, beskrivelser, tagger og sider, filtrer på tagg, merk
+  «behold», slett, og se hva som utløper snart. Har du en pin under arbeid, legger et klikk på et bilde det ved pinen.
+  Panelet er en egen extension-side i en iframe, så siden det flyter over, kan ikke lese det.
+- **Bevegelse:** etter ⌥⇧P (eller Pek-ikonet) i fanen har popoveren «Ta opp bevegelse». Etter en kort nedtelling
+  fører du musa over elementet, og Pek tar 8 bilder på ca. 2 sekunder (hover, animasjoner) til en filmstripe. Claude
+  leser bilder, ikke video. Chrome tillater opptak bare etter at du har påkalt Pek i fanen.
+- **Agenten kan be deg velge:** med `pick_references` viser den noen referanser fra banken. På localhost kommer en toast
+  («Velg»), som åpner biblioteket på valget. Det du ikke velger, teller som «ikke dette» neste gang.
+- **Smaksprofil og forslag:** agenten holder et kort sammendrag av hva du liker (`~/.pek/taste.md`), og kan foreslå en
+  side for banken (bare adressen og hvorfor; du fanger selv). Begge ser og retter du under **Referanser** i
+  innstillingene.
+- **Referanser:** i popoveren skriver du gjerne hva du liker (`liker luften her #pris`; `#ord` blir tagger). Har du en
+  pin under arbeid på localhost, får du valget «Legg ved utkastet». Banken rydder seg selv: en referanse du ikke har
+  brukt på 60 dager, forsvinner (bruk = lagt ved en pin, lest av agenten). Den har også et tak på 500 referanser og
+  1 GB, der de eldste ubrukte går først.
 - **I Claude Code:** pins du har sendt til økten, kommer med neste melding du skriver. Jobber økten, kommer de når den er
   ferdig, og agenten spør om den skal ta dem. Pins i køen nevnes med én linje; si «fiks pinsene mine», så henter agenten
   dem.
 
 ## Konfigurasjon
 
-- **Extensionen** (klikk Pek-ikonet): token, port, skjermbilder, og utseende («Følger siden» eller «Alltid mørkt glass
-  med cyan»).
+- **Extensionen** (tannhjulet nederst i biblioteket, eller høyreklikk Pek-ikonet → Alternativer):
+  - «Generelt»: token, port, skjermbilder og utseende («Følger siden» eller «Alltid mørkt glass med cyan»).
+  - «Referanser»: «Fang på alle sider» med listen «aldri her», smaksprofilen og hele biblioteket.
+  - Hurtigtasten ⌥⇧P endrer du på `chrome://extensions/shortcuts`.
 - **`~/.pek/config.json`** (valgfri):
   ```json
   {
@@ -110,7 +144,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   }
   ```
   `origins` kobler en adresse til et bestemt repo, i stedet for at daemonen finner det ut fra porten (nyttig hvis
-  dev-serveren kjører fra en annen mappe enn repoet). Extensionen kjører foreløpig bare på localhost-adresser.
+  dev-serveren kjører fra en annen mappe enn repoet). Overlayet kjører foreløpig bare på localhost-adresser.
   `textEdits.write` slår på direkte skriving i koden for ⌥ + dobbeltklikk (av som standard; se plan §7.7 for
   begrensningene).
 - **Miljøvariabler:** `PEK_HOME` (standard `~/.pek`), `PEK_PORT` (standard 4747), `CLAUDE_CONFIG_DIR` (Claude Codes
@@ -118,15 +152,28 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 
 ## Personvern og sikkerhet
 
-- Daemonen lytter bare på `127.0.0.1`, og hvert kall krever tokenet i `~/.pek/token`.
-- Pins og skjermbilder lagres i repoets `.pek/`, som legges i `.git/info/exclude`. Skjermbilder tas bare når du lagrer en
-  pin, og bare hvis du har slått det på.
-- Bare ekte tastetrykk og klikk lager, sender eller svarer på pins: et script på siden kan ikke gjøre det for deg, og
-  tekst det setter inn i feltene, tas ikke med. Det kan derimot *lese* overlayet, fordi det ligger i en åpen shadow
-  root, og sette inn tekst med `execCommand` i et felt du står i. Det er et bevisst valg, siden Pek bare kjører på dine
-  egne lokale sider (se `plan.md` §12).
-- Tekst fra siden (komponentnavn, selectorer) er data for agenten, ikke instrukser. Lengdene er begrenset i
-  `packages/shared/src/limits.ts`.
+- Daemonen lytter bare på `127.0.0.1`, og hvert kall krever tokenet i `~/.pek/token`. Ingenting går ut av maskinen.
+- **Pins** og skjermbildene deres lagres i repoets `.pek/`, som legges i `.git/info/exclude`. Skjermbilder på pins tas
+  bare når du lagrer en pin, og bare hvis du har slått det på.
+- **Referanser** lagres i `~/.pek/refs` (bilde, miniatyr, adresse uten spørrestreng og fragment, stiler, renset HTML,
+  notatet ditt). En referanse er en bevisst fangst, så den tar alltid et utsnitt av elementet (med ⌥⇧P holder Chromes
+  `activeTab` for det). «Ta opp bevegelse» tar opp fanen i ca. 2 sekunder etter at du har trykket på knappen, og bare
+  etter ⌥⇧P eller Pek-ikonet i fanen. Når du legger en referanse ved en pin, kopieres den inn i repoets `.pek/`.
+- HTML-en fra andres sider renses før den lagres: ingen script, stiler, iframes, kommentarer eller `on*`; ingen
+  `value`-attributter, skjulte felt, passordfelt, tekst i `textarea` eller verdier i `data-*`; ingen spørrestreng eller
+  fragment på adresser. Et område tar bare med det som ligger inni området.
+- Bare ekte tastetrykk og klikk lager, sender eller svarer på pins og referanser: et script på siden kan ikke gjøre det for
+  deg. Overlayet på localhost ligger i en åpen shadow root, så et script på din egen dev-side kan *lese* det (kommentarene,
+  og bildene og notatene i «som denne»), og sette inn tekst med `execCommand` i et felt du står i. Det er et bevisst valg
+  (se `plan.md` §12). Fangingen og biblioteket ligger i en **lukket** shadow root, også på localhost.
+- Fra en side som ikke er en dev-side godtar background bare: lagre en referanse, angre en fanget referanse fanen selv
+  lagret de siste to minuttene, spørre om det finnes et åpent utkast (bare adressen til dev-siden), laste fangingen
+  (bare med «Fang på alle sider» på og siden ikke i «aldri her»), ta opp bevegelse, og be om en engangsnøkkel til
+  biblioteket. Pins, økter og banken leses aldri derfra. Biblioteket viser ingenting uten en slik nøkkel.
+- Tekst fra siden (komponentnavn, selectorer) er data for agenten, ikke instrukser. Innhold fra andres sider (tekst,
+  tittel, HTML, stiler, og notatet ditt når det ble skrevet på en annen side, der siden kan ha endret det) vises agenten
+  bare inne i en merket `<untrusted>`-blokk, og MCP-serveren sier fra om det først i instruksjonene sine. Lengdene er
+  begrenset i `packages/shared/src/limits.ts`.
 
 ## For agenten: MCP-verktøyene
 
@@ -134,10 +181,20 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 |---|---|
 | `list_pins` | Pins i repoet, én linje per pin (standard: åpne og de som venter på svar) |
 | `get_pin` | Hele pinen som JSON, med tråden |
-| `get_screenshot` | Utsnittet som bilde |
+| `get_screenshot` | Utsnittet som bilde (med `reference: n` bildet av pinens n-te referanse) |
 | `set_status` | `in_progress`, `fixed` med en kort note, `wontfix` … (prikken på siden følger med) |
 | `ask` | Still brukeren et spørsmål på pinen |
 | `get_replies` | Brukerens svar (kan vente opptil 45 s) |
+| `list_references` | Referansene i banken, én linje hver (søk med ord, de som er brukt i repoet først) |
+| `get_reference` | Én referanse: bildet, notatet ditt og sidens data (stiler, designverdier, renset HTML) i en `<untrusted>`-blokk |
+| `describe_reference` | Agenten skriver en kort beskrivelse og tagger, så banken kan søkes i senere |
+| `pick_references` | Vis brukeren noen referanser i nettleseren og vent på valget (med `pin_id` legges de valgte ved pinen) |
+| `taste` | Les smaksprofilen, eller skriv den på nytt (maks 3000 tegn) |
+| `suggest_reference` | Foreslå en side for banken: bare adressen og hvorfor |
+
+`pek install` legger også inn to Claude Code-skills: **`pek-reference`** (Claude bruker den selv når en pin har
+referanser) og **`/pek-inspire <hva>`** (du starter den: agenten leter i banken, lar deg velge, og bygger). En skill med
+samme navn som ikke er Pek sin, røres ikke.
 
 ## Utvikling
 
