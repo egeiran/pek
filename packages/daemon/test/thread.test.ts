@@ -122,7 +122,8 @@ describe("questions in the thread", () => {
       expect(response.status).toBe(409);
       expect(await response.json()).toMatchObject({ error: "thread_full" });
     }
-    expect((await (await fetch(`${daemon.url}/pins/${pin.id}`, { headers: daemon.headers() })).json()).thread).toHaveLength(LIMITS.thread);
+    const stored = (await (await fetch(`${daemon.url}/pins/${pin.id}`, { headers: daemon.headers() })).json()) as { thread: unknown[] };
+    expect(stored.thread).toHaveLength(LIMITS.thread);
   });
 
   it("validates messages and refuses unknown pins", async () => {
