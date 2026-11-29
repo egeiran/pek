@@ -19,6 +19,14 @@ describe("look", () => {
     expect(colorLightness("color(srgb 1 1 1)")?.lightness).toBeCloseTo(1);
     expect(colorLightness("transparent")).toEqual({ lightness: 0, alpha: 0 });
     expect(colorLightness("color(xyz 0.5 0.5 0.5)")).toBeNull();
+    // display-p3: the «3» is part of the name, not a channel (it used to make blue the alpha).
+    expect(colorLightness("color(display-p3 0 0 0)")).toEqual({ lightness: 0, alpha: 1 });
+    expect(colorLightness("color(display-p3 0.067 0.067 0.074)")?.alpha).toBe(1);
+    expect(colorLightness("color(display-p3 1 1 1 / 0.4)")).toEqual({ lightness: 1, alpha: 0.4 });
+    // srgb-linear is not gamma-decoded twice: linear 0.2 is about L* 0.52.
+    expect(colorLightness("color(srgb-linear 0.2 0.2 0.2)")?.lightness).toBeCloseTo(0.52, 2);
+    // `none` from color-mix(in oklch, white, black) is a 0 channel, not unreadable.
+    expect(colorLightness("oklch(0.499997 0.0000249 none)")).toEqual({ lightness: 0.499997, alpha: 1 });
     expect(colorLightness("url(x.png)")).toBeNull();
   });
 

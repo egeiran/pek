@@ -55,6 +55,29 @@ describe("pek mcp", () => {
     expect((await call(client, "get_replies", { id: pin.id, wait_seconds: 99 })).isError).toBe(true); // over the 45 s cap
   });
 
+  it("a cancelled get_replies stops waiting, so an answer that comes later is still the hook's to bring", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const pin = await createPin(daemon);
+    const session = "aaaaaaaa-1111-4111-8111-111111111111";
+    const post = (path: string, body: unknown) => fetch(`${daemon.url}${path}`, { method: "POST", headers: daemon.headers(), body: JSON.stringify(body) });
+    await post(`/pins/${pin.id}/send`, { to: "session", sessionId: session });
+    await post("/deliver", { repo, sessionId: session });
+    const client = await connect(repo, daemon.env());
+    await call(client, "ask", { id: pin.id, question: "Tallet eller hele kortet?" });
+    const abort = new AbortController();
+    const waiting = client.callTool({ name: "get_replies", arguments: { id: pin.id, wait_seconds: 10 } }, undefined, { signal: abort.signal });
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    abort.abort(); // the client cancels the call
+    await expect(waiting).rejects.toThrow();
+    await post(`/pins/${pin.id}/messages`, { from: "user", text: "Hele kortet" });
+    await new Promise((resolve) => setTimeout(resolve, 1500)); // a leftover loop would have polled by now
+    const stored = Pin.parse(await (await fetch(`${daemon.url}/pins/${pin.id}`, { headers: daemon.headers() })).json());
+    expect(stored).toMatchObject({ delivered: false, deliverTo: session });
+    const delivered = (await (await post("/deliver", { repo, sessionId: session })).json()) as { pins: Pin[] };
+    expect(delivered.pins.map((p) => p.id)).toEqual([pin.id]);
+  });
+
   it("advertises the M1 tools and ask/get_replies with populated input schemas", async () => {
     const repo = tempRepo();
     const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });

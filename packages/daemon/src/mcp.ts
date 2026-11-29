@@ -183,16 +183,27 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
         wait_seconds: z.number().int().min(0).max(45).optional().describe("How long to wait for an answer. Default 0."),
       },
     },
-    ({ id, wait_seconds }) =>
+    ({ id, wait_seconds }, { signal }) =>
       guarded(async () => {
         if (!repo) return noRepo();
         await pinInRepo(id);
         const deadline = Date.now() + (wait_seconds ?? 0) * 1000;
+        // Reading the replies counts as delivered: a call the client cancelled must stop asking,
+        // or it takes an answer that arrives later, and the hook never brings it.
         for (;;) {
+          if (signal.aborted) throw new ToolFailure("Avbrutt.");
           const { pin, replies } = await client.replies(id);
           if (replies.length) return text(replies.map((reply) => `Brukeren svarte på #${pin.number}: «${oneLine(reply.text, LIMITS.message)}»`).join("\n"));
           if (Date.now() >= deadline) return text(`Ingen svar på #${pin.number} ennå.`);
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              clearTimeout(timer);
+              signal.removeEventListener("abort", done);
+              resolve();
+            };
+            const timer = setTimeout(done, 1000);
+            signal.addEventListener("abort", done);
+          });
         }
       }),
   );

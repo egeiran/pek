@@ -32,10 +32,15 @@ export function colorLightness(css: string): { lightness: number; alpha: number 
   if (!fn) return value === "transparent" ? { lightness: 0, alpha: 0 } : null;
   const [, name, body = ""] = fn;
   const [main = "", slashAlpha] = body.split("/");
-  let parts = main.match(NUMBER) ?? [];
+  // `none` (e.g. from color-mix in oklch) is a missing channel: 0.
+  const numbers = (text: string) => text.replace(/\bnone\b/g, "0").match(NUMBER) ?? [];
+  let parts = numbers(main);
+  let space: string | undefined;
   if (name === "color") {
-    if (!/^\s*(srgb|srgb-linear|display-p3)\b/.test(main)) return null;
-    parts = main.replace(/^\s*[a-z-]+/, "").match(NUMBER) ?? [];
+    // The whole name: a `[a-z-]+` prefix would leave the «3» of display-p3 as the first number.
+    space = /^\s*(srgb-linear|srgb|display-p3)\s/.exec(main)?.[1];
+    if (!space) return null;
+    parts = numbers(main.slice(main.indexOf(space) + space.length));
   }
   // rgba(r, g, b, a) / hsla: the 4th comma value is alpha.
   let alphaText = slashAlpha?.match(NUMBER)?.[0];
@@ -48,7 +53,8 @@ export function colorLightness(css: string): { lightness: number; alpha: number 
     case "rgba":
     case "color": {
       const scale = name === "color" ? 1 : 255;
-      const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      // srgb-linear is linear already; the rest are gamma-encoded (display-p3 uses the sRGB curve).
+      const lin = (v: number) => (space === "srgb-linear" ? v : v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
       const [r, g, bl] = [channel(a, scale), channel(b, scale), channel(c, scale)].map((v) => lin(Math.min(1, Math.max(0, v))));
       const luminance = 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (bl ?? 0);
       // Perceived lightness (CIE L*), 0–1, comparable with oklch's L.

@@ -94,8 +94,8 @@ som allerede kjører?
 
 | Hva | Kommando | Resultat 27.11 |
 |---|---|---|
-| Enhetstester (skjema og grenser, daemon, lagring, økter, sending, worktrees, MCP, hook, `pek doctor`, `pek install`/`uninstall` mot en falsk `claude` og midlertidige mapper, tekstsøk og -skriving med JS og oxc som orakler, økttitler, selector, komponentkjede, re-ankring, crop, velgeren) | `pnpm -r test` | 275 grønne (shared 24, extension 48, daemon 203) |
-| Hele løkken i ekte Chrome uten agent (28 steg, inkl. rediger tekst og angre). Inkluderer at siden ikke kan lage falske pins eller styre velgeren, at ⌥-klikk mens siden laster ikke laster ned, at kort og utkast ikke legger seg oppå hverandre, og «Send til økt» med en falsk `claude` og Terminal | `pnpm e2e` | 28/28 grønne |
+| Enhetstester (skjema og grenser, daemon, lagring, økter, sending, worktrees, MCP, hook, `pek doctor`, `pek install`/`uninstall` mot en falsk `claude` og midlertidige mapper, tekstsøk og -skriving med JS og oxc som orakler, økttitler, selector, komponentkjede, re-ankring, crop, velgeren) | `pnpm -r test` | 291 grønne (shared 24, extension 55, daemon 212) |
+| Hele løkken i ekte Chrome uten agent (30 steg, inkl. rediger tekst og angre). Inkluderer at siden ikke kan lage falske pins eller styre velgeren, at tekst siden setter inn i et felt ikke blir med ved neste tastetrykk, at siden ikke kan sende et svar med et Enter den styrer inn i feltet, at ⌥ under sidens eget trykk lar siden få slippet, at «hele siden» lukker velgeren, at et skjult element gir en pin uten element, at ⌥-klikk mens siden laster ikke laster ned, at kort og utkast ikke legger seg oppå hverandre, og «Send til økt» med en falsk `claude` og Terminal | `pnpm e2e` | 30/30 grønne |
 | «Send til økt» mot det ekte: `claude agents` gjennom `/sessions`, og et ekte Terminal-vindu fra launcheren | (manuelt skript) | Riktige økter; vinduet startet `claude` med riktig økt-id, navn og modus |
 | Skjermbilde på Retina (synlig vindu på MacBook-skjermen) | `PEK_E2E_HEADED=1 pnpm e2e` | 2×, skarpt |
 | Registreringskommandoen fra `pek setup` (mot en midlertidig `HOME`) | `claude mcp add …` + `claude mcp list` | ✔ Connected |

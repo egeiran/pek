@@ -93,7 +93,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   deg). Fiksede pins skjules; haken på skinnen viser dem. Pins som ikke finner elementet sitt etter en endring, ligger
   bak lenke-ikonet på skinnen.
 - **Kortet** på en prikk viser kommentaren, agentens notat og tråden, og har knapper for å sende pinen til en økt og
-  fjerne den.
+  fjerne den. Har agenten spurt, klikker du i svarfeltet (eller «Svar» i toasten), skriver og trykker Enter.
 - **I Claude Code:** pins du har sendt til økten, kommer med neste melding du skriver. Jobber økten, kommer de når den er
   ferdig, og agenten spør om den skal ta dem. Pins i køen nevnes med én linje; si «fiks pinsene mine», så henter agenten
   dem.
@@ -121,9 +121,10 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 - Daemonen lytter bare på `127.0.0.1`, og hvert kall krever tokenet i `~/.pek/token`.
 - Pins og skjermbilder lagres i repoets `.pek/`, som legges i `.git/info/exclude`. Skjermbilder tas bare når du lagrer en
   pin, og bare hvis du har slått det på.
-- Bare ekte tastetrykk og klikk lager, sender eller svarer på pins: et script på siden kan ikke gjøre det for deg.
-  Det kan derimot *lese* overlayet, fordi det ligger i en åpen shadow root. Det er et bevisst valg, siden Pek bare
-  kjører på dine egne lokale sider (se `plan.md` §12).
+- Bare ekte tastetrykk og klikk lager, sender eller svarer på pins: et script på siden kan ikke gjøre det for deg, og
+  tekst det setter inn i feltene, tas ikke med. Det kan derimot *lese* overlayet, fordi det ligger i en åpen shadow
+  root, og sette inn tekst med `execCommand` i et felt du står i. Det er et bevisst valg, siden Pek bare kjører på dine
+  egne lokale sider (se `plan.md` §12).
 - Tekst fra siden (komponentnavn, selectorer) er data for agenten, ikke instrukser. Lengdene er begrenset i
   `packages/shared/src/limits.ts`.
 

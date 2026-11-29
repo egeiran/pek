@@ -130,8 +130,8 @@ limes inn én gang i extensionens innstillinger).
 | GET | `/pins/:id` | `Pin` |
 | PATCH | `/pins/:id` | `PinUpdate` (status, `statusNote` maks 280 tegn) |
 | GET | `/pins/:id/screenshot` | PNG |
-| POST | `/pins/:id/messages` | Legg til melding (§7.10). Fra `agent`: spørsmål, status blir `needs_input`. Fra `user`: svar; en pin som ventet (`needs_input`) blir `open`, `delivered: false` og rettet mot økten som hadde den (`deliveredTo`), og sesjoner som har hørt om den i køen, får høre om den igjen. |
-| POST | `/pins/:id/replies` | `{ pin, replies }`: brukerens meldinger etter agentens siste spørsmål. Å lese dem teller som levert (`delivered: true`), så hooken gjentar dem ikke. |
+| POST | `/pins/:id/messages` | Legg til melding (§7.10). Fra `agent`: spørsmål, status blir `needs_input`. Fra `user`: var trådens siste ord agentens, er det et svar: `delivered: false`, rettet mot økten som hadde den (`deliveredTo`), og `open` (`in_progress` bare hvis agenten jobber med den i en økt). Det gjelder uansett hva statusen ble i mellomtiden, for feltet på siden kan være 2 s gammelt (gjennomgangen 29.11). Sesjoner som har hørt om pinen i køen, får høre om den igjen. Ellers er det en kommentar som ikke endrer noe annet. Full tråd (`LIMITS.thread`, 500) → 409 `thread_full`. |
+| POST | `/pins/:id/replies` | `{ pin, replies }`: brukerens meldinger etter agentens siste spørsmål. Å lese dem teller som levert (`delivered: true`), så hooken gjentar dem ikke, men bare når leveringen som venter, er svaret selv: er pinen sendt til en annen økt siden, er den den øktens. |
 | POST | `/deliver` | Body `{ repo, sessionId? }`, fra hooken. Med `sessionId`: `pins` = aktive pins sendt til akkurat den økten (merkes `delivered`, `deliveredTo`), og `waiting` = `[{ id, number }]` for pins i køen som økten ikke har hørt om ennå. Kø-pins merkes aldri som levert, så ingen økt «spiser» dem. Hvilke kø-pins en økt har hørt om, huskes i minnet (en omstart nevner dem én gang til). Uten `sessionId` (gammel hook): alle aktive, ikke-leverte kø-pins, merket levert, som i M1. |
 | POST | `/text-edits` | `TextEditRequest` `{ origin, oldText, newText, componentChain }` (§7.7). Daemonen finner repoet og dev-serverens mappe fra `origin`, og filen selv; klienten sender aldri stier. Svar (`TextEditResult`): `applied` med `{ id, file, line }`, eller `ambiguous`/`none`/`unsafe` med kandidater (fil og linje). Ingen dev-server → 422 `no_repo`. |
 | POST | `/text-edits/:id/undo` | Setter den gamle teksten tilbake hvis den nye fortsatt står der (også om linjer over er flyttet). Ukjent id → 404; endret etterpå → 409 `changed`. Daemonen husker endringene til den startes på nytt. |
@@ -153,7 +153,7 @@ limes inn én gang i extensionens innstillinger).
 | `get_screenshot` | `{ id }` | MCP image content (PNG) |
 | `set_status` | `{ id, status, note? }` | Oppdatert pin. `note` vises i overlayet. |
 | `ask` | `{ id, question }` | Setter status `needs_input` og legger spørsmålet i tråden; det vises på pinen i nettleseren |
-| `get_replies` | `{ id, wait_seconds? }` | Brukerens svar siden agentens siste spørsmål. `wait_seconds` (maks 45) venter på et svar som ikke har kommet ennå |
+| `get_replies` | `{ id, wait_seconds? }` | Brukerens svar siden agentens siste spørsmål. `wait_seconds` (maks 45) venter på et svar som ikke har kommet ennå. Et avbrutt kall slutter å spørre (ellers tok det et svar som kom senere, og hooken leverte det aldri) |
 
 Shimen hører til repoet i sin cwd. Kjører økten i en lenket git-worktree (`claude --worktree`, bakgrunnsøkter), ser den også hovedrepoets pins: `list_pins` slår sammen begge, og de andre verktøyene godtar pins fra begge. Worktree → hovedrepo finnes ved å lese `.git`-filen og `commondir` (ingen `git`-kall).
 
@@ -169,6 +169,13 @@ Verktøybeskrivelsene skal si eksplisitt: *«Hent skjermbilde bare når kommenta
 - Overlayet ligger i **Shadow DOM** så sidens CSS ikke påvirker det (og omvendt).
 - `pointer-events` og `stopPropagation` slik at ⌥-klikk aldri trigger sidens egne handlers.
 - Bare ekte hendelser (`isTrusted`) starter et utkast eller lagrer det. Ellers kunne et script på siden sende et falskt ⌥-klikk og Enter og lage en pin med sin egen tekst.
+- **Bare brukerens egne endringer** i tekstfeltene (kommentar, svar, tekstredigering): et script kan sette `value` uten
+  hendelse (shadow rooten er åpen), og React tok den verdien med ved brukerens neste ekte tastetrykk (funnet i
+  gjennomgangen 29.11, med tekst skjøvet ut av syne med linjeskift). Nå teller en endring bare når den er det
+  `input`-hendelsen sier: forrige verdi med ett område byttet ut med hendelsens egen tekst (`data`, som Chrome fyller
+  for skriving, innliming, slipp og IME, allerede kuttet til `maxLength`), et linjeskift, en sletting, eller angre/gjør om
+  tilbake til en verdi feltet har hatt. Alt annet avvises, og React setter feltet tilbake (`lib/field-guard.ts`).
+  `execCommand("insertText")` i et felt du står i, er fortsatt en ekte redigering (§12).
 - Overlayet lytter i **capture-fasen på `window`**, så det kommer før sidens egne handlers. Unntak: overlayet starter på `document_idle`, så en capture-lytter som siden selv har lagt på `window` før det, ser ⌥-klikket først. React legger sine lyttere på root-elementet, ikke `window`, så det gjelder sjelden. Mens siden laster, før overlayet finnes, kansellerer et eget lite script på `document_start` (`alt-guard`) standardhandlingen for ekte ⌥-klikk. Det stopper ikke klikket, så ⌥-klikk laster ikke ned lenker da heller (reprodusert, og testet i e2e). ⌥-klikk stoppes for `pointerdown/mousedown/pointerup/mouseup/click/auxclick/dblclick`. Tastetrykk og `focusin/focusout` fra popoveren stoppes med `stopImmediatePropagation()` (uten `preventDefault`, så skriving virker), slik at en modal på siden ikke lukkes av Esc og ikke får tastene (testet i playground-modalen).
 - ⚠️ **⌥-klikk på en lenke = «last ned lenken» i Chrome** hvis extensionen ikke fanger klikket (erfart 27.11: flere `.html`-filer i Downloads). Med content scriptet aktivt og `preventDefault()` i capture-fasen blokkeres det (testet, `spikes/s1-component-chain/check-alt-click-download.mjs`). Men faner som var åpne før extensionen ble installert eller oppdatert, har ikke content scriptet. Ved `onInstalled` injiserer extensionen derfor i åpne localhost-faner med `chrome.scripting.executeScript` (begge content scripts). ✅ Testet i e2e: fane åpnet før installasjon, og samme fane etter en oppdatering, der det gamle, foreldreløse scriptet erstattes.
 
@@ -199,6 +206,8 @@ Skjermbilde: `chrome.tabs.captureVisibleTab` i background → crop med `Offscree
 ### 7.4 Re-ankring etter HMR/reload
 Ved innlasting: for hver åpen pin, prøv `selector`; hvis treff har annen tekst, søk etter element med samme tekst + tagName;
 hvis ingenting, vis pinen i listen bak lenke-ikonet på skinnen til høyre (pins uten element) i stedet for å plassere den feil.
+Det samme gjelder et element som finnes, men ikke vises (`display:none`, et lukket fanepanel): boksen er 0×0 i 0,0, og
+et område ble da tegnet på et fast sted på skjermen (gjennomgangen 29.11).
 
 ### 7.5 Status-oppdatering
 Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ved fokus (push med SSE er lagt bort 28.11, [#4](https://github.com/egeiran/pek/issues/4)). Prikker vises for aktive pins på samme path (open, in_progress, needs_input). `fixed` skjules (28.11): når agenten fikser en pin mens siden er åpen, kommer toasten «Pin #3 er fikset: <note>» med «Vis», og hake-knappen på skinnen til høyre viser dem til siden lastes på nytt. `verified` og `wontfix` vises aldri.
@@ -302,13 +311,16 @@ Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ve
 - **⌥ + dra** tegner et område (stiplet, med mål). Under 6 px bevegelse er det et vanlig ⌥-klikk, så et klikk som skjelver
   litt treffer fortsatt elementet. Draget sporer `pointermove`: når `pointerdown` stoppes (det gjør det, så siden verken
   markerer tekst eller drar en lenke), sender Chrome ingen musehendelser før knappen slippes. Bare ekte hendelser starter
-  et drag, og slipp, `mouseup` og `click` etter draget når aldri siden, heller ikke om ⌥ slippes underveis.
+  et drag, og slipp, `mouseup` og `click` etter draget når aldri siden, heller ikke om ⌥ slippes underveis. Omvendt:
+  trykkes ⌥ *under* et trykk siden så (en slider, en sorterbar liste), er slipp og klikk sidens, ellers ble sidens drag
+  aldri avsluttet. Bare ekte `pointermove` teller, og `pointercancel` avslutter draget (gjennomgangen 29.11).
 - **Hva pinen husker** (`target.kind: "area"`): `viewportRect`, `documentRect`, `elementsInside` (de ytterste synlige
   elementene som ligger helt inni, maks 20), `text` (teksten deres) og `container`: det nærmeste felles foreldreelementet
   til det som ligger inni (folk drar gjerne litt forbi siste kort), ellers minste element rundt hele området, med
   selector, komponentkjede og områdets `offset` i det. Komponentkjeden og teksten er det agenten finner koden med.
   Skjermbildet er området med marg.
-- **Hele siden:** holder du ⌥, dukker skinnen til høyre opp med «ny pin for hele siden». Pinen har `wholePage: true` og
+- **Hele siden:** holder du ⌥, dukker skinnen til høyre opp med «ny pin for hele siden». Er velgeren («Send til økt») åpen,
+  lukkes den, ellers gikk Enter i det nye utkastet til velgeren og sendte den forrige pinen. Pinen har `wholePage: true` og
   det synlige utsnittet som skjermbilde (skalert ned til maks 1600 px bredde). Den har ingen prikk, men ligger bak
   side-ikonet på skinnen.
 - **Etter reload:** et område finnes igjen gjennom `container.selector` pluss `offset`, så prikken følger layouten og ikke
@@ -324,7 +336,10 @@ Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ve
   leverer hooken det ved neste prompt i økten som hadde pinen: «[Pek] Brukeren svarte i nettleseren på spørsmålet på #3»
   og linjen fra `summarizePin` med «brukeren svarte: «…»». En økt kan ikke vekkes utenfra (§7.6), så hooken er den sikre
   veien. Har økten sluttet, kan pinen sendes til en annen økt fra kortet.
-- Bare ekte tastetrykk sender et svar: svarfeltet ignorerer `input` og Enter fra sidens egne script.
+- Bare ekte tastetrykk sender et svar: svarfeltet ignorerer `input` og Enter fra sidens egne script, og tekst et script
+  setter inn uten hendelse (§7.1). Enter sender bare når du har klikket i feltet (eller på «Svar»): et script kan flytte
+  fokus dit mens du skriver på siden og vente på et Enter du mente for siden. Prikkene og knappene på skinnen krever et
+  ekte pekerklikk (`detail > 0`), så siden kan ikke åpne listen med svarfeltet selv.
 - `summarizePin` (list_pins og hooken) viser trådens siste ord: «agenten spurte: «…»» eller «brukeren svarte: «…»».
 
 ## 8. Hooken (`pek hook`)
@@ -347,6 +362,9 @@ Registreres i `~/.claude/settings.json` (av `pek install`), samme kommando for t
   svarer den `{"decision":"block","reason":"[Pek] Brukeren sendte … mens du jobbet. Ta det nå …"}`, og agenten fortsetter
   med dem. Det samme gjelder et svar på et spørsmål (§7.10). Leveringen skjer én gang, så det blir ingen løkke, og Claude
   Code stopper uansett etter 8 slike fortsettelser på rad.
+- **Hvilken hendelse:** `hook_event_name`. Bare `UserPromptSubmit` og `Stop` leverer; en annen (kommandoen kopiert til
+  `SubagentStop`, `SessionStart` …) leverer ingenting, siden levering merker pins som levert og ingen leser utdataene der.
+  Uten navnet (eldre Claude Code) er det `Stop` når `stop_hook_active` finnes, ellers `UserPromptSubmit`.
 - Leser JSON fra stdin (`cwd`, `session_id`) → git-root (+ hovedrepoet i en worktree) → `POST /deliver` med `sessionId` (§5).
 - **M2 (besluttet 27.11):** pins som er *sendt* til økten, legges inn i sin helhet. Pins i køen nevnes bare med én linje,
   én gang per økt, og merkes aldri som levert. Da kan ingen tilfeldig økt i repoet «spise» dem, og agenten henter dem
@@ -401,7 +419,17 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
 - [x] Origin-mapping for preview/egne domener (`~/.pek/config.json` → `origins`; finnes, men er ikke dokumentert for brukere)
 - [x] **Utseende** (§7.8): mørkt glass eller «følger siden», ikoner, skinne, bevegelse. Testet: e2e med skjermbilder på lys og mørk flate.
 - [x] **Kø til en opptatt økt** (§7.6, §8): Stop-hooken leverer sendte pins når turen er ferdig, og agenten spør om den skal ta dem. Testet: daemon-tester, e2e med den ekte hook-prosessen, og en ekte økt (28.11).
-- [ ] Uavhengig gjennomgang av område, tråd, Stop-hook, `pek install` og utseende ([#1](https://github.com/egeiran/pek/issues/1))
+- [x] Uavhengig gjennomgang av område, tråd, Stop-hook, `pek install` og utseende ([#1](https://github.com/egeiran/pek/issues/1)).
+  Gjort 29.11: tre gjennomganger som ikke skrev koden (tråd, område, utseende), og Stop-hooken og `pek install` lest for
+  seg. Rettet med tester (enhet og e2e, sett feile uten rettelsen): tekst siden setter i et felt uten hendelse ble med
+  ved neste tastetrykk; siden kunne åpne listen med svarfeltet, og et Enter den styrte inn i feltet sendte svaret; et
+  avbrutt `get_replies` tok svaret fra hooken; svar forsvant når statusen var endret eller pinen sendt videre; full
+  tråd ga 500; ⌥ trykket under sidens eget trykk låste sidens drag; «hele siden» med velgeren åpen sendte den forrige
+  pinen; et skjult element ga en prikk på et fast sted; svart tekst i tekstredigeringen på mørkt glass; `display-p3`
+  lest feil; hooken leverte på hendelser ingen leser. Stop-hooken og `pek install` hadde ingen viktige funn (samtidig
+  skriving i `settings.json` er nå testet). **Ikke lukket:** tekst satt inn med `execCommand` i et felt du står i
+  (§12). En lukket shadow root stopper ikke det (prøvd 29.11). Resten:
+  §12, «Mindre funn».
 - [ ] Fortløpende status mens agenten jobber: prikken endrer seg når pinen plukkes opp, og kortet viser hva agenten gjør ([#25](https://github.com/egeiran/pek/issues/25))
 
 **M3 – v2 → open source**
@@ -436,15 +464,21 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
   vises, kodet for konteksten og sperret av en parser. Men et script på siden kan fortsatt *velge* hvilken vist streng som
   endres (det styrer `oldText` og komponentnavnene), og kan endre teksten i redigeringsfeltet gjennom den åpne shadow
   rooten (`execCommand`). Skaden er begrenset til tekst som vises, men det er en skriving i kildekoden. Lukket shadow
-  root ville tettet feltet; å velge streng kan bare begrenses (det gjør posisjonsreglene).
+  root ville hindret at siden setter verdien eller flytter fokus dit, men ikke `execCommand` i et felt du står i; å velge
+  streng kan bare begrenses (det gjør posisjonsreglene).
 - **Tekst som også er en nøkkel som ikke er en streng:** «brukes også i koden» ser bare streng-litteraler. Med
   `const PRICES = { Pro: 99 }` og `PRICES[plan.name]` kan en ærlig omdøping av «Pro» i en `{ name: "Pro" }` bryte oppslaget
   uten at Pek merker det. Toastens 5-sekunderskontroll fanger det ikke (teksten endres jo). Mulig løsning: tell også
   identifikator-nøkler og `.Pro`-oppslag lik teksten. ([#5](https://github.com/egeiran/pek/issues/5))
 - **Daemonen kjører nå `claude`-CLI-en** (`claude agents --json` for velgeren, og `claude` i Terminal for nye økter). Daemonen selv gjør fortsatt ingen nettverkskall, men en Claude-økt gjør det, naturligvis. Er `claude agents` noen gang treg eller går på nett, kan velgeren falle tilbake på øktene hooken har sett.
-- **`execCommand` i et åpent utkast:** et script på siden kan fokusere tekstfeltet i et utkast du har åpent, og sette inn
-  tekst med `document.execCommand("insertText")`. Det gir en ekte `input`-hendelse, så teksten havner i kommentaren
-  (du ser den før du trykker Enter). En lukket shadow root (se over) ville stengt dette. ([#22](https://github.com/egeiran/pek/issues/22))
+- **`execCommand` i et åpent utkast eller svarfelt:** et script på siden kan fokusere tekstfeltet og sette inn tekst med
+  `document.execCommand("insertText")`. Det gir en ekte `input`-hendelse med teksten i `data`, så den passerer sjekken i
+  §7.1. «Du ser den før du trykker Enter» holder ikke helt: med linjeskift kan teksten skyves ut av syne i feltet.
+  Gjennomgangen 29.11 tettet det som var enklere (en `value` satt uten hendelse, og et svar sendt med et Enter siden
+  styrte inn i feltet, §7.10), men dette står igjen. En lukket shadow root stopper det ikke: står fokus i feltet,
+  legger `execCommand` fra siden inn teksten også der (prøvd i Chrome 29.11). Den stopper bare at siden setter `value`
+  eller flytter fokus inn i feltet. Å tette det krever noe annet, f.eks. et ekte tastetrykk foran hver innsetting, og det
+  kan ramme emoji-velgeren og diktering. ([#22](https://github.com/egeiran/pek/issues/22))
 - **Åpen Shadow DOM viser også økttitler og siste prompt:** et script på siden kan lese velgeren mens den er åpen: tittel, navn og de første 80 tegnene av det du sist skrev i hver Claude-økt i repoet. Det kan ikke styre den (bare ekte klikk og taster teller, testet i e2e). Siden er din egen dev-server, men tredjepartsscript på den (analyse, chat-widgets) ser det samme. Henger sammen med spørsmålet under. ([#22](https://github.com/egeiran/pek/issues/22))
 - **Lukket Shadow DOM?** Overlayet bruker WXT sin standard (åpen shadow root), så et script på siden kan *lese* overlayet: kommentarene på prikkene. Å *lage* pins krever ekte hendelser (§7.1). `mode: "closed"` ville stengt lesingen, men da når ikke Playwright inn, og e2e må skrives om. Lagt bort 28.11: den åpne beholdes, siden Pek bare kjører på dine egne lokale sider. Tas opp igjen hvis det endrer seg. ([#22](https://github.com/egeiran/pek/issues/22))
 - **Levert, men aldri vist:** `/deliver` merker sendte pins som levert før hooken har skrevet dem ut. Svarer daemonen tregere enn hookens 400 ms, gir hooken opp, og pinen vises ikke. `list_pins` ser den fortsatt. Sjeldent, og gjelder nå bare sendte pins. Lagt bort 28.11. ([#10](https://github.com/egeiran/pek/issues/10))
@@ -460,3 +494,27 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - ~~**Spør agenten av seg selv** med `ask` når en pin er tvetydig?~~ Testet bare når den ble bedt om det. Lagt bort 28.11. ([#21](https://github.com/egeiran/pek/issues/21))
 - **Claude Code lar ikke en agent starte arbeid fra en hook** uten brukerens ja (auto mode stoppet det i en ekte økt
   28.11). Stop-hooken ber derfor agenten spørre (§7.6). Gjelder trolig også kanaler.
+- **Svaret går til økten som sist hadde pinen, ikke den som spurte** (gjennomgangen 29.11): MCP-shimen vet ikke hvilken
+  økt den hører til. Plukker økt C opp en pin som var levert til A, og C spør, får A svaret med hooken («brukeren svarte»
+  på et spørsmål A aldri stilte), mens C bare får det med `get_replies`. Uten økt (kø-pin) går svaret tilbake i køen.
+- **`/deliver` leser alle pins i repoet hver gang**, også fiksede og fjernede (filene slettes aldri). Målt 29.11: ca.
+  15 ms med 300 pins, 90 ms med 1500; hver endring leser dem i tillegg to ganger under repo-låsen. Hookens grense er
+  400 ms, så «levert, men aldri vist» ([#10](https://github.com/egeiran/pek/issues/10)) blir mer sannsynlig med tiden.
+  Mulig løsning: flytt `verified`/`wontfix` til en egen mappe, eller cache på mtime.
+- **Tekst fra siden i Stop-hookens `reason`:** områdets tekst, komponentnavn og selector står i fortsettelsen som om
+  brukeren sendte dem. Én linje og kuttet, og agenten bes spørre før den gjør noe, men teksten er ikke merket som data.
+- **Mindre funn fra gjennomgangen 29.11 som ikke er rettet:**
+  - *Område:* et drag som slippes over en iframe, lar gesten stå armert til pekeren kommer tilbake. Et skjelvende
+    ⌥-klikk over en kant gir felles forelder. 6–12 px gir verken område eller klikk. Rulling under draget flytter
+    startpunktet. Etter HMR kan beholderen få feil selector. `elementsInside` går bredde først (ikke dokumentrekkefølge)
+    og hopper over 0×0-innpakninger. Re-ankring tar første treff uten tekstsjekk. `Rect` godtar negative mål, og
+    `scene` er ubegrenset.
+  - *Tråd:* hooken viser bare trådens siste melding (kuttet til 300 tegn). `set_status needs_input` uten spørsmål gir en
+    gul prikk uten svarfelt. `ask` på en fjernet pin henter den tilbake. «Svar» kan flytte fokus ved neste polling.
+  - *Utseende:* den stiplede kanten maler hver frame mens et område er åpent (ca. 30 ms/s). Overlayet er skjult under
+    hele lagringen, uten `finally`. Skjermbildet kan i prinsippet komme fra en annen fane hvis du bytter i det korte
+    vinduet. «Følger siden» oppdateres ikke når temaet byttes på `<html>`. Fargeleseren: `rec2020`/`xyz`, `only dark`,
+    `<meta name="color-scheme">`. Verten er et inline-element i `<body>` (påvirker grid-layout), `direction: rtl` arves,
+    og sidens `@property --accent` kan nå inn.
+  - *`pek install`:* en MCP-registrering kalt `pek` som kjører en hvilken som helst `cli.js`, regnes som Peks og byttes ut
+    (hooken er strengere).

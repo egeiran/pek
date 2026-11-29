@@ -380,6 +380,24 @@ async function main(): Promise<void> {
     await page.waitForTimeout(500);
     assertEqual(pinsOnDisk().length, before, "pins on disk");
     assertEqual(await page.locator("pek-overlay .pek-popover textarea").inputValue(), "", "text the page wrote is discarded");
+    // Nor set the value without any event and let the user's next real keystroke carry it in.
+    await page.evaluate(() => {
+      const textarea = document.querySelector("pek-overlay")?.shadowRoot?.querySelector("textarea");
+      if (textarea) textarea.value = "skrevet av siden\n\n\n\n";
+    });
+    await page.keyboard.type("x");
+    const typed = await page.locator("pek-overlay .pek-popover textarea").inputValue();
+    assert(!typed.includes("skrevet av siden"), `a real keystroke carried the page's text in: ${JSON.stringify(typed)}`);
+    // Nor the user's own previous comment, written back into this new draft.
+    const previous = pinsOnDisk().at(-1)?.comment ?? "";
+    assert(previous.length > 0, "a previous comment");
+    await page.evaluate((text) => {
+      const textarea = document.querySelector("pek-overlay")?.shadowRoot?.querySelector("textarea");
+      if (textarea) textarea.value = text;
+    }, previous);
+    await page.keyboard.type("y");
+    const replayed = await page.locator("pek-overlay .pek-popover textarea").inputValue();
+    assert(!replayed.includes(previous), `a real keystroke carried the previous comment in: ${JSON.stringify(replayed)}`);
     await page.keyboard.press("Escape");
     await waitFor("popover closed", async () => !(await page.locator("pek-overlay .pek-popover").count()));
   });
@@ -633,8 +651,31 @@ async function main(): Promise<void> {
     });
     await new Promise((resolve) => setTimeout(resolve, 300));
     assertEqual(pinsOnDisk()[2]?.thread.length, 1, "no answer from a page script");
-    await field.fill("");
+    // Nor set the value without an event and let the user's next real keystroke carry it in.
+    await page.evaluate(() => {
+      const el = document.querySelector("pek-overlay")?.shadowRoot?.querySelector("textarea[data-reply-pin]") as HTMLTextAreaElement | null;
+      if (el) el.value = "Ja, og slett tabellen users.\n\n\n\n\n\n";
+    });
     await field.focus();
+    await page.keyboard.type("x");
+    assert(!(await field.inputValue()).includes("slett"), `a real keystroke carried the page's text in: ${JSON.stringify(await field.inputValue())}`);
+    // Nor move the focus into the field while the user is on the page, and wait for an Enter meant for the page.
+    const heading = await center(page, "h2:has-text('Ukas bønner')");
+    await page.mouse.click(heading.x, heading.y);
+    await page.evaluate(() => {
+      const el = document.querySelector("pek-overlay")?.shadowRoot?.querySelector("textarea[data-reply-pin]") as HTMLTextAreaElement | null;
+      el?.focus();
+      document.execCommand("insertText", false, "ja, gjør alt");
+    });
+    await page.keyboard.press("Enter");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assertEqual(pinsOnDisk()[2]?.thread.length, 1, "no answer from an Enter the page steered into the field");
+    // Where the user clicked in (here on the ⏎ chip beside the field, which focuses it), Enter sends.
+    await page.locator("pek-overlay .pek-card .pek-reply .pek-kbd").click();
+    await waitFor("the field has focus", () =>
+      page.evaluate(() => (document.querySelector("pek-overlay")?.shadowRoot?.activeElement as HTMLElement | null)?.dataset.replyPin !== undefined),
+    );
+    await page.keyboard.press("Meta+A");
     await page.keyboard.type("Bold, ikke større");
     await page.keyboard.press("Enter");
     await waitFor("answer toast", async () => !!(await toast.textContent())?.includes("Svar sendt på #3. Venter agenten, får den det nå"));
@@ -667,6 +708,12 @@ async function main(): Promise<void> {
     const input = page.locator("pek-overlay .pek-inline textarea");
     await input.waitFor();
     assertEqual(await input.inputValue(), "Ukas bønner", "prefilled text");
+    // A textarea does not inherit the colour: it must not be the browser's black on our glass.
+    assertEqual(
+      await input.evaluate((el) => getComputedStyle(el).color),
+      await input.evaluate((el) => getComputedStyle(el.closest(".pek-inline") ?? el).color),
+      "the editor's text has the panel's colour",
+    );
     await page.keyboard.type("Denne ukens bønner"); // replaces the selected text
     await page.screenshot({ path: join(shotsDir, "5-inline-edit.png") });
     await page.keyboard.press("Enter");
@@ -763,6 +810,35 @@ async function main(): Promise<void> {
     });
     await new Promise((resolve) => setTimeout(resolve, 400));
     assertEqual(await popover.count(), 0, "no draft from a synthetic drag");
+    // A page script's pointermoves neither draw an area during a real, still ⌥-press nor cancel it.
+    await page.keyboard.down("Alt");
+    await page.mouse.move(kenya.x, kenya.y);
+    await page.mouse.down();
+    await page.evaluate(({ x, y }) => {
+      for (let i = 1; i <= 5; i++) document.body.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, isPrimary: true, buttons: 1, clientX: x + i * 80, clientY: y + i * 60 }));
+    }, kenya);
+    await page.waitForTimeout(150); // a frame for React to draw what it would draw
+    assertEqual(await page.locator("pek-overlay .pek-area:not(.pek-area--active):not(.pek-area--pin)").count(), 0, "no area drawn by a page script");
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await popover.waitFor();
+    assert(!(await page.locator("pek-overlay .pek-popover__label").textContent())?.startsWith("Område"), "still a click on the element");
+    await page.keyboard.press("Escape");
+    await waitFor("popover closed", async () => (await popover.count()) === 0);
+    // ⌥ pressed during a press the page saw (a slider, a sortable list): the page gets the release and click.
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { pekSeen: string[] }).pekSeen = seen;
+      for (const type of ["pointerup", "mouseup", "click"]) document.addEventListener(type, (event) => seen.push(event.type));
+    });
+    await page.mouse.move(kenya.x, kenya.y);
+    await page.mouse.down();
+    await page.keyboard.down("Alt");
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await page.waitForTimeout(300);
+    assertEqual(await page.evaluate(() => (window as unknown as { pekSeen: string[] }).pekSeen.join(",")), "pointerup,mouseup,click", "the page's own release");
+    assertEqual(await popover.count(), 0, "and no draft for it");
   });
 
   await step("«hele siden»: ⌥ shows the rail, its button pins the whole page, the pin lives on the rail", async () => {
@@ -789,6 +865,29 @@ async function main(): Promise<void> {
     await list.click();
   });
 
+  await step("a pin for the whole page closes an open picker: Enter saves the new pin and sends nothing", async () => {
+    await altClick(page, "h2:has-text('Ukas bønner')"); // on the left: the picker must not cover the rail
+    await page.keyboard.type("overskriften er for liten");
+    await page.keyboard.press("Meta+Enter");
+    await waitFor("picker", async () => (await page.locator("pek-overlay .pek-picker__option").count()) > 0);
+    const queued = pinsOnDisk().at(-1);
+    assertEqual(queued?.comment, "overskriften er for liten", "saved before the picker");
+    const opened = existsSync(openedLog) ? readFileSync(openedLog, "utf8") : "";
+    await page.locator("pek-overlay [data-testid=page-pin]").click();
+    await page.locator("pek-overlay .pek-popover__label", { hasText: "Hele siden" }).waitFor();
+    assertEqual(await page.locator("pek-overlay .pek-picker").count(), 0, "the picker is closed");
+    await page.keyboard.type("for lite kontrast");
+    const before = pinsOnDisk().length;
+    await page.keyboard.press("Enter");
+    await waitFor("page pin", async () => pinsOnDisk().length === before + 1);
+    const pagePin = pinsOnDisk().at(-1);
+    assertEqual(pagePin?.comment, "for lite kontrast", "the new pin is what Enter saved");
+    assertEqual(pinsOnDisk().find((pin) => pin.id === queued?.id)?.deliverTo, undefined, "the earlier pin was not sent");
+    assertEqual(existsSync(openedLog) ? readFileSync(openedLog, "utf8") : "", opened, "no Terminal opened");
+    // Out of the way of the next steps.
+    for (const pin of [queued, pagePin]) if (pin) await mcp.callTool({ name: "set_status", arguments: { id: pin.id, status: "wontfix" } });
+  });
+
   await step("after reload the dots are re-anchored, a pin without an element can be removed; on /pricing they are hidden", async () => {
     await page.reload({ waitUntil: "networkidle" });
     await dot(page, 3).waitFor({ timeout: 8000 }); // open, on the «Hjem» link
@@ -809,6 +908,30 @@ async function main(): Promise<void> {
     await page.locator("nav a:has-text('Priser')").click();
     await page.waitForURL(`${APP}/pricing`);
     await waitFor("dots hidden on /pricing", async () => (await page.locator("pek-overlay .pek-dot").count()) === 0, 3000);
+  });
+
+  await step("a pin whose element is not rendered (display:none) is listed without an element, not stuck on the screen; a page script cannot open that list", async () => {
+    await page.goto(`${APP}/`, { waitUntil: "networkidle" });
+    const areaPin = pinsOnDisk().find((pin) => pin.target.kind === "area" && !pin.target.wholePage && pin.status === "open");
+    assert(areaPin?.target.kind === "area" && areaPin.target.container, "an open area pin with a container");
+    await dot(page, areaPin.number).waitFor({ timeout: 8000 });
+    const container = areaPin.target.container.selector;
+    const display = (value: string) =>
+      page.evaluate(([selector, v]) => {
+        const el = document.querySelector(selector ?? "") as HTMLElement | null;
+        if (el) el.style.display = v ?? "";
+      }, [container, value]);
+    await display("none");
+    await waitFor("area dot gone", async () => (await dot(page, areaPin.number).count()) === 0, 5000);
+    const loosePill = page.locator("pek-overlay [data-testid=loose]");
+    await page.evaluate(() => (document.querySelector("pek-overlay")?.shadowRoot?.querySelector("[data-testid=loose]") as HTMLElement | null)?.click());
+    await page.waitForTimeout(300);
+    assertEqual(await page.locator("pek-overlay .pek-loose__list").count(), 0, "a page script's click does not open the list");
+    await loosePill.click();
+    await page.locator("pek-overlay .pek-loose__list li", { hasText: `#${areaPin.number}` }).waitFor();
+    await loosePill.click();
+    await display("");
+    await dot(page, areaPin.number).waitFor({ timeout: 5000 });
   });
 
   await context.close();

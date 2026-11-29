@@ -939,6 +939,8 @@
   border: 0;
   outline: none;
   background: transparent;
+  /* A textarea does not inherit the colour: without this it is black, also on dark glass. */
+  color: var(--text);
   resize: none;
   caret-color: var(--accent);
 }

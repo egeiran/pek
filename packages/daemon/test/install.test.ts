@@ -315,6 +315,35 @@ describe("pek install", () => {
     expect(f.calls()).toEqual([]);
   });
 
+  it.each([
+    ["an edited settings.json", json({ model: "opus" }), "ble endret mens Pek jobbet"],
+    ["a settings.json that appears", null, "dukket opp mens Pek jobbet"],
+  ])("never overwrites %s written while `claude mcp add` runs", async (_name, before, error) => {
+    const f = fixture();
+    if (before !== null) writeFileSync(f.settings, before);
+    // Claude Code (or the user) writes settings.json during the slow `claude` call, after Pek read it.
+    const theirs = json({ model: "sonnet", permissions: { allow: ["Bash(ls)"] } });
+    const racing = join(tempDir("pek-stub-"), "claude");
+    writeFileSync(
+      racing,
+      `#!${process.execPath}
+require("node:fs").writeFileSync(${JSON.stringify(f.settings)}, ${JSON.stringify(theirs)});
+require("node:child_process").execFileSync(${JSON.stringify(f.env.claudeBin)}, process.argv.slice(2), { stdio: "inherit" });
+`,
+    );
+    chmodSync(racing, 0o755);
+    const outcome = await install({ ...f.env, claudeBin: racing });
+    expect(f.calls()).toEqual([ADD()]);
+    expect(outcome.ok).toBe(false);
+    expect(formatOutcome(outcome)).toContain(`✗ Hook: `);
+    expect(formatOutcome(outcome)).toContain(error);
+    expect(readFileSync(f.settings, "utf8")).toBe(theirs);
+    expect(backups(f)).toEqual([]);
+    // The next run sees their file and adds the hook to it.
+    expect((await install(f.env)).ok).toBe(true);
+    expect(JSON.parse(readFileSync(f.settings, "utf8"))).toMatchObject({ model: "sonnet", permissions: { allow: ["Bash(ls)"] }, hooks: { Stop: [{}] } });
+  });
+
   it("keeps the mode of a plain settings.json, and backs up only when it changes something", async () => {
     const f = fixture();
     writeFileSync(f.settings, '{"model":"opus"}');

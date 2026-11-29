@@ -1,6 +1,7 @@
 // Questions in the thread (plan §7.10): the agent asks on the pin, the user answers on the page, and
 // the answer reaches the session that asked — through get_replies, or the hook at its next prompt.
-import { Pin, summarizePin } from "@pek/shared";
+import { LIMITS, Pin, summarizePin } from "@pek/shared";
+import { writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { DaemonClient } from "../src/client.js";
 import { hookOutput } from "../src/hook.js";
@@ -74,6 +75,56 @@ describe("questions in the thread", () => {
     expect(note.status).toBe("open");
   });
 
+  it.each(["in_progress", "fixed"] as const)("an answer still reaches the session when the agent set %s after asking (the page's field is up to 2 s old)", async (status) => {
+    const { client, post, create, reply, hook } = await setup();
+    const pin = await create();
+    await post(`/pins/${pin.id}/send`, { to: "session", sessionId: A });
+    await hook(A);
+    await client.ask(pin.id, "Tallet eller hele kortet?");
+    await client.updatePin(pin.id, { status }); // e.g. the agent's wait ran out and it went ahead
+    const answered = await reply(pin.id, "Hele kortet");
+    expect(answered).toMatchObject({ status: status === "in_progress" ? "in_progress" : "open", delivered: false, deliverTo: A });
+    expect(await hook(A)).toContain("brukeren svarte: «Hele kortet»");
+  });
+
+  it("an answer on a queue pin the agent set in_progress goes back to the queue, where list_pins sees it", async () => {
+    const { client, create, reply, hook } = await setup();
+    const pin = await create();
+    await client.ask(pin.id, "Hvilken pris?");
+    await client.updatePin(pin.id, { status: "in_progress" });
+    expect(await reply(pin.id, "199 kr")).toMatchObject({ status: "open", delivered: false });
+    expect(await hook(B)).toContain(`#${pin.number}`);
+  });
+
+  it("get_replies does not take a pin the user has since sent to another session", async () => {
+    const { client, post, create, reply, hook } = await setup();
+    const pin = await create();
+    await post(`/pins/${pin.id}/send`, { to: "session", sessionId: A });
+    await hook(A);
+    await client.ask(pin.id, "Tallet eller hele kortet?");
+    await reply(pin.id, "Hele kortet");
+    expect((await client.replies(pin.id)).replies).toHaveLength(1); // A has the answer
+    await post(`/pins/${pin.id}/send`, { to: "session", sessionId: B });
+    expect((await client.replies(pin.id)).replies).toHaveLength(1); // A asks again (or an old wait)
+    expect(await client.getPin(pin.id)).toMatchObject({ delivered: false, deliverTo: B });
+    expect(await hook(B)).toContain(`#${pin.number}`);
+  });
+
+  it("a full thread is a 409, not an internal error", async () => {
+    const { daemon, post, create } = await setup();
+    const pin = await create();
+    const file = `${pin.repo}/.pek/pins/${pin.id}.json`;
+    const at = new Date().toISOString();
+    const thread = Array.from({ length: LIMITS.thread }, (_, i) => ({ from: i % 2 ? "user" : "agent", text: `m${i}`, at }));
+    writeFileSync(file, JSON.stringify({ ...pin, status: "needs_input", thread }));
+    for (const from of ["user", "agent"]) {
+      const response = await post(`/pins/${pin.id}/messages`, { from, text: "en til" });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ error: "thread_full" });
+    }
+    expect((await (await fetch(`${daemon.url}/pins/${pin.id}`, { headers: daemon.headers() })).json()).thread).toHaveLength(LIMITS.thread);
+  });
+
   it("validates messages and refuses unknown pins", async () => {
     const { post, create } = await setup();
     const pin = await create();
@@ -105,6 +156,22 @@ describe("the Stop hook: pins sent to a busy session are picked up when its turn
     const pin = await create();
     expect(await stop(A)).toBe("");
     expect(await hook(A)).toContain(`#${pin.number}`); // still mentioned once at the next prompt
+  });
+
+  it("delivers nothing on an event whose output nobody reads, and knows Stop without its name", async () => {
+    const { client, post, create, repo, hook } = await setup();
+    const pin = await create("gjør knappen grønn");
+    await post(`/pins/${pin.id}/send`, { to: "session", sessionId: A });
+    for (const hook_event_name of ["SubagentStop", "SessionStart", "PreCompact", "Notification"]) {
+      expect(await hookOutput(JSON.stringify({ cwd: repo, session_id: A, hook_event_name, stop_hook_active: false }), client)).toBe("");
+    }
+    expect((await client.getPin(pin.id)).delivered).toBe(false); // still there for the real hook
+    // An older Claude Code without hook_event_name: Stop input has stop_hook_active, a prompt's has not.
+    const out = JSON.parse(await hookOutput(JSON.stringify({ cwd: repo, session_id: A, stop_hook_active: false }), client)) as { decision: string };
+    expect(out.decision).toBe("block");
+    const next = await create("og den røde");
+    await post(`/pins/${next.id}/send`, { to: "session", sessionId: A });
+    expect(await hook(A)).toContain(`#${next.number} «og den røde»`);
   });
 
   it("brings the user's answer to a question when the agent ends a turn", async () => {

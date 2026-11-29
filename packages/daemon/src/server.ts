@@ -289,7 +289,7 @@ export function createPekServer(options: ServerOptions): Server {
         return send(res, status, { error: error.code, message: error.message });
       }
       if (error instanceof StoreError) {
-        const status = error.code === "not_found" ? 404 : 400;
+        const status = error.code === "not_found" ? 404 : error.code === "thread_full" ? 409 : 400;
         return send(res, status, { error: error.code, message: error.message });
       }
       log(`intern feil: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

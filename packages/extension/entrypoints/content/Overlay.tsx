@@ -1,7 +1,7 @@
 // The overlay: ⌥-hover outline + label, ⌥-click popover, numbered pin dots, status polling.
 // Lives in a Shadow DOM host; never touches the page's DOM outside that host.
 import type { PermissionMode, Pin, SendRequest, SessionInfo } from "@pek/shared";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import { LIMITS } from "@pek/shared/limits";
 import { containerFor, describeArea, dragged, fromOffset, locateArea, MIN_AREA, normalizeRect, offsetIn } from "@/lib/area";
 import { describePage, describeTarget, lazyDetails, toRect } from "@/lib/capture";
@@ -9,6 +9,7 @@ import { dotPosition } from "@/lib/dot";
 import type { Rect } from "@/lib/crop";
 import { hoverLabel, toComponentChain } from "@/lib/component-chain";
 import { ERROR_TEXT, type PekErrorCode, type PinDraft } from "@/lib/messages";
+import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { editableText, fallbackComment, fallbackReason, sameText } from "@/lib/text-edit";
 import { deliveryLabel, nextPermission, PERMISSION_LABEL, pickerOptions, sessionMeta, sessionPrompt, sessionTitle, type PickerOption } from "@/lib/picker";
 import { requestChainEntries } from "@/lib/probe-client";
@@ -165,6 +166,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const railHovered = useRef(false);
   /** ⌥ + drag (plan §7.9): where it started, and whether it went past the click threshold. */
   const gesture = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  /** The pointer went down without ⌥, so the page saw the press: its release and click are the page's too. */
+  const pagePress = useRef(false);
   const [marquee, setMarquee] = useState<Rect | null>(null);
   /** Answers being written to the agent's questions, by pin id (plan §7.10). */
   const [replies, setReplies] = useState<Record<string, string>>({});
@@ -174,6 +177,19 @@ export function Overlay({ host }: { host: HTMLElement }) {
   /** Pins that have a dot right now; the rest are reached through the rail's lists. */
   const placedIds = useRef(new Set<string>());
   const focusReply = useRef<string | null>(null);
+  /**
+   * The reply field the user put the cursor in, with a real press (or «Svar»). Only there does Enter
+   * send: a page script can focus our field and wait for an Enter the user meant for the page.
+   */
+  const replyArmed = useRef<string | null>(null);
+  /** What each of our text fields has held, so only the user's own edits get in (lib/field-guard.ts). */
+  const fieldHistory = useRef(new FieldHistory());
+  /**
+   * An edit taken but not rendered yet, by field: { from: the rendered value it was checked against, to }.
+   * Fast typing can bring the next input event before React renders the last one. Cleared after every
+   * render, so it never outlives the field (a new draft, a sent answer).
+   */
+  const pendingEdits = useRef(new Map<string, { from: string; to: string }>());
   /** Who a pin was sent to from this tab, by pin id: the card says «i kø hos «Pek #3»» instead of an id. */
   const [sentTo, setSentTo] = useState<Record<string, string>>({});
   /** The repo's running sessions by id → name, fetched when a card for a sent pin opens. */
@@ -458,6 +474,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
   /** ⌥ + drag, or the rail's «hele siden»: a pin for an area, held by the smallest element around it. */
   const startAreaDraft = useCallback(
     async (area: Rect, wholePage = false) => {
+      // Else Enter in the new draft would go to the picker and send the earlier pin.
+      if (pickerRef.current) setPicker(null);
       setOpenPin(null);
       setFront("draft");
       setList(null);
@@ -696,12 +714,21 @@ export function Overlay({ host }: { host: HTMLElement }) {
   // ---- window listeners (capture phase, so we run before the page's own handlers) ----
 
   useEffect(() => {
+    const endGesture = () => {
+      gesture.current = null;
+      setMarquee(null);
+    };
     const onPointer = (event: MouseEvent) => {
+      if (event.type === "pointerdown" && event.isTrusted) {
+        // Anywhere in the answer's label (the field, its padding, the ⏎ chip) puts the cursor in the field.
+        const label = event.composedPath().find((node): node is HTMLElement => node instanceof HTMLElement && node.classList.contains("pek-reply"));
+        replyArmed.current = label?.querySelector<HTMLTextAreaElement>("textarea[data-reply-pin]")?.dataset.replyPin ?? null;
+      }
       // ⌥ + press started a gesture: its release and click are ours, even if ⌥ was let go meanwhile.
       const current = gesture.current;
       if (current && (event.type === "pointerup" || event.type === "mouseup" || event.type === "click")) {
         if (event.type === "click" && isOurs(event)) {
-          gesture.current = null;
+          endGesture();
           return;
         }
         event.preventDefault();
@@ -715,7 +742,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
           }
         }
         if (event.type === "click") {
-          gesture.current = null;
+          endGesture();
           if (!current.moved && event.altKey && event.isTrusted && event.button === 0 && event.target instanceof Element) {
             if (pickerRef.current) setPicker(null);
             void startDraft(event.target);
@@ -723,8 +750,17 @@ export function Overlay({ host }: { host: HTMLElement }) {
         }
         return;
       }
-      if (event.type === "pointerdown") gesture.current = null; // a leftover from a gesture without a click
+      if (event.type === "pointerdown") {
+        if (gesture.current) endGesture(); // a leftover from a gesture without a click
+        pagePress.current = !event.altKey && !isOurs(event);
+      }
       if (!event.altKey || isOurs(event)) return;
+      if (pagePress.current && event.type !== "pointerdown" && event.type !== "mousedown") {
+        // ⌥ came down during a press the page saw (a slider, a sortable list): the release is the page's,
+        // or its drag never ends. alt-guard still cancels the click's download.
+        if (event.type === "click") pagePress.current = false;
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       // Only a real click: a page script can dispatch an alt-click (and Enter) to fake a pin.
@@ -746,14 +782,12 @@ export function Overlay({ host }: { host: HTMLElement }) {
      */
     const onPointerMove = (event: PointerEvent) => {
       const current = gesture.current;
-      if (!current || !event.isPrimary) return;
+      // Trusted only: a page script's moves must not draw, or cancel, the user's drag.
+      if (!current || !event.isPrimary || !event.isTrusted) return;
       pointer.current = { x: event.clientX, y: event.clientY };
       if (!(event.buttons & 1)) {
         // Released outside the window: no pointerup came.
-        if (current.moved) {
-          gesture.current = null;
-          setMarquee(null);
-        }
+        if (current.moved) endGesture();
         return;
       }
       if (!current.moved && dragged(current, pointer.current)) {
@@ -780,7 +814,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         if (field instanceof HTMLTextAreaElement && field.dataset.replyPin) {
           if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
-            void sendReply(field.dataset.replyPin);
+            if (replyArmed.current === field.dataset.replyPin) void sendReply(field.dataset.replyPin);
           } else if (event.key === "Escape") {
             event.preventDefault();
             field.blur();
@@ -835,14 +869,18 @@ export function Overlay({ host }: { host: HTMLElement }) {
     const onBlur = () => {
       setHover(null);
       setAltHeld(false);
-      gesture.current = null;
-      setMarquee(null);
+      endGesture();
+    };
+    /** Touch or pen panning, or Chrome starting a native drag: the gesture is over. */
+    const onCancel = (event: PointerEvent) => {
+      if (gesture.current && event.isTrusted && event.isPrimary) endGesture();
     };
 
     const options = { capture: true } as const;
     for (const type of BLOCKED_POINTER_EVENTS) window.addEventListener(type, onPointer as EventListener, options);
     window.addEventListener("mousemove", onMove, options);
     window.addEventListener("pointermove", onPointerMove, options);
+    window.addEventListener("pointercancel", onCancel, options);
     window.addEventListener("keydown", onKeyDown, options);
     window.addEventListener("keyup", onKeyUp, options);
     for (const type of ISOLATED_EVENTS) if (type !== "keydown" && type !== "keyup") window.addEventListener(type, onIsolated, options);
@@ -875,6 +913,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
     });
   }, [openPin]);
 
+  // Rendered: the fields show what was taken, so nothing is pending any more.
+  useLayoutEffect(() => {
+    pendingEdits.current.clear();
+  });
+
   // The picker takes focus so its keys stay inside the overlay (and out of the page).
   useEffect(() => {
     if (picker) pickerElRef.current?.focus();
@@ -895,7 +938,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
       el = target.kind === "element" ? reanchor(document, target, ignore) : (locateArea(document, target, ignore)?.el ?? null);
       anchorCache.current.set(pin.id, { el, version: domVersion });
     }
-    if (!el) return null;
+    // Not rendered (display:none, a closed tab panel): its box is 0×0 at 0,0, so the dot would sit at a
+    // fixed spot on the screen. «Uten element» rather than placed wrong (plan §7.4).
+    if (!el || el.getClientRects().length === 0) return null;
     if (target.kind === "area" && target.container) {
       const rect = fromOffset(el.getBoundingClientRect(), target.container.offset);
       return { el, rect: new DOMRect(rect.x, rect.y, rect.width, rect.height) };
@@ -955,6 +1000,26 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const listed = list === "page" ? wholePagePins : list === "loose" ? loose : [];
 
   /** The conversation on a pin, and a field for the answer while the agent waits for one (plan §7.10). */
+  /**
+   * The new value of one of our fields, or null when it is not the user's own edit: untrusted, or not
+   * what the input event says it did (the page set the value in between; lib/field-guard.ts). Checked
+   * against the rendered value, and an edit taken since that React has not rendered yet.
+   */
+  const ownEdit = (key: string, rendered: string, event: ChangeEvent<HTMLTextAreaElement>): string | null => {
+    if (!event.nativeEvent.isTrusted) return null;
+    const next = event.target.value;
+    const input = event.nativeEvent as Partial<InputEvent>;
+    // A value the field never had from the user: Pek set it (a new draft, a pre-filled edit). It starts over.
+    if (!fieldHistory.current.get(key).includes(rendered)) fieldHistory.current.forget(key);
+    const history = fieldHistory.current.get(key);
+    const pending = pendingEdits.current.get(key);
+    const before = pending && pending.from === rendered ? [rendered, pending.to] : [rendered];
+    if (!before.some((value) => isOwnEdit(value, next, input, history))) return null;
+    fieldHistory.current.remember(key, rendered, next);
+    pendingEdits.current.set(key, { from: rendered, to: next });
+    return next;
+  };
+
   const thread = (pin: Pin) => (
     <>
       {pin.thread.length > 0 && (
@@ -973,6 +1038,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
             ref={(el) => {
               if (el && focusReply.current === pin.id) {
                 focusReply.current = null;
+                replyArmed.current = pin.id; // «Svar», a real click
                 el.focus();
               }
             }}
@@ -983,9 +1049,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
             maxLength={LIMITS.message}
             value={replies[pin.id] ?? ""}
             onChange={(event) => {
-              if (!event.nativeEvent.isTrusted) return;
-              const text = event.target.value;
-              setReplies((current) => ({ ...current, [pin.id]: text }));
+              const text = ownEdit(`reply:${pin.id}`, replies[pin.id] ?? "", event);
+              if (text !== null) setReplies((current) => ({ ...current, [pin.id]: text }));
             }}
           />
           <Kbd>⏎</Kbd>
@@ -1041,7 +1106,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
           style={dotPosition(rect, { width: document.documentElement.clientWidth || innerWidth, height: innerHeight })}
           tabIndex={-1}
           onClick={(event) => {
-            if (!event.isTrusted) return;
+            if (!realPointerClick(event)) return;
             if (openPin === pin.id) return setOpenPin(null);
             // An empty draft just closes; one with text stays, under the card, until the user goes back to it.
             if (draftRef.current && !hasInput(draftRef.current)) setDraft(null);
@@ -1184,7 +1249,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
               aria-label={`${loose.length} ${loose.length === 1 ? "pin" : "pins"} uten element på siden`}
               title={`${loose.length} ${loose.length === 1 ? "pin" : "pins"} uten element på siden`}
               tabIndex={-1}
-              onClick={() => setList((v) => (v === "loose" ? null : "loose"))}
+              onClick={(event) => {
+                if (realPointerClick(event)) setList((v) => (v === "loose" ? null : "loose"));
+              }}
             >
               <UnlinkIcon />
               <span className="pek-rail__n">{loose.length}</span>
@@ -1267,9 +1334,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
             rows={Math.max(1, Math.round(draftRect.height / 24))}
             maxLength={LIMITS.editText}
             onChange={(event) => {
-              if (!event.nativeEvent.isTrusted) return;
-              const text = event.target.value;
-              setDraft((current) => (current ? { ...current, text } : current));
+              const text = ownEdit("edit", draft.text, event);
+              if (text !== null) setDraft((current) => (current ? { ...current, text } : current));
             }}
           />
           {draft.error && <div className="pek-popover__error">{ERROR_TEXT[draft.error]}</div>}
@@ -1320,10 +1386,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
             rows={3}
             maxLength={LIMITS.comment}
             onChange={(event) => {
-              // A page script can set the value and fire `input`; React then restores ours.
-              if (!event.nativeEvent.isTrusted) return;
-              const text = event.target.value;
-              setDraft((current) => (current ? { ...current, text } : current));
+              // A page script can set the value (and fire `input`): only the user's own edits count, and
+              // React puts ours back.
+              const text = ownEdit("comment", draft.text, event);
+              if (text !== null) setDraft((current) => (current ? { ...current, text } : current));
             }}
           />
           {draft.error && (

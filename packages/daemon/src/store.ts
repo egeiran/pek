@@ -2,6 +2,7 @@
 // to disk, so deleting .pek/ or editing a pin file by hand never leaves stale state behind.
 // In memory we only keep which repos we know and which repo an id lives in.
 import {
+  LIMITS,
   Pin,
   PIN_SCHEMA_VERSION,
   summarizePin,
@@ -29,12 +30,18 @@ export function repliesSinceAsked(pin: Pin): PinMessage[] {
   return pin.thread.slice(lastAsked + 1).filter((message) => message.from === "user");
 }
 
+/** The thread so far, if there is room for one more message (else 409 instead of a schema error). */
+function threadWithRoom(pin: Pin): PinMessage[] {
+  if (pin.thread.length >= LIMITS.thread) throw new StoreError("thread_full", `tråden på #${pin.number} er full (${LIMITS.thread} meldinger)`);
+  return pin.thread;
+}
+
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
 
 export class StoreError extends Error {
   constructor(
-    readonly code: "not_found" | "bad_screenshot" | "bad_repo",
+    readonly code: "not_found" | "bad_screenshot" | "bad_repo" | "thread_full",
     message: string,
   ) {
     super(message);
@@ -178,33 +185,48 @@ export class PinStore {
     return this.mutate(id, (pin) => ({
       ...pin,
       status: "needs_input",
-      thread: [...pin.thread, { from: "agent", text: question, at: new Date().toISOString() }],
+      thread: [...threadWithRoom(pin), { from: "agent", text: question, at: new Date().toISOString() }],
     }));
   }
 
   /**
-   * The user answers from the page. A pin that waited for the answer is back in play: open, not yet
-   * delivered, and aimed at the session that had it, whose hook brings the answer with the next
-   * prompt there (a session cannot be woken, plan §7.6). A queue pin is mentioned to sessions again.
+   * The user answers from the page. An answer to the agent's question (the thread's last word was the
+   * agent's) brings the pin back in play: not yet delivered, aimed at the session that had it, whose
+   * hook brings the answer with the next prompt there (a session cannot be woken, plan §7.6), and
+   * `open` unless the agent already works on it in that session. That holds whatever the status became meanwhile:
+   * the page shows the field from a poll up to 2 s old. A queue pin is mentioned to sessions again.
+   * Anything else is a remark on the pin and changes nothing else.
    */
   async reply(id: string, text: string): Promise<Pin> {
     const pin = await this.mutate(id, (current) => {
-      const thread = [...current.thread, { from: "user" as const, text, at: new Date().toISOString() }];
-      if (current.status !== "needs_input") return { ...current, thread };
+      const thread = [...threadWithRoom(current), { from: "user" as const, text, at: new Date().toISOString() }];
+      if (current.thread.at(-1)?.from !== "agent") return { ...current, thread };
       const session = current.deliveredTo ?? current.deliverTo;
-      return { ...current, thread, status: "open", delivered: false, ...(session ? { deliverTo: session } : {}) };
+      // in_progress only with a session to bring it to: a queue pin in_progress is in no list by default.
+      const status = current.status === "in_progress" && session ? "in_progress" : "open";
+      return { ...current, thread, status, delivered: false, ...(session ? { deliverTo: session } : {}) };
     });
     for (const entry of this.notified.values()) entry.ids.delete(id);
     return pin;
   }
 
-  /** The user's messages since the agent's last one. Reading them counts as delivery, so the hook does not repeat them. */
+  /**
+   * The user's messages since the agent's last one. Reading them counts as delivery, so the hook does
+   * not repeat them, but only when the delivery that is pending is the answer itself: a pin the user
+   * has since sent to another session («Send til økt») is that session's to get.
+   */
   async replies(id: string): Promise<{ pin: Pin; replies: PinMessage[] }> {
     const pin = await this.get(id);
     if (!pin) throw new StoreError("not_found", `pin ${id} not found`);
-    const replies = repliesSinceAsked(pin);
-    if (!replies.length || pin.delivered) return { pin, replies };
-    return { pin: await this.mutate(id, (current) => ({ ...current, delivered: true })), replies };
+    const answerPending = (p: Pin) => !p.delivered && repliesSinceAsked(p).length > 0 && (p.deliverTo === undefined || p.deliverTo === p.deliveredTo);
+    // Read without the lock first: get_replies polls this every second, and most polls change nothing.
+    if (!answerPending(pin)) return { pin, replies: repliesSinceAsked(pin) };
+    let replies: PinMessage[] = [];
+    const updated = await this.mutate(id, (current) => {
+      replies = repliesSinceAsked(current); // under the lock: an answer that just landed is returned too
+      return answerPending(current) ? { ...current, delivered: true } : current;
+    });
+    return { pin: updated, replies };
   }
 
   /**

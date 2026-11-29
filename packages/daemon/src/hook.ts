@@ -15,7 +15,18 @@ const HookInput = z.object({
   cwd: z.string().min(1),
   session_id: z.string().uuid().optional().catch(undefined),
   hook_event_name: z.string().optional().catch(undefined),
+  stop_hook_active: z.boolean().optional().catch(undefined),
 });
+
+/**
+ * Which of our two events this is. Delivering marks pins delivered, so an event whose output
+ * nobody reads (the command copied to SubagentStop, SessionStart …) must deliver nothing.
+ * No name at all: an older Claude Code; only Stop sends `stop_hook_active`.
+ */
+function hookEvent(input: z.infer<typeof HookInput>): "prompt" | "stop" | null {
+  const name = input.hook_event_name ?? (input.stop_hook_active === undefined ? "UserPromptSubmit" : "Stop");
+  return name === "UserPromptSubmit" ? "prompt" : name === "Stop" ? "stop" : null;
+}
 
 const DAEMON_TIMEOUT_MS = 400;
 const HARD_EXIT_MS = 1500;
@@ -100,7 +111,9 @@ export async function hookOutput(stdin: string, client: DaemonClient): Promise<s
   const input = HookInput.safeParse(JSON.parse(stdin));
   if (!input.success) return "";
   const sessionId = input.data.session_id;
-  if (input.data.hook_event_name === "Stop") {
+  const event = hookEvent(input.data);
+  if (!event) return "";
+  if (event === "stop") {
     // Only pins aimed at this very session: a turn never continues for the queue (plan §7.6).
     if (!sessionId) return "";
     const settled = await Promise.allSettled(repoFamily(input.data.cwd).map((repo) => client.deliver(repo, sessionId, { sentOnly: true })));
