@@ -1,4 +1,4 @@
-// The landing page in docs/ (GitHub Pages): static, nothing from other hosts, and Pek's own tokens.
+// The landing page in docs/ (GitHub Pages): static, nothing from other hosts, and Pek's own tokens and fonts.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -12,11 +12,16 @@ describe("landing page", () => {
     for (const file of ["tokens.css", "components.css"]) {
       expect(readFileSync(join(docs, file), "utf8"), file).toBe(readFileSync(join(process.cwd(), "lib/ui", file), "utf8"));
     }
+    for (const font of ["syne.woff2", "schibsted-grotesk.woff2", "jetbrains-mono.woff2"]) {
+      expect(readFileSync(join(docs, "fonts", font)).equals(readFileSync(join(process.cwd(), "public/fonts", font))), font).toBe(true);
+    }
   });
 
-  it("runs no scripts, loads nothing from other hosts, and says so in its CSP", () => {
+  it("runs no scripts, has no inline styles, loads nothing from other hosts, and says so in its CSP", () => {
     expect(html).not.toMatch(/<script/i);
-    expect(html).toContain(`content="default-src 'none'; img-src 'self'; style-src 'self'`);
+    // style-src 'self' blocks style="" attributes: everything is in site.css.
+    expect(html).not.toMatch(/\sstyle=/i);
+    expect(html).toContain(`content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'`);
     for (const [, attr, value] of html.matchAll(/\b(src|href)="([^"]+)"/g)) {
       if (value?.startsWith("https://")) {
         expect(value, attr).toMatch(/^https:\/\/github\.com\/egeiran\/pek(\/|#|$)/);

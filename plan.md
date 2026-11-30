@@ -333,10 +333,22 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   rute-parametere og roller slippe gjennom. Ingen av dem nådde brukeren. Alle tilfellene fra gjennomgangene er tester;
   for de 51 fra den tredje sjekker testen at alle strenger, templates og navn i filen er uendret etter en eventuell skriving.
 
-### 7.8 Utseende (28.11)
-- To utseender, valgt i innstillingene (lagret under `pek:look`, adskilt fra tokenet): **Følger siden** (standard) gir lyst
-  glass på lyse sider og mørkt glass på mørke, med blå–lilla aksent; **Alltid mørkt** gir mørkt glass med cyan. Skisser
-  av fire retninger: designartefakten «Pek – visuelle retninger».
+### 7.8 Utseende (28.11, ny identitet «Sikte» 30.11)
+- **Sikte** (30.11): Pek har sin egen identitet, i familie med eivindgeiran.no. Blekk (#0C0E11) og papir (#F4F1E8), én
+  lime (#D9FF63) som signal, oransje for «venter på deg» og blå for referanser. Syne i overskrifter, Schibsted Grotesk i
+  tekst og JetBrains Mono i etiketter, på Peks egne sider (innstillinger, bibliotek, landingsside); overlayet bruker
+  systemfontene, siden det ligger på andres sider (fontene ligger i extensionen, SIL Open Font License, med lisenstekst).
+  Ingen glass og ingen gradienter: paneler er hel blekk, eller papir på lyse sider. Lime brukes bare som flate med blekk
+  på (på papir har den ingen kontrast); linjer, ringer og fokus bruker `--mark`, som er lime på blekk og blekk på papir.
+  Skissene (fem retninger, to runder) ligger i designartefakten «Pek – retninger for egen identitet».
+- **Siktet:** elementet under musen får fire hjørner (lime med blekkant, så de leses på hvit og svart side) og en lime
+  etikett; ingen ramme og ingen skimmer. Hjørnene smekker inn én gang når en pin låses, ikke når du sveiper med ⌥.
+  Et område har stiplet kant i lime og blekk. Referanser har de samme hjørnene i blått.
+- **Prikkene** er like på alle sider og i begge utseender, og skilles av mer enn farge: åpen er blekk med papirring,
+  plukket opp er lime i dobbel ring, jobber har en lime bue som går rundt, venter på deg er oransje med en ring som puster,
+  fikset er papir (nummeret står igjen, så du ser hvilken).
+- To utseender, valgt i innstillingene (lagret under `pek:look`, adskilt fra tokenet): **Følger siden** (standard) gir
+  papir på lyse sider og blekk på mørke; **Alltid mørkt** gir blekk overalt.
 - **Felles uttrykk** (30.11, [#26](https://github.com/egeiran/pek/issues/26)): alt Pek viser (overlayet, fangingen,
   biblioteket, innstillingene) bygger på `lib/ui/tokens.css` (farger per utseende, og skalaer for avstand, radius,
   skriftstørrelse, kontrollhøyde og varighet) og `lib/ui/components.css` (tastetopper, knapper med varianter og
@@ -344,12 +356,14 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   `lib/ui/sizes.ts`, og utseendet følges live overalt med `useLook()` (før leste biblioteket og fangingen det bare én
   gang). Lyst glass virker både på roten (bibliotek- og innstillingssiden) og på et panel. En test sjekker at hver
   farge og dens `-rgb` stemmer, at målene i CSS og kode er like, og at komponent-CSS-en ikke har egne fargeverdier.
-  Referanser er lilla helt gjennom: fange-popoveren bruker referansefargen som aksent.
-- **Innstillingssiden** følger utseendet: mørk med «Alltid mørkt», systemets lys/mørk-modus med «Følger siden» (svaret
-  på #26s åpne spørsmål). Status først (daemon med versjon, skjermbilder, utseende), oppsettstegene bare når noe mangler
-  (eller bak «Endre»), utseendet som to små bilder av en popover på lys og mørk side, og tastene som tastetopper i stedet
-  for «Bruk»-listen. Versjonen (0.3.0) er felles for extensionen og daemonen; er de ulike, sier siden fra.
-- **Eget ikon** for verktøylinjen og extensions-siden (`assets/icon.svg`, PNG-er tegnet med Chrome for Testing).
+  Referanser er blå helt gjennom: fange-popoveren bruker referansefargen som aksent og som `--mark`.
+- **Innstillingssiden** følger utseendet: blekk med «Alltid mørkt», systemets lys/mørk-modus med «Følger siden» (svaret
+  på #26s åpne spørsmål). Én bredde, 960 px, for begge faner, så toppen aldri flytter seg: status og taster side om side
+  på «Generelt», biblioteket på «Referanser». Status først (daemon med versjon, skjermbilder, utseende), oppsettstegene
+  bare når noe mangler (eller bak «Endre»), utseendet som to små bilder av en popover på lys og mørk side, og tastene
+  som tastetopper. Versjonen (0.3.0) er felles for extensionen og daemonen; er de ulike, sier siden fra.
+- **Eget ikon** for verktøylinjen og extensions-siden: et blekksikte på en lime rute (`assets/icon.svg`, og en enklere
+  `icon-small.svg` for 16 og 32 px; PNG-er tegnet med Chrome for Testing).
 - **Daemonen utenfor rekkevidde:** før sto feilen bare i et åpent utkast. Nå får skinnen et rødt ikon når et kall fra
   siden sier at daemonen er nede, mangler token, har feil token eller er for gammel (med ⌥, eller når siden har prikker,
   så sider der du ikke bruker Pek forblir rene). Klikk gir hva som er galt og «Prøv igjen» eller «Åpne innstillinger»;
@@ -358,17 +372,22 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
 - «Følger siden» avgjøres per panel: første bakgrunn som er minst halvveis dekkende, fra elementet panelet hører til
   og utover (`rgb`, `oklch`, `lab` …; Tailwind 4 bruker oklch). Gradienter teller (30.11, [#12](https://github.com/egeiran/pek/issues/12)):
   fargestoppene i `background-image` gir en snitt-lyshet (vektet med alfa), lagt over elementets egen farge, så
-  hero-en i playground (indigo → fiolett, ingen `background-color`) gir mørkt glass. Bilder (`url()`) kan ikke leses
+  hero-en i playground (indigo → fiolett, ingen `background-color`) gir blekk. Bilder (`url()`) kan ikke leses
   og teller ikke, og heller ikke gradienttekst (`background-clip: text`) eller et lite bilde som ikke gjentas (en
   gradient-understrek): de maler ikke boksen. Ingen dekkende bakgrunn: sidens `color-scheme`. Et temabytte på `<html>` (`class`, `style`,
   `data-theme`) leses på nytt (`lib/look.ts`, testet med Chromes egne verdier, og i e2e).
 - Mindre tekst: ikoner med `aria-label` og tooltip i stedet for knappetekst, tastene som små `kbd`-brikker.
   Skinnen til høyre (midt på kanten, unna hjørnene der sider ofte har egne widgets) viser fiksede pins og pins uten
   element.
-- Bevegelse: panelene glir inn, en åpen prikk sender ut en ring, «agenten jobber» har en bue som snurrer, «venter på deg»
-  pulserer, og elementet under musen har et lysskimmer. Alt er av med `prefers-reduced-motion`. Animasjonene ligger på
+- Bevegelse, rolig i Pek: panelene glir inn, hjørnene smekker inn når en pin låses, «jobber» har en bue som går rundt,
+  og ringen rundt «venter på deg» puster. Alt er av med `prefers-reduced-motion`. Animasjonene ligger på
   pseudo-elementer, så klikkbare bokser står stille.
-- Bare systemfonter (SF Pro og SF Mono på Mac): extensionen laster ingenting fra nettet.
+- Extensionen laster ingenting fra nettet: fontene ligger i den (`public/fonts`), og overlayet bruker systemfontene.
+- **Landingssiden** (`docs/`) har samme farger og fonter, men egen komposisjon (ikke en kopi av eivindgeiran.no): en
+  demo i heroen der du holder musa over en liten side og ser siktet, og klikker for å få popoveren og linjen Claude Code
+  får (bare CSS: `:hover`, `:focus` og `:has()`; uten hover vises den ferdige tilstanden), en scrollhistorie i tre steg,
+  hva agenten får (med et fritt foto fra Unsplash av en pekende hånd), tastene på et MacBook-tastatur, og oppsettet.
+  Ingen skript og ingen inline-stiler (CSP), deler som glir inn bare der nettleseren har scroll-tidslinjer.
 
 ### 7.9 Område og hele siden (M2, 28.11)
 - **⌥ + dra** tegner et område (stiplet, med mål). Under 6 px bevegelse er det et vanlig ⌥-klikk, så et klikk som skjelver
@@ -595,6 +614,9 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   utseende, ikoner i stedet for tegn), eget ikon, versjon 0.3.0, varsel på skinnen når daemonen er utenfor rekkevidde.
   Testet: enhetstester (tokens, utseende, varsel, meldinger, ikoner, versjon), e2e (versjon, varsel som et script ikke
   kan åpne, gradient), og før/etter-bilder med `pnpm --filter e2e shots`.
+- [x] Egen identitet, «Sikte» (30.11, §7.8): blekk, papir og lime i familie med eivindgeiran.no, hjørner i stedet for
+  ramme, prikker som skilles av form, Peks egne fonter på egne sider, ny innstillingsside med én bredde, nytt ikon og ny
+  landingsside. Testet: enhetstester (tokens, landingsside med fonter og uten inline-stiler), e2e, og før/etter-bilder.
 
 **M3 – v2 → open source**
 - [ ] «Gjør som dette» (§7.11, [#16](https://github.com/egeiran/pek/issues/16)): fang element fra *andres* sider som referanse på en pin, i en lokal bank som rydder seg selv.
@@ -603,9 +625,9 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   - [x] Valg (`pick_references` → toast → biblioteket → svar til agenten og pinen), smaksprofil (`taste`), forslag (`suggest_reference`), Referanser-fanen i innstillingene, skills (`pek install`/`uninstall`/`doctor`), filmstripe. Testet: enhetstester (daemon 241, extension 74), MCP mot bygget shim, e2e 43/43 (inkl. et ekte opptak etter verktøylinjeikonet).
   - [ ] Manuell test i en ekte økt: `/pek-inspire`, og en agent som bruker en referanse på en pin.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
-  - [x] Landingsside i `docs/` (30.11): statisk, norsk, uten skript og uten noe fra andre verter (CSP), med Peks egne
-    tokens (kopier, holdt like av en test), en levende mock av overlayet og bilder fra `shots`. Ikke lagt ut: GitHub
-    Pages slås på fra `/docs` når repoet er klart. Åpent: også på engelsk?
+  - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten skript og uten noe fra andre
+    verter (CSP), med Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet bare i CSS.
+    Ikke lagt ut: GitHub Pages slås på fra `/docs` når repoet er klart.
 - [x] Samle arbeidet på `main` og første push (28.11, [#7](https://github.com/egeiran/pek/issues/7))
 
 **Lagt bort 28.11** (lukket som «not planned», kan åpnes igjen): canvas ([#13](https://github.com/egeiran/pek/issues/13)), bakgrunnsøkt ([#14](https://github.com/egeiran/pek/issues/14)),

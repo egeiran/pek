@@ -1,0 +1,31 @@
+/*
+ * Pek's own fonts on the landing page (the same files as packages/extension/public/fonts, SIL Open Font License,
+ * licence texts in fonts/). Relative paths: the page may live under /pek/ on GitHub Pages.
+ */
+
+@font-face {
+  font-family: "Pek Syne";
+  src: url("fonts/syne.woff2") format("woff2");
+  font-weight: 400 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pek Schibsted";
+  src: url("fonts/schibsted-grotesk.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pek Mono";
+  src: url("fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+.pek-layer.pek-fonts {
+  --sans: "Pek Schibsted", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Pek Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --display: "Pek Syne", "Pek Schibsted", system-ui, sans-serif;
+}
