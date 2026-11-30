@@ -107,7 +107,7 @@ export function Options() {
       <main className="pek-page__main">
         <header className="pek-page__head">
           <img className="pek-page__logo" src="/icon/48.png" alt="" width={30} height={30} />
-          <h1>PEK</h1>
+          <h1>Pek</h1>
           <span className="pek-page__version" data-testid="version" title="Versjonen av extensionen">
             {VERSION}
           </span>

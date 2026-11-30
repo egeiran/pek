@@ -22,12 +22,14 @@ const SIZES: [number, string][] = [
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch({ executablePath: findChrome(), headless: true });
 try {
-  const page = await browser.newPage({ deviceScaleFactor: 1 });
   for (const [size, source] of SIZES) {
     const svg = readFileSync(join(ASSETS, source), "utf8");
-    await page.setViewportSize({ width: size, height: size });
+    // A fresh page per size, larger than the icon: a 128 px viewport is below Chrome's smallest window and came out
+    // tiled (30.11). The clip takes the icon from the top-left corner.
+    const page = await browser.newPage({ deviceScaleFactor: 1, viewport: { width: 512, height: 512 } });
     await page.setContent(`<style>html,body{margin:0;background:transparent}svg{display:block;width:${size}px;height:${size}px}</style>${svg}`);
     await page.screenshot({ path: join(OUT, `${size}.png`), omitBackground: true, clip: { x: 0, y: 0, width: size, height: size } });
+    await page.close();
     console.log(`  ${size}.png ← ${source}`);
   }
 } finally {

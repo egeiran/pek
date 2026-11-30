@@ -206,10 +206,10 @@ h2 {
   box-sizing: border-box;
   min-width: 30px;
   height: 30px;
-  border: 1px solid rgb(var(--paper-rgb) / 0.14);
-  border-bottom: 3px solid #0a0c0f;
+  border: 1px solid rgb(var(--paper-rgb) / 0.2);
+  border-bottom: 3px solid #3a404b;
   border-radius: 8px;
-  background: #1b1f26;
+  background: #1f242c;
   color: var(--paper);
   font: 700 14px / 1 var(--mono);
   transition: background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
@@ -519,16 +519,19 @@ span.t {
   font-size: 1.4cqw;
 }
 
-/* What shows when. At rest (and on a phone): the heading, pinned, with its popover. */
-.t.is-default::before,
-.t.is-default::after,
+/*
+ * One sight at a time: the element under the pointer; else the one you clicked; else the heading (at rest, and on
+ * a phone). Never two, and a popover only on the element that has the sight.
+ */
+.demo:not(:has(.t:focus)) .t.is-default::before,
+.demo:not(:has(.t:focus)) .t.is-default::after,
 .t:focus::before,
 .t:focus::after {
   opacity: 1;
   transform: none;
 }
 
-.t.is-default .pop,
+.demo:not(:has(.t:focus)) .t.is-default .pop,
 .t:focus .pop {
   opacity: 1;
   visibility: visible;
@@ -536,40 +539,31 @@ span.t {
   transition: opacity var(--dur), transform var(--dur) var(--ease-out), visibility 0s;
 }
 
-.cl-head {
-  display: block;
-}
-
 @media (hover: hover) {
-  /* Pointer on the page: the sight follows it; the resting pin steps back. */
-  .demo:hover .t.is-default:not(:hover):not(:focus)::before,
-  .demo:hover .t.is-default:not(:hover):not(:focus)::after {
-    opacity: 0;
-  }
-
-  .demo:hover .t.is-default:not(:focus) .pop {
-    opacity: 0;
-    visibility: hidden;
-    transform: translateY(0.8cqw);
-    transition: opacity var(--dur), transform var(--dur) var(--ease-out), visibility 0s linear var(--dur);
-  }
-
   .t:hover::before,
   .t:hover::after {
     opacity: 1;
     transform: none;
   }
+
+  /* Another element under the pointer: the pinned one and its popover step back until the pointer leaves it. */
+  .demo:has(.t:hover) .t:not(:hover)::before,
+  .demo:has(.t:hover) .t:not(:hover)::after {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+
+  .demo:has(.t:hover) .t:not(:hover) .pop {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(0.8cqw);
+    transition: opacity var(--dur), transform var(--dur) var(--ease-out), visibility 0s linear var(--dur);
+  }
 }
 
-/* Click another element: it is pinned instead, and Claude Code gets that one. */
-.demo:has(.t:focus) .t.is-default:not(:focus)::before,
-.demo:has(.t:focus) .t.is-default:not(:focus)::after {
-  opacity: 0;
-}
-
-.demo:has(.t:focus) .t.is-default:not(:focus) .pop {
-  opacity: 0;
-  visibility: hidden;
+/* Claude Code gets the pinned one: the heading at rest, or the element you clicked. */
+.cl-head {
+  display: block;
 }
 
 .demo:has(.t-nav:focus, .t-price:focus, .t-btn:focus) .cl-head {
@@ -991,20 +985,21 @@ span.t {
   font-size: 15px;
 }
 
+/* A key: its lower edge is lighter than the page, so the whole key reads (on ink, a dark edge vanished). */
 .cap {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  min-width: 32px;
-  height: 32px;
+  min-width: 34px;
+  height: 34px;
   padding: 0 9px;
-  border: 1px solid rgb(var(--paper-rgb) / 0.14);
-  border-bottom: 3px solid #0a0c0f;
+  border: 1px solid rgb(var(--paper-rgb) / 0.2);
+  border-bottom: 3px solid #3a404b;
   border-radius: 8px;
-  background: #1b1f26;
+  background: #1f242c;
   color: var(--paper);
-  font: 700 14px / 1 var(--mono);
+  font: 700 15px / 1 var(--mono);
 }
 
 .cap--opt {

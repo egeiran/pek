@@ -47,10 +47,11 @@ html {
   border-radius: 8px;
 }
 
+/* Quiet: the icon carries the brand, the name is just a label beside it. */
 .pek-page h1 {
   margin: 0;
-  font: 800 26px / 1 var(--display);
-  letter-spacing: -0.03em;
+  font: 700 17px / 1 var(--sans);
+  letter-spacing: -0.01em;
 }
 
 .pek-page__version {
