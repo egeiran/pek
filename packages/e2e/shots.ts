@@ -343,6 +343,8 @@ async function main(): Promise<void> {
       await options.screenshot({ path: join(OUT, `01-options-${scheme}.png`), fullPage: true });
       shots.push(`01-options-${scheme}`);
       console.log(`  📷 01-options-${scheme}`);
+      // A close-up of the status card (the new page only; the old one has none): for the landing page.
+      if (scheme === "light" && (await options.locator(".pek-card-box").count())) await shot(options, "01-options-status", options.locator(".pek-card-box").first(), 16);
     }
     await options.close();
   });

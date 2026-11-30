@@ -167,10 +167,12 @@
   background-size: 12px 1.5px, 12px 1.5px, 1.5px 12px, 1.5px 12px;
   background-position: 0 0, 0 100%, 0 0, 100% 0;
   /*
-   * Stepped, like classic marching ants: background-position cannot run on the compositor, so a smooth
-   * animation restyled and repainted every frame (~60/s, plan §12). Six steps per 0.6 s is ten.
+   * Stepped, like classic marching ants, and only for a few rounds: background-position cannot run on the
+   * compositor, so the endless smooth version restyled and repainted every frame while an area was open
+   * (plan §12; measured 58 ms of main thread per second in headless Chrome). It marches when the area appears,
+   * then stays a still dashed line while you write.
    */
-  animation: pek-ants 0.6s steps(6) infinite;
+  animation: pek-ants 0.6s steps(6) 4;
   pointer-events: none;
 }
 
