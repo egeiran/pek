@@ -57,4 +57,13 @@ describe("where a sent pin is", () => {
     expect(deliveryLabel(false, undefined, true)).toBe("i kø hos en økt som ikke kjører lenger");
     expect(deliveryLabel(false, undefined, false)).toBe("i kø"); // not looked up yet
   });
+
+  it("adds what the session does now, when Claude Code says (#25)", () => {
+    expect(deliveryLabel(true, "Pek #3", true, "busy")).toBe("levert til «Pek #3» · jobber");
+    expect(deliveryLabel(true, "Pek #3", true, "waiting")).toBe("levert til «Pek #3» · venter på deg");
+    expect(deliveryLabel(false, "Pek #3", true, "idle")).toBe("i kø hos «Pek #3» · ledig");
+    expect(deliveryLabel(true, undefined, true, "busy")).toBe("levert · jobber");
+    // A session that is gone has no state to report.
+    expect(deliveryLabel(false, undefined, true, undefined)).toBe("i kø hos en økt som ikke kjører lenger");
+  });
 });

@@ -43,9 +43,11 @@ export function sessionPrompt(session: SessionInfo): string | undefined {
  * The card's line about where a sent pin is: a session's name, never its id (plan §7.6). `listed`:
  * the session list was fetched, so a name that is missing means the session is gone.
  */
-export function deliveryLabel(delivered: boolean, name: string | undefined, listed: boolean): string {
-  if (name) return `${delivered ? "levert til" : "i kø hos"} «${name}»`;
-  if (delivered) return "levert";
+export function deliveryLabel(delivered: boolean, name: string | undefined, listed: boolean, status?: SessionInfo["status"]): string {
+  // #25: what the session does right now («jobber», «venter på deg», «ledig»), when Claude Code says.
+  const now = status ? ` · ${STATUS_LABEL[status]}` : "";
+  if (name) return `${delivered ? "levert til" : "i kø hos"} «${name}»${now}`;
+  if (delivered) return `levert${now}`;
   return listed ? "i kø hos en økt som ikke kjører lenger" : "i kø";
 }
 

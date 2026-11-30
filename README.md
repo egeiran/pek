@@ -107,11 +107,11 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 | Klikk et bilde under «som denne» i pin-popoveren | Legg en referanse fra banken ved pinen (raden scroller sidelengs; «alle» åpner biblioteket) |
 | Klikk **Pek-ikonet** i verktøylinjen | Biblioteket: et flytende panel over siden, på hvilken som helst side |
 
-- **Prikkene** viser status: en ring som pulserer (åpen), en bue som snurrer (agenten jobber), gul (venter på svar fra
-  deg). Fiksede pins skjules; haken på skinnen viser dem. Pins som ikke finner elementet sitt etter en endring, ligger
+- **Prikkene** viser status: en ring som pulserer (åpen), fylt med fast ring (plukket opp: en Claude-økt har fått
+  pinen), en bue som snurrer (agenten jobber), gul (venter på svar fra deg). Fiksede pins skjules; haken på skinnen viser dem. Pins som ikke finner elementet sitt etter en endring, ligger
   bak lenke-ikonet på skinnen.
 - **Kortet** på en prikk viser kommentaren, agentens notat og tråden, og har knapper for å sende pinen til en økt og
-  fjerne den. Har agenten spurt, klikker du i svarfeltet (eller «Svar» i toasten), skriver og trykker Enter.
+  fjerne den. For en sendt pin står det hvor den er og hva økten gjør nå («levert til «Pek #3» · jobber»). Har agenten spurt, klikker du i svarfeltet (eller «Svar» i toasten), skriver og trykker Enter.
 - **Biblioteket** er et flytende panel over siden (siden beholder bredden): dra det i toppen, slipp det nær en kant så
   fester det seg dit, fold det til en pille. Søk i notater, beskrivelser, tagger og sider, filtrer på tagg, merk
   «behold», slett, og se hva som utløper snart. Har du en pin under arbeid, legger et klikk på et bilde det ved pinen.

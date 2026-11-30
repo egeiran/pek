@@ -106,6 +106,8 @@ describe("pek mcp", () => {
     expect(Object.keys(byName.set_status?.inputSchema.properties ?? {})).toEqual(["id", "status", "note"]);
     expect(JSON.stringify(byName.set_status?.inputSchema)).toContain("needs_input");
     expect(byName.get_screenshot?.description).toContain("Only fetch the screenshot when");
+    // #25: progress notes while working show on the pin, but sparingly (each call may prompt the user).
+    expect(byName.set_status?.description).toMatch(/in_progress again with a note[\s\S]*once or twice at most/);
   });
 
   it("lists, reads, screenshots and updates pins for the repo it was started in", async () => {

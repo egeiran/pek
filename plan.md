@@ -165,7 +165,7 @@ limes inn én gang i extensionens innstillinger).
 | `list_pins` | `{ status?: PinStatus[] }` (default: open, needs_input) | Kort liste: id, nummer, kommentar, komponentkjede, selector, url. Én linje per pin (`summarizePin`; et område beskrives som «område 396×176 i ProductList (HomePage) – «teksten i området»», en sidepin som «hele siden»): linjeskift og kontrolltegn blir mellomrom, og lange felt kuttes, så verken en kommentar eller et komponentnavn fra siden kan lage egne linjer. |
 | `get_pin` | `{ id }` | Hele pinen (uten bilde) inkl. tråd og ev. lazy-data |
 | `get_screenshot` | `{ id }` | MCP image content (PNG) |
-| `set_status` | `{ id, status, note? }` | Oppdatert pin. `note` vises i overlayet. |
+| `set_status` | `{ id, status, note? }` | Oppdatert pin. `note` vises i overlayet. Beskrivelsen ber om `in_progress` med en kort note om hva agenten gjør på lengre oppgaver, «en eller to ganger» (#25; hvert kall kan be brukeren om lov). |
 | `ask` | `{ id, question }` | Setter status `needs_input` og legger spørsmålet i tråden; det vises på pinen i nettleseren |
 | `get_replies` | `{ id, wait_seconds? }` | Brukerens svar siden agentens siste spørsmål. `wait_seconds` (maks 45) venter på et svar som ikke har kommet ennå. Et avbrutt kall slutter å spørre (ellers tok det et svar som kom senere, og hooken leverte det aldri) |
 | `list_references` | `{ query?, tag?, limit? }` | Banken, én linje per referanse (`summarizeReference`): id, side (bare host), ditt notat, agentens beskrivelse og tagger, «utløper om N d». Aldri sidens tekst eller tittel. |
@@ -238,6 +238,19 @@ et område ble da tegnet på et fast sted på skjermen (gjennomgangen 29.11).
 
 ### 7.5 Status-oppdatering
 Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ved fokus (push med SSE er lagt bort 28.11, [#4](https://github.com/egeiran/pek/issues/4)). Prikker vises for aktive pins på samme path (open, in_progress, needs_input). `fixed` skjules (28.11): når agenten fikser en pin mens siden er åpen, kommer toasten «Pin #3 er fikset: <note>» med «Vis», og hake-knappen på skinnen til høyre viser dem til siden lastes på nytt. `verified` og `wontfix` vises aldri.
+
+**Plukket opp og øktens tilstand** (30.11, [#25](https://github.com/egeiran/pek/issues/25)): før måtte agenten selv
+kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (auto mode stoppet det i en ekte økt,
+§7.6), så det ut som ingenting skjedde. Nå:
+- En sendt pin som hooken har levert (`delivered`, status fortsatt `open`), får en fylt prikk med fast ring i stedet
+  for ringen som pulserer, og «Plukket opp» i tooltip og på kortet. Køpins merkes aldri levert (§7.6), så de forblir
+  «Åpen» til agenten setter `in_progress`. Et svar fra siden setter `delivered` tilbake til `false` (§7.10), og prikken
+  blir åpen igjen til hooken eller `get_replies` har brakt svaret.
+- Kortet til en sendt pin sier hva økten gjør nå, fra `claude agents` via `GET /sessions`: «levert til «Pek #3» ·
+  jobber» / «· venter på deg» / «· ledig». Hentes når kortet åpnes og hvert 5. sekund mens det er åpent i en synlig
+  fane, aldri ellers (`/sessions` kjører `claude agents`).
+- Agentens notat (`statusNote`) vises allerede på kortet og oppdateres med pollingen; `set_status` ber nå om en kort
+  note om hva den gjør på lengre oppgaver (§6).
 
 **Fjern** (kortet til en prikk, 28.11): setter `verified` på en fikset pin og `wontfix` på alt annet, med `PATCH /pins/:id`. Begge skjules overalt: på siden, i hooken og i `list_pins` (som standard). Filen blir liggende i `.pek/pins/`, så tallet brukes aldri om igjen, og «Angre» i toasten setter den gamle statusen tilbake. Ingen endring i dataformatet. Ekte sletting av gamle filer: se «Åpne spørsmål».
 
@@ -552,7 +565,11 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   skriving i `settings.json` er nå testet). **Ikke lukket:** tekst satt inn med `execCommand` i et felt du står i
   (§12). En lukket shadow root stopper ikke det (prøvd 29.11). Resten:
   §12, «Mindre funn».
-- [ ] Fortløpende status mens agenten jobber: prikken endrer seg når pinen plukkes opp, og kortet viser hva agenten gjør ([#25](https://github.com/egeiran/pek/issues/25))
+- [x] Fortløpende status mens agenten jobber ([#25](https://github.com/egeiran/pek/issues/25), 30.11, §7.5): prikken blir
+  «plukket opp» (fylt, fast ring) når hooken leverer en sendt pin, uten at agenten gjør noe; kortet viser hva økten gjør
+  nå («levert til «Pek #3» · jobber»); `set_status` ber om korte fremdriftsnotater. Ingen endring i dataformatet
+  (`delivered` fantes). Testet: enhetstester (status, velger, MCP-beskrivelsen) og e2e (prikken etter hooken, øktens
+  tilstand fra en falsk `claude agents`). PostToolUse-hook valgt bort (§12).
 - [ ] Felles uttrykk for Peks egne sider: innstillingssiden, ikon og nye paneler får overlayets tokens og komponenter (§7.8) ([#26](https://github.com/egeiran/pek/issues/26))
 
 **M3 – v2 → open source**
@@ -572,7 +589,8 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 
 - Fiks det pinen ber om; ikke refaktorer rundt.
 - Spør (`ask`) **bare** ved reell tvetydighet, eller når brukeren eksplisitt har bedt om det i chatten.
-- Sett `in_progress` når du starter, `fixed` med en kort `note` når du er ferdig.
+- Sett `in_progress` når du starter, `fixed` med en kort `note` når du er ferdig. På en lengre oppgave: gjerne
+  `in_progress` igjen med en note om hva du gjør, en eller to ganger (brukeren ser den på pinen, #25).
 - Verifiser visuelt når du har browser-verktøy tilgjengelig; ellers si at det ikke er verifisert.
 
 ## 12. Åpne spørsmål
@@ -622,6 +640,11 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - ~~**«Følger siden»** ser bare på `background-color`~~: gradienter teller fra 30.11 (§7.8). Bilder (`url()`) gjør det
   fortsatt ikke; et panel over et mørkt foto uten mørk gradient over kan få lyst glass. ([#12](https://github.com/egeiran/pek/issues/12))
 - ~~**Spør agenten av seg selv** med `ask` når en pin er tvetydig?~~ Testet bare når den ble bedt om det. Lagt bort 28.11. ([#21](https://github.com/egeiran/pek/issues/21))
+- **`PostToolUse`-hook for fremdrift** ([#25](https://github.com/egeiran/pek/issues/25)) ble valgt bort 30.11: den kjører
+  etter *hvert* verktøykall i *hver* økt på maskinen (user scope), med ca. 60 ms Node-oppstart hver gang (målt:
+  `pek hook` 58–60 ms median), krever en tredje hendelse i install/uninstall/doctor, og det nyttige innholdet (filstier)
+  ville havnet i pin-filene og i overlayets åpne shadow root (§12, #22). «Plukket opp», øktens tilstand og agentens
+  notater dekker «skjer det noe?». Billig variant hvis det trengs: matcher `Edit|Write`, holdt i daemonens minne.
 - **Claude Code lar ikke en agent starte arbeid fra en hook** uten brukerens ja (auto mode stoppet det i en ekte økt
   28.11). Stop-hooken ber derfor agenten spørre (§7.6). Gjelder trolig også kanaler.
 - **Svaret går til økten som sist hadde pinen, ikke den som spurte** (gjennomgangen 29.11): MCP-shimen vet ikke hvilken

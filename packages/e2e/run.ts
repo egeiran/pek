@@ -656,6 +656,20 @@ async function main(): Promise<void> {
       assert(script.includes(part), `command file lacks ${part}:\n${script}`);
     }
     assert(runHook(pin3.deliverTo).includes("#3 «lenken skal være fet»"), "the new session's hook delivers pin #3");
+    // #25: the dot shows at once that a session has the pin, before the agent says anything.
+    await waitFor("dot #3 picked up", async () => (await dot(page, 3).getAttribute("data-delivered")) === "true", 6000);
+    assert((await dot(page, 3).getAttribute("title"))?.endsWith("– Plukket opp"), `dot title: ${await dot(page, 3).getAttribute("title")}`);
+    // And the card says what that session does now, from `claude agents` (here: it works).
+    const agents = readFileSync(join(stubs, "agents.json"), "utf8");
+    const listed = JSON.parse(agents) as unknown[];
+    writeFileSync(join(stubs, "agents.json"), JSON.stringify([...listed, { sessionId: pin3.deliverTo, cwd: repo, kind: "interactive", name: "Pek #3", status: "busy", startedAt: Date.now() }]));
+    await page.waitForTimeout(2100); // past the daemon's 2 s cache of `claude agents`
+    await dot(page, 3).click();
+    await waitFor("session state on the card", async () => (await page.locator("pek-overlay .pek-card__meta").textContent()) === "levert til «Pek #3» · jobber", 8000);
+    assertEqual(await page.locator("pek-overlay .pek-card .pek-state").textContent(), "Plukket opp", "the card's chip");
+    writeFileSync(join(stubs, "agents.json"), agents);
+    await dot(page, 3).click();
+    await waitFor("card closed", async () => (await page.locator("pek-overlay .pek-card").count()) === 0);
   });
 
   await step("a held ⌘↵ does not confirm the picker, and a page script cannot drive it", async () => {
@@ -769,7 +783,8 @@ async function main(): Promise<void> {
     assertEqual(runHook(before.deliverTo, "Stop"), "", "once");
     const replies = (await mcp.callTool({ name: "get_replies", arguments: { id: before.id } })) as { content: { text?: string }[] };
     assertEqual(replies.content[0]?.text, "Brukeren svarte på #3: «Bold, ikke større»", "get_replies");
-    assertEqual(await page.locator("pek-overlay .pek-card__meta").textContent(), "i kø hos «Pek #3»", "the card names the session, not its id");
+    // The card names the session, not its id. get_replies delivered the answer, so the next poll says «levert».
+    await waitFor("the card names the session", async () => (await page.locator("pek-overlay .pek-card__meta").textContent())?.startsWith("levert til «Pek #3»"), 6000);
     await page.screenshot({ path: join(shotsDir, "8-thread.png") });
   });
 

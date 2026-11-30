@@ -334,6 +334,17 @@
   pointer-events: none;
 }
 
+/* picked up (#25): the hook handed it to a session; the agent has not said it works on it yet. A steady,
+   filled ring, no ping: it is taken, not waiting for someone to take it. */
+.pek-dot[data-status="open"][data-delivered] {
+  background: color-mix(in srgb, var(--c) 22%, var(--panel-solid));
+  box-shadow: 0 0 0 2px var(--c), 0 0 16px rgb(var(--c-rgb) / 0.45), 0 2px 6px rgb(0 0 0 / 0.35);
+}
+
+.pek-dot[data-status="open"][data-delivered]::before {
+  display: none;
+}
+
 /* in progress: an arc that spins */
 .pek-dot[data-status="in_progress"] {
   box-shadow: 0 0 0 1.5px rgb(var(--c-rgb) / 0.25), 0 0 16px rgb(var(--c-rgb) / 0.45), 0 2px 6px rgb(0 0 0 / 0.35);

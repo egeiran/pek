@@ -9,6 +9,20 @@ export const STATUS_LABEL: Record<PinStatus, string> = {
   wontfix: "Avvist",
 };
 
+/**
+ * #25: the hook has handed the pin to a Claude session (it is in a prompt there), but the agent has not said it
+ * works on it yet. Only sent pins are ever delivered; a queue pin is just mentioned (plan §7.6). An answer from the
+ * page puts the pin back in play, undelivered, until the hook or get_replies brings it.
+ */
+export function pickedUp(pin: Pick<Pin, "status" | "delivered">): boolean {
+  return pin.status === "open" && pin.delivered;
+}
+
+/** The pin's state in words, for the dot's tooltip, the card's chip and the lists on the rail. */
+export function pinStateLabel(pin: Pick<Pin, "status" | "delivered">): string {
+  return pickedUp(pin) ? "Plukket opp" : STATUS_LABEL[pin.status];
+}
+
 /** Statuses that keep the page polling (plan §7.5). */
 export const ACTIVE_STATUSES: readonly PinStatus[] = ["open", "in_progress", "needs_input"];
 

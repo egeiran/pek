@@ -204,6 +204,8 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
       description:
         "Update a pin's status; the user sees it as the colour of the dot in the browser. " +
         "Set in_progress when you start on a pin and fixed with a short note when done. " +
+        "On a longer task you may set in_progress again with a note on what you are doing (e.g. «editing gap in ProductList»), " +
+        "once or twice at most: the user sees it on the pin. " +
         "Fix what the pin asks for and nothing more. Use verified only after checking it visually; " +
         "wontfix (with a note) if the pin should not be done.",
       inputSchema: {

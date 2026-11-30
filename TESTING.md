@@ -65,7 +65,9 @@ registrert» til du har gjort det. Start deretter nye Claude-økter.
       «forslag»: øktens tittel, det du sist skrev der i kursiv, og «terminal · ledig · aktiv nå · <navn>» eller lignende.
       Nederst står «Ny økt i Terminal». Har du to økter i repoet: ser du hvilken som er hvilken?
 - [ ] Trykk **Enter**. Toasten sier «sendt til «…». Skriv noe der» (eller «står i kø hos «…»» hvis økten jobber).
-      Kortet på prikken sier «i kø hos «…»» til agenten har fått den, så «levert til «…»» (navnet på økten, aldri id-en).
+      Kortet på prikken sier «i kø hos «…»» til agenten har fått den, så «levert til «…»» (navnet på økten, aldri id-en),
+      og hva økten gjør nå («· jobber», «· venter på deg», «· ledig»). Når hooken har levert pinen, blir prikken fylt med
+      fast ring («Plukket opp» i tooltip og på kortet), før agenten har sagt noe selv.
 - [ ] Skriv f.eks. «fiks den» i økten. Agenten har pinen fra hooken («Brukeren sendte 1 pin til denne økten»), fikser
       den, og prikken blir grønn.
 - [ ] ⌥-klikk noe annet, ⌘ + Enter, **↓** til «Ny økt i Terminal», **Tab** til «redigerer fritt», og **Enter**. Et nytt

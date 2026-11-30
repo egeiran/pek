@@ -17,13 +17,14 @@ import { requestChainEntries } from "@/lib/probe-client";
 import { reanchor } from "@/lib/reanchor";
 import { selectorFor } from "@/lib/selector";
 import { send } from "@/lib/send";
-import { ACTIVE_STATUSES, askToast, fixedToast, newlyAsking, newlyFixed, removedStatus, shownOnPage, STATUS_LABEL } from "@/lib/status";
+import { ACTIVE_STATUSES, askToast, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
 import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
 import { CheckIcon, CloseIcon, Kbd, LibraryIcon, PageIcon, PagePlusIcon, PenIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "./icons";
 
 const POLL_MS = 2000;
 /** How often a dev page asks whether an agent wants you to pick references. */
 const PICK_POLL_MS = 3000;
+const SESSION_POLL_MS = 5000; // what the session of an open, sent pin's card does (#25)
 const POPOVER_WIDTH = 320;
 const POPOVER_HEIGHT = 150;
 /** One row of «som denne» thumbnails with their captions (refs.css). */
@@ -201,10 +202,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const pendingEdits = useRef(new Map<string, { from: string; to: string }>());
   /** Who a pin was sent to from this tab, by pin id: the card says «i kø hos «Pek #3»» instead of an id. */
   const [sentTo, setSentTo] = useState<Record<string, string>>({});
-  /** The repo's running sessions by id → name, fetched when a card for a sent pin opens. */
-  const [sessionNames, setSessionNames] = useState<{ at: number; names: Record<string, string> } | null>(null);
-  const sessionNamesRef = useRef(sessionNames);
-  sessionNamesRef.current = sessionNames;
+  /** The sessions a sent pin's card talks about: their names (never ids) and what they do now (#25). */
+  const [sessionInfo, setSessionInfo] = useState<{ at: number; byId: Record<string, { title: string; status?: SessionInfo["status"] }> } | null>(null);
   /** Fixed pins are hidden until the user asks to see them (plan §7.5). */
   const [showFixed, setShowFixed] = useState(false);
   const pinsRef = useRef(pins);
@@ -1034,15 +1033,25 @@ export function Overlay({ host }: { host: HTMLElement }) {
     if (draft.mode === "edit") textareaRef.current?.select(); // type to replace, arrows to adjust
   }, [draft?.el, draft?.saving, draft?.mode]);
 
-  // A sent pin's card names the session (not its id): look the names up when such a card opens.
+  // A sent pin's card names the session (not its id) and says what it does now: «levert til «Pek #3» · jobber»
+  // (#25). Looked up when such a card opens, and every 5 s while it stays open in a visible tab. Only then:
+  // /sessions runs `claude agents`, so every tab polling it all the time would cost.
   useEffect(() => {
     const pin = openPin ? pinsRef.current.find((p) => p.id === openPin) : undefined;
     if (!pin?.deliverTo) return;
-    const cached = sessionNamesRef.current;
-    if (cached && Date.now() - cached.at < 10_000) return;
-    void send("listSessions", { repo: pin.repo }).then((result) => {
-      if (result.ok) setSessionNames({ at: Date.now(), names: Object.fromEntries(result.data.map((s) => [s.sessionId, sessionTitle(s)])) });
-    });
+    let alive = true;
+    const look = () => {
+      if (document.visibilityState !== "visible") return;
+      void send("listSessions", { repo: pin.repo }).then((result) => {
+        if (alive && result.ok) setSessionInfo({ at: Date.now(), byId: Object.fromEntries(result.data.map((s) => [s.sessionId, { title: sessionTitle(s), status: s.status }])) });
+      });
+    };
+    look();
+    const timer = setInterval(look, SESSION_POLL_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   }, [openPin]);
 
   // Rendered: the fields show what was taken, so nothing is pending any more.
@@ -1231,9 +1240,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
           type="button"
           className="pek-dot"
           data-status={pin.status}
+          data-delivered={pickedUp(pin) || undefined}
           data-pin-id={pin.id}
           data-surface={surfaceOf(el)}
-          title={`#${pin.number} ${pin.comment} – ${STATUS_LABEL[pin.status]}`}
+          title={`#${pin.number} ${pin.comment} – ${pinStateLabel(pin)}`}
           style={dotPosition(rect, { width: document.documentElement.clientWidth || innerWidth, height: innerHeight })}
           tabIndex={-1}
           onClick={(event) => {
@@ -1258,8 +1268,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
         >
           <div className="pek-card__head">
             <span className="pek-card__num">#{openPinData.number}</span>
-            <span className="pek-state" data-status={openPinData.status}>
-              {STATUS_LABEL[openPinData.status]}
+            <span className="pek-state" data-status={openPinData.status} data-delivered={pickedUp(openPinData) || undefined}>
+              {pinStateLabel(openPinData)}
             </span>
             <button type="button" className="pek-close" aria-label="Lukk" tabIndex={-1} onClick={() => setOpenPin(null)}>
               <CloseIcon />
@@ -1304,7 +1314,12 @@ export function Overlay({ host }: { host: HTMLElement }) {
             </button>
             {openPinData.deliverTo && (
               <span className="pek-card__meta">
-                {deliveryLabel(openPinData.delivered, sentTo[openPinData.id] ?? sessionNames?.names[openPinData.deliverTo], !!sessionNames)}
+                {deliveryLabel(
+                  openPinData.delivered,
+                  sentTo[openPinData.id] ?? sessionInfo?.byId[openPinData.deliverTo]?.title,
+                  !!sessionInfo,
+                  sessionInfo?.byId[openPinData.deliverTo]?.status,
+                )}
               </span>
             )}
           </div>
@@ -1406,8 +1421,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
               )}
               {thread(pin)}
               <div className="pek-card__actions">
-                <span className="pek-state" data-status={pin.status}>
-                  {STATUS_LABEL[pin.status]}
+                <span className="pek-state" data-status={pin.status} data-delivered={pickedUp(pin) || undefined}>
+                  {pinStateLabel(pin)}
                 </span>
                 <span style={{ marginLeft: "auto" }} />
                 {ACTIVE_STATUSES.includes(pin.status) && (
