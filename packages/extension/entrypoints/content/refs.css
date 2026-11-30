@@ -1,41 +1,39 @@
 /* «Gjør som dette» (plan §7.11): the capture UI (RefCapture) and references on a pin draft. */
 
 /*
- * A reference is purple through and through (#26): the capture's popover and pill take the references' hue as
- * their accent, so focus rings, keycaps and buttons match the badge. Specific enough to win over the light glass.
+ * A reference is blue through and through (#26): the capture's popover and pill take the references' hue as
+ * their accent and their mark, so focus rings, keycaps and buttons match the badge. Specific enough to win over
+ * the paper surface. Blue reads on ink and on paper, so the mark stays blue on both.
  */
 .pek-layer[data-theme] :is(.pek-ref-popover, .pek-ref-armed)[data-surface],
 .pek-layer[data-theme][data-where] .pek-toast[data-surface] {
   --accent: var(--ref);
-  --accent-2: var(--ref);
   --accent-rgb: var(--ref-rgb);
-  --accent-2-rgb: var(--ref-rgb);
+  --accent-hover: var(--ref);
+  --accent-edge: transparent;
   --accent-text: var(--ref-text);
   --on-accent: var(--on-ref);
+  --mark: var(--ref);
+  --mark-rgb: var(--ref-rgb);
 }
 
-.pek-outline--ref {
-  border-radius: var(--radius-xs);
-  background: rgb(var(--ref-rgb) / 0.06);
-  box-shadow: 0 0 0 1.5px rgb(var(--ref-rgb) / 0.95), 0 0 0 5px rgb(var(--ref-rgb) / 0.14), 0 0 16px rgb(var(--ref-rgb) / 0.28);
+/* The same sight as a pin, in the references' blue (two classes: style.css comes after this file). */
+.pek-outline.pek-outline--ref {
+  --corner: var(--ref);
 }
 
-.pek-outline--ref::after {
-  background: linear-gradient(100deg, transparent, rgb(var(--ref-rgb) / 0.22), transparent);
+.pek-outline.pek-outline--ref.pek-outline--active {
+  background-color: rgb(var(--ref-rgb) / 0.08);
 }
 
-.pek-label--ref {
-  border-color: rgb(var(--ref-rgb) / 0.4);
-  color: var(--ref-text);
+.pek-label.pek-label--ref {
+  background: var(--ref);
+  color: var(--on-ref);
 }
 
-.pek-area--ref {
-  background-color: rgb(var(--ref-rgb) / 0.07);
-  background-image:
-    linear-gradient(90deg, var(--ref) 50%, transparent 50%),
-    linear-gradient(90deg, var(--ref) 50%, transparent 50%),
-    linear-gradient(0deg, var(--ref) 50%, transparent 50%),
-    linear-gradient(0deg, var(--ref) 50%, transparent 50%);
+.pek-area.pek-area--ref {
+  --dash: var(--ref);
+  background-color: rgb(var(--ref-rgb) / 0.06);
 }
 
 .pek-ref-badge {
@@ -101,9 +99,7 @@
   border-radius: var(--radius-pill);
   color: var(--text);
   background: var(--panel);
-  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5);
-  backdrop-filter: blur(var(--blur)) saturate(1.5);
-  border: 1px solid rgb(var(--ref-rgb) / 0.4);
+  border: 1px solid rgb(var(--ref-rgb) / 0.45);
   box-shadow: inset 0 1px 0 var(--hi), var(--shadow);
   font: 500 var(--fs-md)/1 var(--sans);
   pointer-events: none;
@@ -287,7 +283,7 @@
   height: 17px;
   border-radius: var(--radius-pill);
   font: 700 var(--fs-md)/1 var(--sans);
-  color: var(--on-accent);
+  color: var(--on-ref);
   background: var(--ref);
   box-shadow: 0 1px 4px rgb(var(--shadow-rgb) / 0.3);
   opacity: 0;
@@ -333,9 +329,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pek-outline--ref::after {
-    animation: none;
-  }
   .pek-ref-chip__frame,
   .pek-ref-chip__mark {
     transition: none;

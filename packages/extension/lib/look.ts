@@ -1,5 +1,4 @@
-// Pek's look (plan §7.8): «auto» follows the page, light or dark glass per panel with a blue–violet
-// accent; «dark» is always dark glass with cyan. Stored apart from the token, which only background reads.
+// Pek's look (plan §7.8, «Sikte»): «auto» follows the page, paper or ink per panel; «dark» is always ink. Stored apart from the token, which only background reads.
 
 export type Theme = "auto" | "dark";
 export type Surface = "light" | "dark";
@@ -125,7 +124,7 @@ export function surfaceFor(backgrounds: readonly (string | Background)[], prefer
 }
 
 /**
- * Whether an element's background image paints its box, so it can decide the glass. Not for gradient *text*
+ * Whether an element's background image paints its box, so it can decide the surface. Not for gradient *text*
  * (`background-clip: text`, Tailwind's bg-clip-text: the gradient is only in the letters) or a small, unrepeated
  * image (a gradient underline, an icon): those leave the box to what is behind it. Only the first layer is read.
  */

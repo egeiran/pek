@@ -21,7 +21,7 @@ export function useLook(): Theme {
 }
 
 /**
- * The glass for Pek's own pages (settings, the library in settings mode), which have no page behind them:
+ * The surface for Pek's own pages (settings, the library in settings mode), which have no page behind them:
  * «Alltid mørkt» is dark; «Følger siden» follows the system's light or dark mode, live.
  */
 export function usePageSurface(theme: Theme): Surface {

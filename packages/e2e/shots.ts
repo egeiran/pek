@@ -80,7 +80,7 @@ const p95 = (values: number[]) => {
 /** A screenshot of the page, or of a box around `around` (with margin), at 2×. Never fails the run. */
 async function shot(page: Page, name: string, around?: Locator | Locator[], margin = 24): Promise<void> {
   try {
-    // Past the panels' entrance animation (≤ 220 ms): mid-fade, glass looks see-through.
+    // Past the panels' entrance animation (≤ 220 ms): mid-fade, a panel looks see-through.
     await page.waitForTimeout(450);
     const path = join(OUT, `${name}.png`);
     if (!around) {

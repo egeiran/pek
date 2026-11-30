@@ -1125,7 +1125,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
     else loose.push(pin);
   }
 
-  // «auto» look: light or dark glass after what is behind each piece (cached per DOM version).
+  // «auto» look: paper or ink after what is behind each piece (cached per DOM version).
   if (surfaceCache.current.version !== domVersion) surfaceCache.current = { version: domVersion, map: new WeakMap() };
   const surfaceOf = (el: Element | null | undefined): Surface => {
     if (theme !== "auto" || !el) return "dark";

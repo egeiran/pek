@@ -1,9 +1,9 @@
 /*
- * Pek's overlay (plan §7.8). Everything is fixed to the viewport and click-through, except the bits
- * you interact with. Two looks, all colours in variables: «auto» follows the page (light or dark
- * glass per panel, blue–violet accent) and «dark» is always dark glass with cyan.
- * System fonts only: the extension loads nothing from the network. The tokens live in lib/ui/tokens.css,
- * the shared keycaps, buttons, chips and fields in lib/ui/components.css.
+ * Pek's overlay (plan §7.8, «Sikte»). Everything is fixed to the viewport and click-through, except the bits
+ * you interact with. Panels are solid ink, or paper on a light page with «Følger siden»; no glass. What sits
+ * straight on the page (corners, label, dots, an area) carries its own contrast: ink and lime or paper together,
+ * so it reads on any page. System fonts: the overlay lives on other people's pages and loads nothing.
+ * The tokens live in lib/ui/tokens.css, the shared keycaps, buttons, chips and fields in lib/ui/components.css.
  */
 
 @import "../../lib/ui/tokens.css";
@@ -32,30 +32,14 @@
   box-sizing: border-box;
   color: var(--text);
   background: var(--panel);
-  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5);
-  backdrop-filter: blur(var(--blur)) saturate(1.5);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: inset 0 1px 0 var(--hi), var(--shadow);
   pointer-events: auto;
 }
 
-/* «auto»: a thin blue–violet edge on every panel. */
-.pek-layer[data-theme="auto"] :is(.pek-popover, .pek-card, .pek-inline, .pek-loose__list, .pek-rail)::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  padding: 1px;
-  border-radius: inherit;
-  background: linear-gradient(135deg, rgb(var(--accent-rgb) / 0.6), transparent 40%, transparent 62%, rgb(var(--accent-2-rgb) / 0.5));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
-}
-
 .pek-enter {
-  animation: pek-enter var(--dur) cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: pek-enter var(--dur) var(--ease-out) both;
 }
 
 .pek-keys {
@@ -96,56 +80,60 @@
   cursor: pointer;
 }
 
-/* ---------- hover and the element being pinned ---------- */
+/* ---------- the aim: hover and the element being pinned ---------- */
 
+/*
+ * Four corners around the element, lime on an ink edge so they read on white and on black. Drawn as background
+ * layers (no extra nodes, nothing to animate per frame), 4 px outside the element: content-box plus padding,
+ * pulled back by the margin. The outline is remounted per element, so it never animates on hover; only a pin
+ * that locks («--active») snaps in once.
+ */
 .pek-outline {
+  --corner: var(--lime);
+  --corner-edge: var(--ink);
+  --arm: 14px;
   position: fixed;
-  box-sizing: border-box;
-  overflow: hidden;
-  border-radius: var(--radius-xs);
-  background: rgb(var(--accent-rgb) / 0.05);
-  box-shadow: 0 0 0 1.5px rgb(var(--accent-rgb) / 0.95), 0 0 0 5px rgb(var(--accent-rgb) / 0.14), 0 0 16px rgb(var(--accent-rgb) / 0.28);
+  box-sizing: content-box;
+  margin: -4px 0 0 -4px;
+  padding: 4px;
+  background:
+    linear-gradient(var(--corner) 0 0) left 1px top 1px / var(--arm) 2px no-repeat,
+    linear-gradient(var(--corner) 0 0) left 1px top 1px / 2px var(--arm) no-repeat,
+    linear-gradient(var(--corner) 0 0) right 1px top 1px / var(--arm) 2px no-repeat,
+    linear-gradient(var(--corner) 0 0) right 1px top 1px / 2px var(--arm) no-repeat,
+    linear-gradient(var(--corner) 0 0) left 1px bottom 1px / var(--arm) 2px no-repeat,
+    linear-gradient(var(--corner) 0 0) left 1px bottom 1px / 2px var(--arm) no-repeat,
+    linear-gradient(var(--corner) 0 0) right 1px bottom 1px / var(--arm) 2px no-repeat,
+    linear-gradient(var(--corner) 0 0) right 1px bottom 1px / 2px var(--arm) no-repeat,
+    linear-gradient(var(--corner-edge) 0 0) left top / calc(var(--arm) + 2px) 4px no-repeat,
+    linear-gradient(var(--corner-edge) 0 0) left top / 4px calc(var(--arm) + 2px) no-repeat,
+    linear-gradient(var(--corner-edge) 0 0) right top / calc(var(--arm) + 2px) 4px no-repeat,
+    linear-gradient(var(--corner-edge) 0 0) right top / 4px calc(var(--arm) + 2px) no-repeat,
+    linear-gradient(var(--corner-edge) 0 0) left bottom / calc(var(--arm) + 2px) 4px no-repeat,
+    linear-gradient(var(--corner-edge) 0 0) left bottom / 4px calc(var(--arm) + 2px) no-repeat,
+    linear-gradient(var(--corner-edge) 0 0) right bottom / calc(var(--arm) + 2px) 4px no-repeat,
+    linear-gradient(var(--corner-edge) 0 0) right bottom / 4px calc(var(--arm) + 2px) no-repeat;
   pointer-events: none;
 }
 
-/*
- * The shimmer: a band moved with transform (the compositor does it, no repaint per frame), and
- * only once the pointer has rested on an element for a moment. The outline is remounted per
- * element, so sweeping across the page with ⌥ held never starts it.
- */
-.pek-outline::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 40%;
-  background: linear-gradient(100deg, transparent, rgb(var(--accent-rgb) / 0.22), transparent);
-  transform: translateX(-120%);
-  animation: pek-sweep 2.4s ease-in-out 1.2s infinite;
-  will-change: transform;
-}
-
 .pek-outline--active {
-  background: rgb(var(--accent-rgb) / 0.08);
-}
-
-.pek-outline--active::after {
-  display: none;
+  background-color: rgb(var(--lime-rgb) / 0.08);
+  animation: pek-lock var(--dur) var(--ease-out) both;
 }
 
 .pek-label {
   position: fixed;
   box-sizing: border-box;
   max-width: 70vw;
-  height: 22px;
+  height: 20px;
   overflow: hidden;
-  padding: 0 8px;
-  border: 1px solid rgb(var(--accent-rgb) / 0.32);
-  border-radius: var(--radius-sm);
-  background: var(--panel-solid); /* no backdrop blur: it follows the pointer, so it would recomposite constantly */
-  color: var(--accent-text);
-  font: 500 var(--fs-sm)/20px var(--mono);
+  padding: 0 7px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-xs);
+  background: var(--lime); /* no backdrop blur: it follows the pointer, so it would recomposite constantly */
+  color: var(--ink);
+  font: 700 var(--fs-xs)/18px var(--mono);
+  letter-spacing: 0.04em;
   white-space: nowrap;
   text-overflow: ellipsis;
   pointer-events: none;
@@ -153,18 +141,19 @@
 
 /* ---------- ⌥ + drag and «hele siden» (plan §7.9) ---------- */
 
+/* Lime and ink dashes: reads on any page, like the corners. */
 .pek-area {
+  --dash: var(--lime);
   position: fixed;
   box-sizing: border-box;
-  border-radius: var(--radius-xs);
-  background-color: rgb(var(--accent-rgb) / 0.07);
+  background-color: rgb(var(--lime-rgb) / 0.06);
   background-image:
-    linear-gradient(90deg, var(--accent) 50%, transparent 50%),
-    linear-gradient(90deg, var(--accent) 50%, transparent 50%),
-    linear-gradient(0deg, var(--accent) 50%, transparent 50%),
-    linear-gradient(0deg, var(--accent) 50%, transparent 50%);
+    linear-gradient(90deg, var(--dash) 50%, var(--ink) 50%),
+    linear-gradient(90deg, var(--dash) 50%, var(--ink) 50%),
+    linear-gradient(0deg, var(--dash) 50%, var(--ink) 50%),
+    linear-gradient(0deg, var(--dash) 50%, var(--ink) 50%);
   background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
-  background-size: 12px 1.5px, 12px 1.5px, 1.5px 12px, 1.5px 12px;
+  background-size: 12px 2px, 12px 2px, 2px 12px, 2px 12px;
   background-position: 0 0, 0 100%, 0 0, 100% 0;
   /*
    * Stepped, like classic marching ants, and only for a few rounds: background-position cannot run on the
@@ -178,39 +167,40 @@
 
 .pek-area--pin {
   background-color: transparent;
-  opacity: 0.8;
+  opacity: 0.85;
 }
 
 .pek-area__size {
   position: absolute;
   right: 0;
-  bottom: -28px;
-  height: 22px;
-  padding: 0 8px;
-  border: 1px solid rgb(var(--accent-rgb) / 0.32);
-  border-radius: var(--radius-sm);
-  background: var(--panel-solid);
-  color: var(--accent-text);
-  font: 500 var(--fs-sm)/20px var(--mono);
+  bottom: -26px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-xs);
+  background: var(--lime);
+  color: var(--ink);
+  font: 700 var(--fs-xs)/18px var(--mono);
   white-space: nowrap;
 }
 
 .pek-outline--page {
   inset: 3px;
-  border-radius: var(--radius-md);
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px rgb(var(--accent-rgb) / 0.8), inset 0 0 40px rgb(var(--accent-rgb) / 0.18);
-}
-
-.pek-outline--page::after {
-  display: none;
+  margin: 0;
+  padding: 0;
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--lime), inset 0 0 0 3px var(--ink);
 }
 
 /* ---------- dots ---------- */
 
+/*
+ * The same on every page and in both looks: ink with a paper ring. Told apart by more than colour:
+ * open is ink, picked up is lime in a double ring, working has an arc, waiting for you is orange, fixed is paper.
+ */
 .pek-dot {
-  --c: var(--accent);
-  --c-rgb: var(--accent-rgb);
+  --c: var(--lime);
+  --c-rgb: var(--lime-rgb);
   position: fixed;
   box-sizing: border-box;
   width: 22px;
@@ -218,10 +208,10 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--panel-solid);
-  box-shadow: 0 0 0 1.5px var(--c), 0 0 16px rgb(var(--c-rgb) / 0.5), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
-  color: var(--text);
-  font: 600 var(--fs-xs)/22px var(--mono);
+  background: var(--ink);
+  box-shadow: 0 0 0 1.5px rgb(var(--paper-rgb) / 0.9), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
+  color: var(--paper);
+  font: 700 var(--fs-xs)/22px var(--sans);
   text-align: center;
   cursor: pointer;
   pointer-events: auto;
@@ -232,47 +222,16 @@
   transform: scale(1.12);
 }
 
-.pek-dot[data-status="needs_input"] {
-  --c: var(--warn);
-  --c-rgb: var(--warn-rgb);
-}
-
-.pek-dot[data-status="fixed"],
-.pek-dot[data-status="verified"] {
-  --c: var(--ok);
-  --c-rgb: var(--ok-rgb);
-}
-
-.pek-dot[data-status="wontfix"] {
-  --c: var(--muted);
-}
-
-/* open: a ring that pings outwards */
-.pek-dot[data-status="open"]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1.5px var(--c);
-  animation: pek-ping 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
-  pointer-events: none;
-}
-
-/* picked up (#25): the hook handed it to a session; the agent has not said it works on it yet. A steady,
-   filled ring, no ping: it is taken, not waiting for someone to take it. */
+/* picked up (#25): the hook handed it to a session; the agent has not said it works on it yet. Locked in the sight. */
 .pek-dot[data-status="open"][data-delivered] {
-  background: color-mix(in srgb, var(--c) 22%, var(--panel-solid));
-  /* A double ring: still apart from «Åpen» when motion is off (no ping to tell them by). */
-  box-shadow: 0 0 0 2px var(--c), 0 0 0 4px var(--panel-solid), 0 0 0 5.5px rgb(var(--c-rgb) / 0.55), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
+  background: var(--lime);
+  box-shadow: 0 0 0 2px var(--ink), 0 0 0 3.5px var(--lime), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
+  color: var(--ink);
 }
 
-.pek-dot[data-status="open"][data-delivered]::before {
-  display: none;
-}
-
-/* in progress: an arc that spins */
+/* in progress: a lime arc that turns */
 .pek-dot[data-status="in_progress"] {
-  box-shadow: 0 0 0 1.5px rgb(var(--c-rgb) / 0.25), 0 0 16px rgb(var(--c-rgb) / 0.45), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
+  box-shadow: 0 0 0 1.5px rgb(var(--paper-rgb) / 0.3), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
 }
 
 .pek-dot[data-status="in_progress"]::before {
@@ -280,22 +239,45 @@
   position: absolute;
   inset: -2px;
   border-radius: 50%;
-  background: conic-gradient(from 0deg, transparent 0 62%, var(--c) 100%);
+  background: conic-gradient(from 0deg, transparent 0 55%, var(--c) 100%);
   -webkit-mask: radial-gradient(circle, transparent 11.5px, #000 12px);
   mask: radial-gradient(circle, transparent 11.5px, #000 12px);
-  animation: pek-spin 1s linear infinite;
+  animation: pek-spin 1.1s linear infinite;
   pointer-events: none;
 }
 
-/* needs input: a glow that breathes */
+/* needs input: orange, and a ring that breathes */
+.pek-dot[data-status="needs_input"] {
+  --c: var(--orange);
+  --c-rgb: var(--orange-rgb);
+  background: var(--orange);
+  box-shadow: 0 0 0 1.5px var(--ink), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
+  color: var(--ink);
+}
+
 .pek-dot[data-status="needs_input"]::before {
   content: "";
   position: absolute;
-  inset: -4px;
+  inset: -5px;
   border-radius: 50%;
-  box-shadow: 0 0 14px 2px rgb(var(--c-rgb) / 0.6);
+  box-shadow: 0 0 0 2px rgb(var(--orange-rgb) / 0.55);
   animation: pek-breathe 1.6s ease-in-out infinite;
   pointer-events: none;
+}
+
+/* fixed: paper with an ink edge, the number kept so you can still tell which */
+.pek-dot[data-status="fixed"],
+.pek-dot[data-status="verified"] {
+  background: var(--paper);
+  box-shadow: 0 0 0 1.5px var(--ink), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
+  color: var(--ink);
+}
+
+.pek-dot[data-status="wontfix"] {
+  background: var(--ink);
+  box-shadow: 0 0 0 1.5px rgb(var(--paper-rgb) / 0.35);
+  color: rgb(var(--paper-rgb) / 0.55);
+  text-decoration: line-through;
 }
 
 /* ---------- the draft popover ---------- */
@@ -315,7 +297,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
-  font: 500 var(--fs-sm)/1.3 var(--mono);
+  font: 500 var(--fs-xs)/1.3 var(--mono);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -331,14 +313,14 @@
   width: 100%;
   margin: 0;
   padding: 9px 11px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   outline: none;
-  background: var(--chip);
+  background: var(--field);
   color: var(--text);
   font: var(--fs-lg)/1.45 var(--sans);
   resize: none;
-  caret-color: var(--accent);
+  caret-color: var(--mark);
 }
 
 .pek-popover__input::placeholder {
@@ -346,8 +328,8 @@
 }
 
 .pek-popover__input:focus {
-  border-color: rgb(var(--accent-rgb) / 0.55);
-  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.14);
+  border-color: rgb(var(--mark-rgb) / 0.5);
+  box-shadow: 0 0 0 3px rgb(var(--mark-rgb) / 0.08);
 }
 
 .pek-popover__error {
@@ -390,7 +372,7 @@
 }
 
 .pek-card__num {
-  font: 600 var(--fs-md)/1 var(--mono);
+  font: 700 var(--fs-md)/1 var(--mono);
 }
 
 .pek-state[data-status="in_progress"]::before,
@@ -410,9 +392,9 @@
   align-items: flex-start;
   margin: 10px 0 0;
   padding: 8px 10px;
-  border: 1px solid rgb(var(--accent-rgb) / 0.2);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
-  background: rgb(var(--accent-rgb) / 0.08);
+  background: var(--chip);
   font-size: var(--fs-md);
 }
 
@@ -473,8 +455,8 @@
 }
 
 .pek-msg[data-from="agent"] {
-  border: 1px solid rgb(var(--warn-rgb) / 0.3);
-  background: rgb(var(--warn-rgb) / 0.1);
+  border: 1px solid rgb(var(--warn-rgb) / 0.35);
+  background: rgb(var(--warn-rgb) / 0.08);
 }
 
 .pek-msg[data-from="user"] {
@@ -497,15 +479,14 @@
   gap: 6px;
   margin-top: 8px;
   padding: 4px 6px 4px 10px;
-  border: 1px solid rgb(var(--warn-rgb) / 0.45);
+  border: 1px solid rgb(var(--warn-rgb) / 0.5);
   border-radius: var(--radius-md);
-  background: var(--chip);
-  box-shadow: 0 0 18px -8px rgb(var(--warn-rgb) / 0.6);
+  background: var(--field);
 }
 
 .pek-reply:focus-within {
-  border-color: rgb(var(--accent-rgb) / 0.6);
-  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.14);
+  border-color: rgb(var(--mark-rgb) / 0.6);
+  box-shadow: 0 0 0 3px rgb(var(--mark-rgb) / 0.14);
 }
 
 .pek-reply__input {
@@ -522,7 +503,7 @@
   font: var(--fs-base)/1.4 var(--sans);
   resize: none;
   field-sizing: content;
-  caret-color: var(--accent);
+  caret-color: var(--mark);
 }
 
 .pek-reply__input::placeholder {
@@ -588,7 +569,7 @@
   background: var(--panel-solid);
   box-shadow: 0 0 0 1px var(--border);
   color: var(--text);
-  font: 600 var(--fs-micro)/15px var(--mono);
+  font: 700 var(--fs-micro)/15px var(--mono);
   text-align: center;
 }
 
@@ -637,7 +618,7 @@
   align-items: center;
   gap: var(--space-4);
   margin: 0;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .pek-daemon__title > svg {
@@ -668,7 +649,7 @@
   font-weight: 500;
   transform: translateX(-50%);
   pointer-events: none;
-  animation: pek-toast-in var(--dur-slow) cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: pek-toast-in var(--dur-slow) var(--ease-out) both;
 }
 
 .pek-toast:not(:has(.pek-toast__action)) {
@@ -698,8 +679,8 @@
 
 .pek-picker .pek-popover__label {
   padding: 2px 6px 8px;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
 }
 
 .pek-picker__list {
@@ -725,9 +706,8 @@
 }
 
 .pek-picker__option[aria-selected="true"] {
-  border-color: rgb(var(--accent-rgb) / 0.45);
-  background: rgb(var(--accent-rgb) / 0.1);
-  box-shadow: 0 0 22px -8px rgb(var(--accent-rgb) / 0.6);
+  border-color: rgb(var(--mark-rgb) / 0.5);
+  background: var(--chip);
 }
 
 .pek-picker__option[data-kind="terminal"] {
@@ -774,16 +754,13 @@
   align-items: center;
   height: 17px;
   padding: 0 6px;
+  border: 1px solid var(--accent-edge);
   border-radius: var(--radius-pill);
   background: var(--accent);
   color: var(--on-accent);
   font: 700 var(--fs-micro)/1 var(--mono);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-}
-
-.pek-layer[data-theme="auto"] .pek-picker__tag {
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
 }
 
 .pek-picker__meta {
@@ -802,8 +779,8 @@
   background: var(--panel-solid);
   padding: 4px;
   border-radius: var(--radius-md);
-  border-color: rgb(var(--accent-rgb) / 0.6);
-  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.18), 0 0 30px -6px rgb(var(--accent-rgb) / 0.5), var(--shadow);
+  border-color: rgb(var(--mark-rgb) / 0.7);
+  box-shadow: 0 0 0 3px rgb(var(--mark-rgb) / 0.16), var(--shadow);
 }
 
 .pek-inline__input {
@@ -815,10 +792,10 @@
   border: 0;
   outline: none;
   background: transparent;
-  /* A textarea does not inherit the colour: without this it is black, also on dark glass. */
+  /* A textarea does not inherit the colour: without this it is black, also on ink. */
   color: var(--text);
   resize: none;
-  caret-color: var(--accent);
+  caret-color: var(--mark);
 }
 
 .pek-inline .pek-keys {
@@ -842,14 +819,10 @@
   to { opacity: 1; transform: translate(-50%, 0); }
 }
 
-@keyframes pek-sweep {
-  0% { transform: translateX(-120%); }
-  60%, 100% { transform: translateX(320%); }
-}
-
-@keyframes pek-ping {
-  0% { transform: scale(1); opacity: 0.9; }
-  80%, 100% { transform: scale(2.2); opacity: 0; }
+/* The corners close in once when a pin locks onto its element. */
+@keyframes pek-lock {
+  from { opacity: 0.4; transform: scale(1.04); }
+  to { opacity: 1; transform: none; }
 }
 
 @keyframes pek-ants {
@@ -862,7 +835,7 @@
 
 @keyframes pek-breathe {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+  50% { opacity: 0.35; }
 }
 
 @media (prefers-reduced-motion: reduce) {

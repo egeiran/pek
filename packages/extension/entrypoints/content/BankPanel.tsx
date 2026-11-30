@@ -28,7 +28,7 @@ export function BankPanel({ surfaceAt, capturing, theme }: { surfaceAt: (x: numb
   const [hidden, setHidden] = useState(false);
   const [place, setPlace] = useState<PanelPlace | null>(null);
   const [src, setSrc] = useState<string | null>(null);
-  // The glass of the page under the panel, read when it opens: the frame matches the library inside it.
+  // The surface of the page under the panel, read when it opens: the frame matches the library inside it.
   const [surface, setSurface] = useState<Surface>("dark");
   const [dragging, setDragging] = useState(false);
   const [, setResized] = useState(0);
