@@ -332,7 +332,14 @@ pnpm -r test                 # enhetstester (vitest)
 pnpm e2e                     # bygger alt og kjører hele løkken i Chrome for Testing (ca. 30 s)
 PEK_E2E_HEADED=1 pnpm e2e    # samme, med synlig nettleservindu
 pnpm --filter e2e agent      # ferdig-kriteriet med ekte claude -p (koster tokens; krever at playground kjører)
+pnpm --filter e2e shots <mappe>   # faste skjermbilder av alle flatene + målinger (metrics.json), for før/etter
 ```
+
+`shots` er ingen test: den tar de samme ~20 bildene hver gang (innstillinger lys/mørk, hover, popover på lys, mørk og
+gradient-flate, velger, prikker, kort, toast, skinne, område, fanging, biblioteket, daemonen nede) og måler
+arbeid på hovedtråden i tomgang (med og uten Pek, med og uten prikker), hover- og popover-tid, hookens kjøretid og
+størrelsen på bygget. Kjør den på to bygg og sammenlign mappene. Den bruker port 4795 og 3110 (eller playground-en du
+har i gang), og må ikke kjøre samtidig med `pnpm e2e`.
 
 E2E og agent-testen kjører isolert: midlertidig `PEK_HOME`, egne porter (4791/4793) og pins i et midlertidig repo.
 De rører ikke `~/.pek`, port 4747 eller repoene dine; pins havner i et midlertidig repo selv om siden er din playground.
