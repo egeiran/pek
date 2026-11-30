@@ -10,3 +10,19 @@ export async function send<K extends RequestType>(type: K, payload: RequestMap[K
     return { ok: false, error: "unknown", message: error instanceof Error ? error.message : String(error) };
   }
 }
+
+/**
+ * Runs `work` with Pek hidden (for a screenshot of the page as you see it) and always shows Pek again, also when
+ * describing the page throws: before, an exception there left the overlay hidden until a reload (plan §12). A throw
+ * becomes an «unknown» error, so the draft shows it instead of saving forever.
+ */
+export async function whileHidden<T>(hide: (hidden: boolean) => void, work: () => Promise<Result<T>>): Promise<Result<T>> {
+  hide(true);
+  try {
+    return await work();
+  } catch (error) {
+    return { ok: false, error: "unknown", message: error instanceof Error ? error.message : String(error) };
+  } finally {
+    hide(false);
+  }
+}

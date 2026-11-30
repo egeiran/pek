@@ -16,7 +16,7 @@ import { deliveryLabel, nextPermission, PERMISSION_LABEL, pickerOptions, session
 import { requestChainEntries } from "@/lib/probe-client";
 import { reanchor } from "@/lib/reanchor";
 import { selectorFor } from "@/lib/selector";
-import { send } from "@/lib/send";
+import { send, whileHidden } from "@/lib/send";
 import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
 import { plainText, Rich } from "@/lib/ui/rich";
 import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
@@ -164,6 +164,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [capturing, setCapturing] = useState(false);
+  /** Whether anything is placed on the page (dots, a draft, a card, a hover, the picker): only then follow layout. */
+  const anchored = useRef(false);
   const [pins, setPins] = useState<Pin[]>([]);
   const [repoState, setRepoState] = useState<RepoState | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -347,6 +349,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
   }, [resolveRepo, refreshPins]);
 
   const samePath = pins.filter((pin) => pathOf(pin.page.url) === path);
+  anchored.current = samePath.length > 0 || draft !== null || openPin !== null || hover !== null || picker !== null;
   const pagePins = samePath.filter((pin) => shownOnPage(pin.status, showFixed));
   const fixedHere = samePath.filter((pin) => pin.status === "fixed").length;
   const hasActive = pagePins.some((pin) => ACTIVE_STATUSES.includes(pin.status));
@@ -415,11 +418,13 @@ export function Overlay({ host }: { host: HTMLElement }) {
     };
   }, [host]);
 
-  // Keep dots and popover glued to their elements while scrolling/resizing.
+  // Keep dots and popover glued to their elements while scrolling/resizing. Only while something is anchored
+  // to the page: on a page without pins, a draft, a card or a hover, there is nothing to move (it used to
+  // re-render the whole overlay every second anyway).
   useEffect(() => {
     let scheduled = false;
     const schedule = () => {
-      if (scheduled) return;
+      if (scheduled || !anchored.current) return;
       scheduled = true;
       requestAnimationFrame(() => {
         scheduled = false;
@@ -675,6 +680,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
     [showToast],
   );
 
+  const hidePek = useCallback((hidden: boolean) => {
+    setCapturing(hidden);
+    requestHide(hidden);
+  }, []);
+
   const save = useCallback(
     async (thenPick: boolean) => {
       const current = draftRef.current;
@@ -686,29 +696,28 @@ export function Overlay({ host }: { host: HTMLElement }) {
       }
       setDraft({ ...current, saving: true, error: undefined });
       // Hide the overlay (and the library panel) so the screenshot shows the page as the user sees it.
-      setCapturing(true);
-      requestHide(true);
-      await nextFrames(2);
-      const el = current.el.isConnected ? current.el : null;
-      const rect = liveRect(current);
-      const ignore = (node: Element) => node === host || host.contains(node);
-      const pinDraft: PinDraft = {
-        comment: current.text.trim(),
-        sendNow: false, // set by the daemon when the pin is actually sent somewhere
-        target: current.area
-          ? describeArea(document, current.el, current.chain, rect, { wholePage: current.area.wholePage, ignore, scroll: { x: scrollX, y: scrollY } })
-          : describeTarget(current.el, current.selector, current.chain, rect),
-        page: describePage(),
-        references: current.references.map((ref) => ({ bankId: ref.id })),
-        ...(el && !current.area ? { lazy: lazyDetails(el) } : {}),
-      };
-      const result = await send("createPin", {
-        draft: pinDraft,
-        // A whole-page shot is scaled down: the agent needs the layout, not every pixel.
-        crop: { rect: toRect(rect), viewport: { width: innerWidth, height: innerHeight }, ...(current.area?.wholePage ? { maxWidth: 1600 } : {}) },
+      let rect = liveRect(current);
+      const result = await whileHidden(hidePek, async () => {
+        await nextFrames(2);
+        const el = current.el.isConnected ? current.el : null;
+        rect = liveRect(current);
+        const ignore = (node: Element) => node === host || host.contains(node);
+        const pinDraft: PinDraft = {
+          comment: current.text.trim(),
+          sendNow: false, // set by the daemon when the pin is actually sent somewhere
+          target: current.area
+            ? describeArea(document, current.el, current.chain, rect, { wholePage: current.area.wholePage, ignore, scroll: { x: scrollX, y: scrollY } })
+            : describeTarget(current.el, current.selector, current.chain, rect),
+          page: describePage(),
+          references: current.references.map((ref) => ({ bankId: ref.id })),
+          ...(el && !current.area ? { lazy: lazyDetails(el) } : {}),
+        };
+        return send("createPin", {
+          draft: pinDraft,
+          // A whole-page shot is scaled down: the agent needs the layout, not every pixel.
+          crop: { rect: toRect(rect), viewport: { width: innerWidth, height: innerHeight }, ...(current.area?.wholePage ? { maxWidth: 1600 } : {}) },
+        });
       });
-      setCapturing(false);
-      requestHide(false);
       if (result.ok) {
         setPins((list) => [...list.filter((pin) => pin.id !== result.data.id), result.data]);
         setDraft(null);
@@ -720,7 +729,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         setDraft({ ...latest, saving: false, error: result.error, errorDetail: result.message });
       }
     },
-    [resolveRepo, showToast, openPicker, host],
+    [resolveRepo, showToast, openPicker, host, hidePek],
   );
 
   /** Keys while the picker has focus: ↑↓ choose, Tab permission mode, Enter send, Esc close. */

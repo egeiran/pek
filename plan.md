@@ -685,8 +685,10 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
     `scene` er ubegrenset.
   - *Tråd:* hooken viser bare trådens siste melding (kuttet til 300 tegn). `set_status needs_input` uten spørsmål gir en
     gul prikk uten svarfelt. `ask` på en fjernet pin henter den tilbake. «Svar» kan flytte fokus ved neste polling.
-  - *Utseende:* den stiplede kanten maler hver frame mens et område er åpent (ca. 30 ms/s). Overlayet er skjult under
-    hele lagringen, uten `finally`. Skjermbildet kan i prinsippet komme fra en annen fane hvis du bytter i det korte
+  - *Utseende:* ~~den stiplede kanten maler hver frame mens et område er åpent (ca. 30 ms/s)~~: går i trinn (10 i
+    sekundet) fra 30.11. ~~Overlayet er skjult under hele lagringen, uten `finally`~~: `whileHidden` viser det igjen
+    også når noe kaster (30.11). Overlayet tegnet seg selv på nytt hvert sekund også uten noe på siden; nå bare når
+    noe er forankret (prikker, utkast, kort, hover, velger). Skjermbildet kan i prinsippet komme fra en annen fane hvis du bytter i det korte
     vinduet. ~~«Følger siden» oppdateres ikke når temaet byttes på `<html>`~~ (rettet 30.11). Fargeleseren: `rec2020`/`xyz`, `only dark`,
     `<meta name="color-scheme">`. Verten er et inline-element i `<body>` (påvirker grid-layout), `direction: rtl` arves,
     og sidens `@property --accent` kan nå inn.

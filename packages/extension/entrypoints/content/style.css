@@ -166,7 +166,11 @@
   background-repeat: repeat-x, repeat-x, repeat-y, repeat-y;
   background-size: 12px 1.5px, 12px 1.5px, 1.5px 12px, 1.5px 12px;
   background-position: 0 0, 0 100%, 0 0, 100% 0;
-  animation: pek-ants 0.6s linear infinite;
+  /*
+   * Stepped, like classic marching ants: background-position cannot run on the compositor, so a smooth
+   * animation restyled and repainted every frame (~60/s, plan §12). Six steps per 0.6 s is ten.
+   */
+  animation: pek-ants 0.6s steps(6) infinite;
   pointer-events: none;
 }
 

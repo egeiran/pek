@@ -14,7 +14,7 @@ import { backgroundsOf, pagePrefersDark, surfaceFor, type Surface } from "@/lib/
 import { ERROR_TEXT, type DraftTarget, type PekErrorCode } from "@/lib/messages";
 import { isReferenceGesture, onArm, refMode, requestHide } from "@/lib/ref-mode";
 import { selectorFor } from "@/lib/selector";
-import { send } from "@/lib/send";
+import { send, whileHidden } from "@/lib/send";
 import { BankPanel } from "./BankPanel";
 import { CheckIcon, CloseIcon, Kbd } from "@/lib/ui/icons";
 import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
@@ -129,6 +129,12 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   /** The draft's rect now, in viewport CSS px. */
   const rectOf = (current: Draft): Rect => current.area ?? toRect(current.el.isConnected ? current.el.getBoundingClientRect() : current.rect);
 
+  /** Pek out of the picture (here, and the overlay's dots and rail on a dev page) while a screenshot is taken. */
+  const hidePek = useCallback((hidden: boolean) => {
+    setCapturing(hidden);
+    requestHide(hidden);
+  }, []);
+
   /** ⏺: count down (move the pointer over the element meanwhile), hide Pek, record ~2 s, come back. */
   const recordMotion = useCallback(async () => {
     const current = draftRef.current;
@@ -139,19 +145,17 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       if (!draftRef.current) return; // cancelled
     }
     setDraft((latest) => (latest ? { ...latest, motion: { state: "recording" } } : latest));
-    setCapturing(true);
-    requestHide(true);
-    await nextFrames(2);
     const latest = draftRef.current;
-    const result = latest ? await send("recordFilmstrip", { rect: rectOf(latest), viewport: { width: innerWidth, height: innerHeight } }) : null;
-    setCapturing(false);
-    requestHide(false);
-    if (!result) return;
+    if (!latest) return;
+    const result = await whileHidden(hidePek, async () => {
+      await nextFrames(2);
+      return send("recordFilmstrip", { rect: rectOf(draftRef.current ?? latest), viewport: { width: innerWidth, height: innerHeight } });
+    });
     setDraft((now) =>
       now ? { ...now, motion: result.ok ? { state: "done", frames: result.data.frames } : { state: "error", error: result.error } } : now,
     );
     requestAnimationFrame(() => textareaRef.current?.focus());
-  }, []);
+  }, [hidePek]);
 
   const cancel = useCallback(() => {
     setDraft(null);
@@ -167,19 +171,17 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     const capture = current.kind === "area" ? captureArea(current.el, elementsInside(current.el, rect, ignore), rect) : captureElement(current.el);
     const { note, tags } = parseTags(current.note);
     // Hide Pek (here, and the overlay's dots and rail on a dev page) so the screenshot shows the page as you see it.
-    setCapturing(true);
-    requestHide(true);
-    await nextFrames(2);
-    const result = await send("saveReference", {
-      capture,
-      note,
-      tags,
-      crop: { rect, viewport: { width: innerWidth, height: innerHeight } },
-      attach: current.attach && current.target !== null,
-      filmstrip: current.motion.state === "done",
+    const result = await whileHidden(hidePek, async () => {
+      await nextFrames(2);
+      return send("saveReference", {
+        capture,
+        note,
+        tags,
+        crop: { rect, viewport: { width: innerWidth, height: innerHeight } },
+        attach: current.attach && current.target !== null,
+        filmstrip: current.motion.state === "done",
+      });
     });
-    setCapturing(false);
-    requestHide(false);
     if (!result.ok) {
       setDraft((latest) => (latest ? { ...latest, saving: false, error: result.error } : latest));
       return;
@@ -193,7 +195,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       label: "Angre",
       run: () => void send("deleteReference", { id }).then((undo) => showToast(undo.ok ? "Fjernet fra banken" : ERROR_TEXT[undo.error])),
     });
-  }, [disarm, showToast, host]);
+  }, [disarm, showToast, host, hidePek]);
 
   // Loaded by the idle listener's ⇧⌥-press: open on the element that was pressed (the listener kept the page from seeing it).
   useEffect(() => {

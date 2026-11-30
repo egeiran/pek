@@ -479,6 +479,11 @@ async function main(): Promise<void> {
     await page.mouse.move(5, 790);
     await page.waitForTimeout(1500);
     metrics.idleFourPins = await cost(cdp, IDLE_MS);
+    // The same with prefers-reduced-motion (Pek turns its animations off): what the animations cost.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForTimeout(500);
+    metrics.idleFourPinsNoMotion = await cost(cdp, IDLE_MS);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
   });
 
   await part("scroll", async () => {
