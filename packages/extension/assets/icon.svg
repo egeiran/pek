@@ -1,15 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <!-- Pek: a pointer on «Følger siden»'s blue–violet, with the ring a fresh pin sends out (plan §7.8). -->
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7c83ff"/>
-      <stop offset="1" stop-color="#b46cff"/>
-    </linearGradient>
-    <filter id="shade" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1e1b4b" flood-opacity="0.35"/>
-    </filter>
-  </defs>
-  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
-  <circle cx="42" cy="34" r="20" fill="none" stroke="#fff" stroke-opacity="0.45" stroke-width="6"/>
-  <path d="M42 34 L42 94 L57 80 L68 103 L80 97 L69 75 L90 75 Z" fill="#fff" stroke="#fff" stroke-width="4" stroke-linejoin="round" filter="url(#shade)"/>
+  <!-- Pek («Sikte», plan §7.8): an ink sight on a lime square. The 16 and 32 px version is icon-small.svg. -->
+  <rect width="128" height="128" rx="28" fill="#d9ff63"/>
+  <circle cx="64" cy="64" r="25" fill="none" stroke="#0c0e11" stroke-width="9"/>
+  <circle cx="64" cy="64" r="7.5" fill="#0c0e11"/>
+  <path d="M64 16 V31 M64 97 V112 M16 64 H31 M97 64 H112" stroke="#0c0e11" stroke-width="9" stroke-linecap="round"/>
 </svg>

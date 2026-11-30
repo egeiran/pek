@@ -1,6 +1,8 @@
-/* The library page inside the floating panel (plan §7.11). Same tokens and components as the overlay (#26). */
+/* The library page inside the floating panel (plan §7.11). Same tokens and components as the overlay (#26), with
+   Pek's own fonts (it is Pek's page, even inside the panel). */
 @import "../../lib/ui/tokens.css";
 @import "../../lib/ui/components.css";
+@import "../../lib/ui/fonts.css";
 
 html,
 body {
@@ -36,10 +38,9 @@ body {
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--chip);
-  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--field);
 }
 
 .pek-lib__search svg {
@@ -173,7 +174,7 @@ body {
   width: 20px;
   height: 20px;
   border-radius: var(--radius-pill);
-  color: var(--on-accent);
+  color: var(--on-ref);
   background: var(--ref);
   font: 700 var(--fs-lg)/1 var(--sans);
   box-shadow: 0 1px 4px rgb(var(--shadow-rgb) / 0.3);
@@ -301,8 +302,8 @@ body {
 .pek-lib__ask-label {
   display: block;
   margin-bottom: 3px;
-  font: 600 var(--fs-xs)/1 var(--sans);
-  letter-spacing: 0.04em;
+  font: 700 var(--fs-xs)/1 var(--mono);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ref-text);
 }
@@ -394,17 +395,20 @@ body {
 
 .pek-lib__section {
   margin-bottom: 16px;
-  padding: 14px 16px;
+  padding: 18px 22px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 16px;
   background: var(--panel-solid);
-  box-shadow: inset 0 1px 0 var(--hi), 0 1px 3px rgb(var(--shadow-rgb) / 0.08);
+  box-shadow: inset 0 1px 0 var(--hi);
 }
 
 .pek-lib__section h2,
 .pek-lib__heading {
   margin: 0 0 6px;
-  font: 600 var(--fs-lg)/1.2 var(--sans);
+  color: var(--muted);
+  font: 400 var(--fs-xs)/1.2 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .pek-lib__heading {
