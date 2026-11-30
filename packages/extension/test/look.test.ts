@@ -1,6 +1,6 @@
 // «auto» look (plan §7.8): is the page behind a panel light or dark?
 import { describe, expect, it } from "vitest";
-import { colorLightness, gradientLightness, normalizeLook, surfaceFor } from "@/lib/look";
+import { colorLightness, gradientLightness, imageFillsBox, normalizeLook, surfaceFor } from "@/lib/look";
 
 describe("look", () => {
   it("defaults to auto and only accepts the known themes", () => {
@@ -69,5 +69,19 @@ describe("look", () => {
     const fade = "radial-gradient(circle, oklch(0.9 0.01 250), rgba(0, 0, 0, 0))";
     expect(gradientLightness(fade)).toEqual({ lightness: 0.9, alpha: 0.5 });
     expect(gradientLightness("linear-gradient(in oklab to right, oklch(0.2 0 0), oklch(0.4 0 0))")?.lightness).toBeCloseTo(0.3);
+  });
+
+  it("leaves gradient text and small unrepeated images out: they do not paint the box (review 30.11)", () => {
+    const box = { width: 400, height: 60 };
+    // Tailwind's bg-clip-text text-transparent: the gradient is only in the letters, the page behind decides.
+    expect(imageFillsBox({ clip: "text text", size: "auto", repeat: "repeat" }, box)).toBe(false);
+    expect(imageFillsBox({ clip: "border-box ", size: "auto", repeat: "repeat" }, box)).toBe(true);
+    // A gradient underline: 0–100 % wide, 2 px high, not repeated.
+    expect(imageFillsBox({ clip: "border-box", size: "100% 2px", repeat: "no-repeat" }, box)).toBe(false);
+    expect(imageFillsBox({ clip: "border-box", size: "0px 2px", repeat: "no-repeat" }, box)).toBe(false);
+    // A full background that does not repeat, or one sized to cover, still counts.
+    expect(imageFillsBox({ clip: "border-box", size: "cover", repeat: "no-repeat" }, box)).toBe(true);
+    expect(imageFillsBox({ clip: "padding-box", size: "100% 100%", repeat: "no-repeat" }, box)).toBe(true);
+    expect(imageFillsBox({ clip: "border-box", size: "12px 12px", repeat: "repeat" }, box)).toBe(true); // a pattern
   });
 });

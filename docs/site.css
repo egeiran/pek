@@ -22,8 +22,9 @@ body.pek-layer {
   -webkit-font-smoothing: antialiased;
 }
 
+/* As specific as tokens.css's .pek-layer[data-theme="auto"], and later: the light page wins (review 30.11). */
 @media (prefers-color-scheme: light) {
-  body.pek-layer {
+  body.pek-layer[data-theme="auto"] {
     --site-bg: #f6f7fb;
     --site-fg: #0f172a;
     --site-muted: #4a5568;

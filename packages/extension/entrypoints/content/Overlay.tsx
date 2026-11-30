@@ -176,7 +176,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const [list, setList] = useState<"loose" | "page" | "daemon" | null>(null);
   /** Pek cannot reach its daemon (down, no token, wrong token, too old): a warning on the rail (#26). */
   const [daemonProblem, setDaemonProblem] = useState<PekErrorCode | null>(null);
-  const noteDaemon = useCallback((result: { ok: true } | { ok: false; error: PekErrorCode }) => setDaemonProblem((current) => daemonProblemAfter(current, result)), []);
+  const noteDaemon = useCallback((result: { ok: true } | { ok: false; error: PekErrorCode }) => {
+    setDaemonProblem((current) => daemonProblemAfter(current, result));
+    // Back in contact: the panel about it closes too, or it would pop open by itself the next time.
+    if (result.ok) setList((open) => (open === "daemon" ? null : open));
+  }, []);
   /** ⌥ is down (or was a moment ago): the rail offers «pin for hele siden». */
   const [altHeld, setAltHeld] = useState(false);
   const altTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -372,7 +376,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
     const check = async () => {
       if (document.visibilityState !== "visible") return;
       const result = await send("openPicks", { repo: repoKnown });
-      noteDaemon(result);
+      // A daemon from before picks (M3) has no /picks: that is «no picks», not a problem with the daemon (pins
+      // and the rest work there), or the warning would blink between this poll and the pin poll.
+      if (result.ok || result.error !== "old_daemon") noteDaemon(result);
       if (!result.ok) return;
       for (const pick of result.data) {
         if (seenPicks.current.has(pick.id)) continue;
@@ -1216,7 +1222,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
     </>
   );
   // A daemon problem shows with ⌥, or when the page has dots (they may be stale): not on pages where you don't use Pek.
-  const railShown = altHeld || loose.length > 0 || fixedHere > 0 || wholePagePins.length > 0 || (daemonProblem !== null && pagePins.length > 0);
+  // The rail stays while the daemon panel beside it is open (closed with its ×, or when contact is back).
+  const railShown =
+    altHeld || loose.length > 0 || fixedHere > 0 || wholePagePins.length > 0 || (daemonProblem !== null && (pagePins.length > 0 || list === "daemon"));
   const railSurface = railShown ? surfaceAt(innerWidth - 28, innerHeight / 2) : "dark";
 
   return (
@@ -1450,6 +1458,17 @@ export function Overlay({ host }: { host: HTMLElement }) {
           <p className="pek-daemon__title">
             <OfflineIcon />
             {daemonProblem === "daemon_down" ? "Ingen kontakt med Pek" : daemonProblem === "old_daemon" ? "Daemonen er utdatert" : "Pek trenger tokenet"}
+            <button
+              type="button"
+              className="pek-close pek-button pek-button--ghost pek-button--sm pek-button--icon"
+              aria-label="Lukk"
+              tabIndex={-1}
+              onClick={(event) => {
+                if (realPointerClick(event)) setList(null);
+              }}
+            >
+              <CloseIcon />
+            </button>
           </p>
           <p className="pek-daemon__text">
             <Rich text={ERROR_TEXT[daemonProblem]} />

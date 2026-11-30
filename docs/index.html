@@ -161,10 +161,10 @@
       <pre class="code code--term" aria-label="Kommandoer for oppsett"><code><span class="c-c"># 1</span>
 git clone https://github.com/egeiran/pek.git &amp;&amp; cd pek
 pnpm install &amp;&amp; pnpm -r build
-alias pek="node $PWD/packages/daemon/dist/cli.js"
+alias pek="node $PWD/packages/daemon/dist/cli.js"   <span class="c-c"># gjerne i ~/.zshrc</span>
 pek start
 
-<span class="c-c"># 2 (i en ny fane)</span>
+<span class="c-c"># 2 (i en ny fane, med aliaset)</span>
 pek token | pbcopy
 
 <span class="c-c"># 3</span>

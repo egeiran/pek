@@ -124,13 +124,34 @@ export function surfaceFor(backgrounds: readonly (string | Background)[], prefer
   return prefersDark ? "dark" : "light";
 }
 
+/**
+ * Whether an element's background image paints its box, so it can decide the glass. Not for gradient *text*
+ * (`background-clip: text`, Tailwind's bg-clip-text: the gradient is only in the letters) or a small, unrepeated
+ * image (a gradient underline, an icon): those leave the box to what is behind it. Only the first layer is read.
+ */
+export function imageFillsBox(layer: { clip: string; size: string; repeat: string }, box: { width: number; height: number }): boolean {
+  if (/\btext\b/.test(layer.clip)) return false;
+  const [size = "auto", repeat = "repeat"] = [layer.size.split(",")[0]?.trim(), layer.repeat.split(",")[0]?.trim()];
+  if (!/no-repeat/.test(repeat) || /^(auto|cover|contain)/.test(size)) return true;
+  const [w = "auto", h = w] = size.split(/\s+/);
+  const part = (value: string, of: number) => (value.endsWith("%") ? (parseFloat(value) / 100) * of : value.endsWith("px") ? parseFloat(value) : of);
+  return part(w, box.width) >= box.width / 2 && part(h, box.height) >= box.height / 2;
+}
+
 /** The backgrounds from `el` outwards, at most `max`, read with one getComputedStyle per element. */
 export function backgroundsOf(el: Element, max = 40): Background[] {
   const out: Background[] = [];
   for (let node: Element | null = el; node && out.length < max; node = node.parentElement) {
     const style = getComputedStyle(node);
     const image = style.backgroundImage;
-    out.push(image && image !== "none" ? { color: style.backgroundColor, image } : { color: style.backgroundColor });
+    const paints =
+      image &&
+      image !== "none" &&
+      imageFillsBox(
+        { clip: `${style.backgroundClip} ${style.getPropertyValue("-webkit-background-clip")}`, size: style.backgroundSize, repeat: style.backgroundRepeat },
+        node.getBoundingClientRect(),
+      );
+    out.push(paints ? { color: style.backgroundColor, image } : { color: style.backgroundColor });
   }
   return out;
 }

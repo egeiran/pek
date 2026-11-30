@@ -357,7 +357,8 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   og utover (`rgb`, `oklch`, `lab` …; Tailwind 4 bruker oklch). Gradienter teller (30.11, [#12](https://github.com/egeiran/pek/issues/12)):
   fargestoppene i `background-image` gir en snitt-lyshet (vektet med alfa), lagt over elementets egen farge, så
   hero-en i playground (indigo → fiolett, ingen `background-color`) gir mørkt glass. Bilder (`url()`) kan ikke leses
-  og teller ikke. Ingen dekkende bakgrunn: sidens `color-scheme`. Et temabytte på `<html>` (`class`, `style`,
+  og teller ikke, og heller ikke gradienttekst (`background-clip: text`) eller et lite bilde som ikke gjentas (en
+  gradient-understrek): de maler ikke boksen. Ingen dekkende bakgrunn: sidens `color-scheme`. Et temabytte på `<html>` (`class`, `style`,
   `data-theme`) leses på nytt (`lib/look.ts`, testet med Chromes egne verdier, og i e2e).
 - Mindre tekst: ikoner med `aria-label` og tooltip i stedet for knappetekst, tastene som små `kbd`-brikker.
   Skinnen til høyre (midt på kanten, unna hjørnene der sider ofte har egne widgets) viser fiksede pins og pins uten
@@ -688,8 +689,8 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
     `scene` er ubegrenset.
   - *Tråd:* hooken viser bare trådens siste melding (kuttet til 300 tegn). `set_status needs_input` uten spørsmål gir en
     gul prikk uten svarfelt. `ask` på en fjernet pin henter den tilbake. «Svar» kan flytte fokus ved neste polling.
-  - *Utseende:* ~~den stiplede kanten maler hver frame mens et område er åpent (ca. 30 ms/s)~~: går i trinn (10 i
-    sekundet) fra 30.11. ~~Overlayet er skjult under hele lagringen, uten `finally`~~: `whileHidden` viser det igjen
+  - *Utseende:* ~~den stiplede kanten maler hver frame mens et område er åpent (ca. 30 ms/s)~~: går i trinn i fire
+    runder og står så stille (30.11; målt 58 → 23 ms/s i headless). ~~Overlayet er skjult under hele lagringen, uten `finally`~~: `whileHidden` viser det igjen
     også når noe kaster (30.11). Overlayet tegnet seg selv på nytt hvert sekund også uten noe på siden; nå bare når
     noe er forankret (prikker, utkast, kort, hover, velger). Skjermbildet kan i prinsippet komme fra en annen fane hvis du bytter i det korte
     vinduet. ~~«Følger siden» oppdateres ikke når temaet byttes på `<html>`~~ (rettet 30.11). Fargeleseren: `rec2020`/`xyz`, `only dark`,
