@@ -1,0 +1,116 @@
+/*
+ * Pek's design tokens (plan §7.8, #26): the one place for the colours, sizes, radii, type and motion of
+ * everything Pek shows: the overlay, the capture UI on other sites, the library panel and the settings page.
+ * Only variables here; the shared components are in components.css.
+ *
+ * Looks: «auto» (the default, «Følger siden») gives light or dark glass per panel with a blue–violet accent;
+ * «dark» («Alltid mørkt») is dark glass with cyan. The bare .pek-layer block is the dark glass; the others only
+ * redefine colours. A panel says which glass it needs with data-surface="light" on itself or on the root.
+ */
+
+.pek-layer {
+  /* ---- scales: the same in every look ---- */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 16px;
+  --space-8: 24px;
+
+  --radius-xs: 5px; /* keycaps, thumbnails inside a frame */
+  --radius-sm: 7px; /* small controls, labels */
+  --radius-md: 9px; /* buttons, fields, rows */
+  --radius-lg: 12px; /* nested boxes */
+  --radius: 14px; /* panels */
+  --radius-pill: 999px;
+
+  --fs-micro: 9.5px; /* counts on badges */
+  --fs-xs: 10.5px; /* mono meta, keycaps, chips */
+  --fs-sm: 11.5px; /* labels, hints */
+  --fs-md: 12.5px; /* secondary text, buttons */
+  --fs-base: 13px; /* body */
+  --fs-lg: 14px; /* what the user wrote */
+
+  --control-sm: 24px;
+  --control: 30px;
+  --control-lg: 34px;
+
+  --dur-fast: 120ms;
+  --dur: 180ms;
+  --dur-slow: 220ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+
+  /* ---- colours: dark glass with cyan («Alltid mørkt») ---- */
+  --accent: #22d3ee;
+  --accent-rgb: 34 211 238;
+  --accent-2: #22d3ee;
+  --accent-2-rgb: 34 211 238;
+  --accent-text: #67e8f9;
+  --on-accent: #04141a;
+  /* References («gjør som dette», plan §7.11) have their own hue, so a capture never looks like a pin. */
+  --ref: #c084fc;
+  --ref-rgb: 192 132 252;
+  --ref-text: #d8b4fe;
+  --on-ref: #1d0a33;
+  --panel: rgb(8 12 19 / 0.86);
+  --panel-solid: #0b1119;
+  --ground: #070b11; /* behind the cards on Pek's own pages (settings) */
+  --border: rgb(255 255 255 / 0.1);
+  --hi: rgb(255 255 255 / 0.07);
+  --text: #e8eef7;
+  --muted: #94a3b8;
+  --chip: rgb(255 255 255 / 0.06);
+  --hairline: rgb(255 255 255 / 0.09);
+  --shadow: 0 24px 60px -16px rgb(0 0 0 / 0.6), 0 2px 8px rgb(0 0 0 / 0.25);
+  --shadow-rgb: 0 0 0;
+  --ok: #34d399;
+  --ok-rgb: 52 211 153;
+  --warn: #fbbf24;
+  --warn-rgb: 251 191 36;
+  --danger: #f87171;
+  --danger-rgb: 248 113 113;
+  --blur: 18px;
+}
+
+/* «Følger siden», on a dark surface: the same glass, a blue–violet accent. */
+.pek-layer[data-theme="auto"] {
+  --accent: #7c83ff;
+  --accent-rgb: 124 131 255;
+  --accent-2: #b46cff;
+  --accent-2-rgb: 180 108 255;
+  --accent-text: #a5abff;
+  --on-accent: #ffffff;
+  --panel: rgb(14 14 24 / 0.84);
+  --panel-solid: #12121c;
+  --ground: #0b0b14;
+  --radius: 16px;
+}
+
+/* «Følger siden», on a light surface: white glass. On the root itself (the library and settings pages) or on a panel. */
+.pek-layer[data-theme="auto"][data-surface="light"],
+.pek-layer[data-theme="auto"] [data-surface="light"] {
+  --panel: rgb(255 255 255 / 0.9);
+  --panel-solid: #ffffff;
+  --ground: #f3f4f9;
+  --border: rgb(15 23 42 / 0.1);
+  --hi: rgb(255 255 255 / 0.9);
+  --text: #0f172a;
+  --muted: #526075;
+  --chip: rgb(15 23 42 / 0.05);
+  --hairline: rgb(15 23 42 / 0.1);
+  --accent-text: #4a50d4;
+  --ref-text: #7e22ce;
+  --shadow: 0 24px 50px -18px rgb(30 41 80 / 0.35), 0 2px 8px rgb(30 41 80 / 0.1);
+  --shadow-rgb: 30 41 80;
+  --ok: #059669;
+  --ok-rgb: 5 150 105;
+  --warn: #b45309;
+  --warn-rgb: 180 83 9;
+  --danger: #b91c1c;
+  --danger-rgb: 185 28 28;
+}

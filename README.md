@@ -8,6 +8,8 @@ skjermbilde. Agenten får presis kontekst og finner koden selv.
 
 Alt kjører på din maskin. Ingen sky, ingen telemetri, ingen nettverkskall ut av maskinen.
 
+En kort presentasjon med bilder ligger i [`docs/`](docs/index.html) (landingssiden).
+
 ## Hva den gjør
 
 - **Pek på et element, et område eller hele siden**, og skriv en kommentar. Pinen får React-komponentkjeden
@@ -212,8 +214,13 @@ packages/daemon      pek start | mcp | hook | install | doctor …
 packages/extension   WXT + React, overlay i Shadow DOM
 packages/e2e         hele løkken i ekte Chrome (Playwright), og med en ekte agent
 examples/playground  Next.js-app å teste mot
+docs/                landingssiden: statisk HTML og CSS, ingen bygg (kopier av tokens.css og components.css)
 spikes/              forsøk fra M0
 ```
+
+Landingssiden kan legges ut med GitHub Pages: Settings → Pages → «Deploy from a branch», `main`, mappen `/docs`.
+Den laster ingenting fra andre steder (CSP i siden) og har ingen skript. Bildene i `docs/img/` er fra
+`pnpm --filter e2e shots`.
 
 ```bash
 pnpm -r build

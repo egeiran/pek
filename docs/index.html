@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="nb">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Pek – pek på nettsiden, la agenten fikse det</title>
+<meta name="description" content="Hold ⌥ og klikk et element på localhost, skriv hva du vil, og Claude Code får komponenten, selectoren, teksten og et utsnitt. Alt blir på maskinen din.">
+<link rel="icon" href="favicon.png">
+<!-- Pek's own tokens and components (copies of packages/extension/lib/ui/*.css, kept equal by a test). -->
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="site.css">
+</head>
+<body class="pek-layer" data-theme="auto">
+<header class="top">
+  <div class="wrap top__row">
+    <a class="brand" href="#"><img src="favicon.png" alt="" width="24" height="24"> Pek</a>
+    <nav class="top__nav" aria-label="Innhold">
+      <a href="#slik">Slik virker det</a>
+      <a href="#taster">Taster</a>
+      <a href="#oppsett">Oppsett</a>
+      <a href="https://github.com/egeiran/pek">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap hero__grid">
+      <div class="hero__text">
+        <p class="eyebrow">For deg som bygger nettsider med Claude Code</p>
+        <h1>Pek på nettsiden. La agenten fikse det.</h1>
+        <p class="lead">
+          Hold <kbd class="pek-kbd">⌥</kbd> og klikk et element på localhost, skriv hva du vil ha endret, og Claude Code får
+          komponenten, selectoren, teksten og et utsnitt av skjermen. Ingen «knappen oppe til høyre på prissiden» i chatten.
+        </p>
+        <div class="hero__cta">
+          <a class="pek-button pek-button--primary cta" href="#oppsett">Kom i gang</a>
+          <a class="pek-button cta" href="https://github.com/egeiran/pek">Kildekoden</a>
+        </div>
+        <p class="hero__note">Lokalt: daemonen lytter bare på 127.0.0.1, med token. Ingen sky, ingen telemetri.</p>
+      </div>
+
+      <figure class="mock" role="img" aria-label="En dev-side på localhost:3000 med Pek: overskriften er pekt på, en popover sier «kortere overskrift», og i Claude Code er pinen fikset.">
+        <div class="mock__browser">
+          <div class="mock__bar"><span></span><span></span><span></span><b>localhost:3000</b></div>
+          <div class="mock__page">
+            <div class="mock__nav"><b>Kaffebaren</b><i>Hjem</i><i>Priser</i><em>Kom i gang</em></div>
+            <div class="mock__hero">
+              <div class="mock__target">Ferskbrent kaffe, levert på døra</div>
+              <span class="mock__label">Hero · h1.text-4xl</span>
+              <div class="pek-layer mock__popover" data-theme="auto" data-surface="dark">
+                <span class="mock__popover-label">Hero · h1.text-4xl</span>
+                <span class="mock__field">kortere overskrift<i class="mock__caret"></i></span>
+                <span class="mock__keys"><kbd class="pek-kbd">⏎</kbd> kø <kbd class="pek-kbd">⌘⏎</kbd> send til økt</span>
+              </div>
+            </div>
+            <div class="mock__cards">
+              <div class="mock__card"><b>Etiopia</b><small>189 kr</small><span class="mock__dot mock__dot--working">1</span></div>
+              <div class="mock__card"><b>Colombia</b><small>169 kr</small><span class="mock__dot mock__dot--fixed">2</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="mock__term" aria-hidden="true">
+          <p><span class="t-dim">›</span> fiks pinsene mine</p>
+          <p><span class="t-accent">●</span> Pek #3 «kortere overskrift» → <span class="t-code">Hero.tsx</span></p>
+          <p><span class="t-ok">✓</span> #3 fikset: «Fersk kaffe på døra»</p>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section id="slik" class="band">
+    <div class="wrap">
+      <h2>Slik virker det</h2>
+      <ol class="steps">
+        <li>
+          <h3>Pek</h3>
+          <p>Hold <kbd class="pek-kbd">⌥</kbd> og klikk et element, eller dra over et område. Pek viser komponenten og selectoren før du klikker.</p>
+        </li>
+        <li>
+          <h3>Skriv</h3>
+          <p>Skriv hva du vil. <kbd class="pek-kbd">⏎</kbd> legger pinen i køen, <kbd class="pek-kbd">⌘⏎</kbd> sender den til en Claude-økt i repoet, eller en ny i Terminal.</p>
+        </li>
+        <li>
+          <h3>Agenten fikser</h3>
+          <p>Prikken på siden viser hvor pinen er: plukket opp, agenten jobber, venter på deg, fikset. Spør agenten, svarer du rett på siden.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="band band--split">
+    <div class="wrap split">
+      <div>
+        <h2>Det agenten får</h2>
+        <p>
+          En pin er en liten fil i repoets <code>.pek/</code>. Agenten henter den med MCP-verktøyene eller får den fra hooken ved
+          neste melding, og finner koden selv: React-komponentkjeden, en stabil selector og den synlige teksten er nok til et
+          søk. Utsnittet og stilene hentes bare når agenten trenger dem.
+        </p>
+        <p>
+          Lagre også et element fra en hvilken som helst side som <strong>referanse</strong> («gjør knappen vår som denne»).
+          Banken ligger lokalt og rydder seg selv.
+        </p>
+      </div>
+      <pre class="code" aria-label="Eksempel på en pin"><code><span class="c-k">"comment"</span>: <span class="c-s">"kortere overskrift"</span>,
+<span class="c-k">"target"</span>: {
+  <span class="c-k">"selector"</span>: <span class="c-s">"section &gt; h1"</span>,
+  <span class="c-k">"componentChain"</span>: [<span class="c-s">"RootLayout"</span>, <span class="c-s">"HomePage"</span>, <span class="c-s">"Hero"</span>],
+  <span class="c-k">"text"</span>: <span class="c-s">"Ferskbrent kaffe, levert på døra"</span>
+},
+<span class="c-k">"page"</span>: { <span class="c-k">"route"</span>: <span class="c-s">"/"</span>, <span class="c-k">"viewport"</span>: [<span class="c-n">1280</span>, <span class="c-n">800</span>] },
+<span class="c-k">"lazy"</span>: { <span class="c-k">"hasScreenshot"</span>: <span class="c-n">true</span> },
+<span class="c-k">"status"</span>: <span class="c-s">"in_progress"</span></code></pre>
+    </div>
+  </section>
+
+  <section id="taster" class="band">
+    <div class="wrap">
+      <h2>Taster</h2>
+      <dl class="keys">
+        <div><dt><kbd class="pek-kbd">⌥</kbd></dt><dd>Hold: vis hva du peker på</dd></div>
+        <div><dt><kbd class="pek-kbd">⌥</kbd> <span>klikk</span></dt><dd>Ny pin</dd></div>
+        <div><dt><kbd class="pek-kbd">⌥</kbd> <span>dra</span></dt><dd>Pin for et område</dd></div>
+        <div><dt><kbd class="pek-kbd">⌥</kbd> <span>dobbeltklikk</span></dt><dd>Endre en tekst</dd></div>
+        <div><dt><kbd class="pek-kbd">⌘⏎</kbd></dt><dd>Send til en Claude-økt</dd></div>
+        <div><dt><kbd class="pek-kbd">⌥⇧P</kbd></dt><dd>Fang en referanse fra en annen side</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <h2>Slik ser det ut</h2>
+      <div class="shots">
+        <figure class="wide"><img src="img/popover.png" alt="En popover med mørkt glass over en lilla gradient, med komponenten Hero og tastene for kø og send til økt." loading="lazy"><figcaption>Mørkt glass over en mørk flate, lyst over en lys.</figcaption></figure>
+        <figure><img src="img/picker.png" alt="Velgeren «Send #4 til» med to Claude-økter, hva du sist skrev i hver, og Ny økt i Terminal." loading="lazy"><figcaption>Send til en økt som kjører, eller en ny i Terminal.</figcaption></figure>
+        <figure><img src="img/card.png" alt="Kortet til en pin der agenten spør: Mener du knappen i menyen, eller alle knappene? Med et svarfelt." loading="lazy"><figcaption>Agenten spør, du svarer på siden.</figcaption></figure>
+        <figure class="wide"><img src="img/settings.png" alt="Innstillingene: daemonen er tilkoblet, skjermbilder er på, og utseendet vises som to små bilder." loading="lazy"><figcaption>Innstillingene: status først, og utseendet som to små bilder.</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="oppsett" class="band">
+    <div class="wrap split">
+      <div>
+        <h2>Oppsett</h2>
+        <p>
+          Du trenger macOS, Node 22, pnpm, Chrome, Claude Code og en app som kjører i dev-modus på localhost (React gir
+          komponentkjeden). Pek er ikke på npm eller i Chrome Web Store ennå: du bygger fra kildekoden, ca. fem minutter.
+        </p>
+        <ol class="setup">
+          <li>Bygg, og start daemonen i en egen terminalfane.</li>
+          <li>Last inn <code>packages/extension/.output/chrome-mv3</code> på <code>chrome://extensions</code> (Utviklermodus → Last inn upakket), og lim inn tokenet fra <code>pek token</code>.</li>
+          <li>Koble til Claude Code med <code>pek install</code>, og sjekk med <code>pek doctor</code>.</li>
+        </ol>
+        <p><a href="https://github.com/egeiran/pek#kom-i-gang">Hele guiden i README</a></p>
+      </div>
+      <pre class="code code--term" aria-label="Kommandoer for oppsett"><code><span class="c-c"># 1</span>
+git clone https://github.com/egeiran/pek.git &amp;&amp; cd pek
+pnpm install &amp;&amp; pnpm -r build
+alias pek="node $PWD/packages/daemon/dist/cli.js"
+pek start
+
+<span class="c-c"># 2 (i en ny fane)</span>
+pek token | pbcopy
+
+<span class="c-c"># 3</span>
+pek install
+pek doctor http://localhost:3000</code></pre>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot__row">
+    <span>Pek 0.3.0 · under utvikling · lisens ikke valgt ennå</span>
+    <a href="https://github.com/egeiran/pek">github.com/egeiran/pek</a>
+  </div>
+</footer>
+</body>
+</html>

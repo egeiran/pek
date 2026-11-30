@@ -600,6 +600,9 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   - [x] Valg (`pick_references` → toast → biblioteket → svar til agenten og pinen), smaksprofil (`taste`), forslag (`suggest_reference`), Referanser-fanen i innstillingene, skills (`pek install`/`uninstall`/`doctor`), filmstripe. Testet: enhetstester (daemon 241, extension 74), MCP mot bygget shim, e2e 43/43 (inkl. et ekte opptak etter verktøylinjeikonet).
   - [ ] Manuell test i en ekte økt: `/pek-inspire`, og en agent som bruker en referanse på en pin.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
+  - [x] Landingsside i `docs/` (30.11): statisk, norsk, uten skript og uten noe fra andre verter (CSP), med Peks egne
+    tokens (kopier, holdt like av en test), en levende mock av overlayet og bilder fra `shots`. Ikke lagt ut: GitHub
+    Pages slås på fra `/docs` når repoet er klart. Åpent: også på engelsk?
 - [x] Samle arbeidet på `main` og første push (28.11, [#7](https://github.com/egeiran/pek/issues/7))
 
 **Lagt bort 28.11** (lukket som «not planned», kan åpnes igjen): canvas ([#13](https://github.com/egeiran/pek/issues/13)), bakgrunnsøkt ([#14](https://github.com/egeiran/pek/issues/14)),
