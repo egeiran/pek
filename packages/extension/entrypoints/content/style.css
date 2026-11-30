@@ -168,9 +168,9 @@
   background-position: 0 0, 0 100%, 0 0, 100% 0;
   /*
    * Stepped, like classic marching ants, and only for a few rounds: background-position cannot run on the
-   * compositor, so the endless smooth version restyled and repainted every frame while an area was open
-   * (plan §12; measured 58 ms of main thread per second in headless Chrome). It marches when the area appears,
-   * then stays a still dashed line while you write.
+   * compositor, so the endless smooth version restyled every frame while an area was open (plan §12; in
+   * headless Chrome 60 → 26 style recalculations and 65 → 21 ms of main thread per second, median of three
+   * runs). It marches when the area appears, then stays a still dashed line while you write.
    */
   animation: pek-ants 0.6s steps(6) 4;
   pointer-events: none;
@@ -262,7 +262,8 @@
    filled ring, no ping: it is taken, not waiting for someone to take it. */
 .pek-dot[data-status="open"][data-delivered] {
   background: color-mix(in srgb, var(--c) 22%, var(--panel-solid));
-  box-shadow: 0 0 0 2px var(--c), 0 0 16px rgb(var(--c-rgb) / 0.45), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
+  /* A double ring: still apart from «Åpen» when motion is off (no ping to tell them by). */
+  box-shadow: 0 0 0 2px var(--c), 0 0 0 4px var(--panel-solid), 0 0 0 5.5px rgb(var(--c-rgb) / 0.55), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
 }
 
 .pek-dot[data-status="open"][data-delivered]::before {
@@ -639,7 +640,7 @@
   font-weight: 600;
 }
 
-.pek-daemon__title svg {
+.pek-daemon__title > svg {
   width: 15px;
   height: 15px;
   color: var(--danger);

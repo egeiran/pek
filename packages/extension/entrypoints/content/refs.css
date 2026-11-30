@@ -4,7 +4,8 @@
  * A reference is purple through and through (#26): the capture's popover and pill take the references' hue as
  * their accent, so focus rings, keycaps and buttons match the badge. Specific enough to win over the light glass.
  */
-.pek-layer[data-theme] :is(.pek-ref-popover, .pek-ref-armed)[data-surface] {
+.pek-layer[data-theme] :is(.pek-ref-popover, .pek-ref-armed)[data-surface],
+.pek-layer[data-theme][data-where] .pek-toast[data-surface] {
   --accent: var(--ref);
   --accent-2: var(--ref);
   --accent-rgb: var(--ref-rgb);

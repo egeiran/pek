@@ -649,6 +649,14 @@ async function main(): Promise<void> {
     await page.waitForTimeout(500);
     await shot(page, "19-daemon-down-alt");
     await page.keyboard.up("Alt");
+    // The warning's panel (new with #26; the old overlay has no such button, so nothing is taken there).
+    const status = page.locator("pek-overlay [data-testid=daemon-status]");
+    if (await status.count()) {
+      await status.click();
+      await page.locator("pek-overlay [data-testid=daemon-panel]").waitFor();
+      await shot(page, "19-daemon-panel", [status, page.locator("pek-overlay [data-testid=daemon-panel]")], 32);
+      await page.locator('pek-overlay [data-testid=daemon-panel] [aria-label="Lukk"]').click();
+    }
     await altClick(page, "[data-testid=product-etiopia] h3");
     await page.keyboard.type("Noe");
     await page.keyboard.press("Enter");

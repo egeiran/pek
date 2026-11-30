@@ -242,8 +242,10 @@ Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ve
 **Plukket opp og øktens tilstand** (30.11, [#25](https://github.com/egeiran/pek/issues/25)): før måtte agenten selv
 kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (auto mode stoppet det i en ekte økt,
 §7.6), så det ut som ingenting skjedde. Nå:
-- En sendt pin som hooken har levert (`delivered`, status fortsatt `open`), får en fylt prikk med fast ring i stedet
-  for ringen som pulserer, og «Plukket opp» i tooltip og på kortet. Køpins merkes aldri levert (§7.6), så de forblir
+- En sendt pin som hooken har levert (`delivered`, status fortsatt `open`), får en fylt prikk med fast dobbel ring i
+  stedet for ringen som pulserer, og «Plukket opp» i tooltip og på kortet. Kjent: er økten avsluttet uten at agenten
+  tok pinen, står den som «Plukket opp» til noen sender den videre eller setter en status (kortet sier da «levert til»
+  uten «· jobber», siden økten ikke finnes i `claude agents`). Køpins merkes aldri levert (§7.6), så de forblir
   «Åpen» til agenten setter `in_progress`. Et svar fra siden setter `delivered` tilbake til `false` (§7.10), og prikken
   blir åpen igjen til hooken eller `get_replies` har brakt svaret.
 - Kortet til en sendt pin sier hva økten gjør nå, fra `claude agents` via `GET /sessions`: «levert til «Pek #3» ·
@@ -690,7 +692,8 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
   - *Tråd:* hooken viser bare trådens siste melding (kuttet til 300 tegn). `set_status needs_input` uten spørsmål gir en
     gul prikk uten svarfelt. `ask` på en fjernet pin henter den tilbake. «Svar» kan flytte fokus ved neste polling.
   - *Utseende:* ~~den stiplede kanten maler hver frame mens et område er åpent (ca. 30 ms/s)~~: går i trinn i fire
-    runder og står så stille (30.11; målt 58 → 23 ms/s i headless). ~~Overlayet er skjult under hele lagringen, uten `finally`~~: `whileHidden` viser det igjen
+    runder og står så stille (30.11; i headless 60 → 26 stilberegninger og 65 → 21 ms hovedtråd i sekundet, median
+    av tre kjøringer). ~~Overlayet er skjult under hele lagringen, uten `finally`~~: `whileHidden` viser det igjen
     også når noe kaster (30.11). Overlayet tegnet seg selv på nytt hvert sekund også uten noe på siden; nå bare når
     noe er forankret (prikker, utkast, kort, hover, velger). Skjermbildet kan i prinsippet komme fra en annen fane hvis du bytter i det korte
     vinduet. ~~«Følger siden» oppdateres ikke når temaet byttes på `<html>`~~ (rettet 30.11). Fargeleseren: `rec2020`/`xyz`, `only dark`,

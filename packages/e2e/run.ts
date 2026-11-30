@@ -1054,6 +1054,7 @@ async function main(): Promise<void> {
     await status.click();
     await panel.waitFor();
     assertEqual(await panel.locator("code").textContent(), "pek start", "the command as code, not in backticks");
+    await page.waitForTimeout(400); // past the entrance animation
     await page.screenshot({ path: join(shotsDir, "15-daemon-down.png") });
     await sw.evaluate(async ([t, port]) => chrome.storage.local.set({ "pek:settings": { token: t, port } }), [token, DAEMON_PORT] as const);
     await panel.getByRole("button", { name: "Prøv igjen" }).click();
