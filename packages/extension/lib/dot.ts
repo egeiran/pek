@@ -1,7 +1,9 @@
 // Where a pin's dot goes (plan §7.4): on the element's top-right corner, but inside the window while
 // the element shows. A header at the very top or an element at the right edge would cut it in half.
 
-export const DOT_SIZE = 22;
+import { SIZES } from "./ui/sizes";
+
+export const DOT_SIZE = SIZES.dot;
 const MARGIN = 4;
 
 export function dotPosition(

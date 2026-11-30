@@ -81,8 +81,11 @@ registrert» til du har gjort det. Start deretter nye Claude-økter.
       prikken tilbake. En fjernet pin kommer ikke i hooken eller i `list_pins`.
 - [ ] **Fikset skjules:** når agenten setter en pin til fikset mens siden er åpen, forsvinner prikken og toasten sier
       «Pin #… er fikset: …» med «Vis». Haken på skinnen til høyre viser de grønne prikkene igjen.
-- [ ] **Utseende:** i innstillingene (høyreklikk Pek-ikonet → Alternativer) velger du «Følger siden» eller «Alltid mørkt
-      glass med cyan». Det skifter med en gang i åpne faner. Ser panelene riktige ut på en mørk side?
+- [ ] **Utseende:** i innstillingene (høyreklikk Pek-ikonet → Alternativer) velger du «Følger siden» eller «Alltid mørkt»
+      (de to små bildene). Det skifter med en gang i åpne faner, også i biblioteket og fangingen, og innstillingssiden
+      selv blir mørk med «Alltid mørkt». Ser panelene riktige ut på en mørk side og over en gradient (hero-en)?
+- [ ] **Daemonen nede:** stopp `pek start` og hold ⌥ på localhost. Skinnen til høyre får et rødt ikon; klikk det: «Ingen
+      kontakt med Pek», `pek start` som kode, og «Prøv igjen». Start daemonen og klikk «Prøv igjen»: ikonet forsvinner.
 - [ ] Kort og utkast: åpne kortet til en prikk og ⌥-klikk noe: kortet lukkes. Klikk en prikk mens et tomt utkast er åpent:
       utkastet lukkes. Har du skrevet noe i utkastet, blir det liggende, men det du klikket sist ligger øverst.
 - [ ] **VS Code og desktop-appen** (hvis du bruker dem): start Claude Code i samme repo der og skriv én melding. Står
@@ -194,10 +197,10 @@ Første gang lages tokenet i `~/.pek/token`.
 3. Innstillingssiden åpnes av seg selv første gang. Senere: høyreklikk Pek-ikonet → Alternativer, eller tannhjulet nederst
    i biblioteket (Pek-ikonet åpner nå biblioteket). Fest ikonet via puslespill-ikonet.
 4. Kopier tokenet: `pek token | pbcopy`. Lim det inn, la porten stå på 4747, og klikk **Lagre og test**.
-   ✅ Forventet: «Tilkoblet pek 0.0.0 ✓».
-5. **Skjermbilder (ikke testet før, se punkt 0):** klikk **Tillat skjermbilder**. Chrome spør om tilgang til
-   «alle nettsteder». Godta.
-   ✅ Forventet: «Skjermbilder er på ✓». Fortell meg hvis dialogen ikke kommer, eller hvis den sier noe rart.
+   ✅ Forventet: «Tilkoblet · pek 0.3.0» i grønt ved Daemon, og skjemaet foldes bort (det kommer tilbake med «Endre»).
+   Versjonen øverst (ved Pek-logoen) er extensionens; er de ulike, sier siden fra.
+5. **Skjermbilder:** klikk **Tillat** ved Skjermbilder. Chrome spør om tilgang til «alle nettsteder». Godta.
+   ✅ Forventet: «På» i grønt. Fortell meg hvis dialogen ikke kommer, eller hvis den sier noe rart.
 
 Etter en ny `pnpm -r build`: klikk ↻ på Pek-kortet i `chrome://extensions`. Åpne localhost-faner får det nye scriptet automatisk.
 (Bruk den bygde mappen. `pnpm --filter extension dev` virker også, men åpner ikke Chrome selv: da laster du inn `.output/chrome-mv3-dev` i stedet, og har to Pek-er hvis begge er lastet inn.)
@@ -218,10 +221,10 @@ pnpm --filter playground dev
 
 Gå gjennom listen og noter det som ikke stemmer:
 
-- [ ] Hold **⌥** og beveg musen over «Priser» i headeren. Du skal se en rosa ramme og en etikett som `NavButton · a.rounded-lg.px-4:nth-of-type(2)`.
+- [ ] Hold **⌥** og beveg musen over «Priser» i headeren. Du skal se en blå ramme og en etikett som `NavButton · a.rounded-lg.px-4:nth-of-type(2)`.
 - [ ] Slipp ⌥. Rammen forsvinner.
 - [ ] **⌥ + klikk** på «Priser». En popover åpner seg under knappen, og siden **navigerer ikke** og laster ikke ned noe.
-- [ ] Skriv `gjør denne mindre og mer diskret` og trykk **Enter**. Toasten viser «Pin #1 lagret», og en rosa prikk med «1» sitter i hjørnet av knappen.
+- [ ] Skriv `gjør denne mindre og mer diskret` og trykk **Enter**. Toasten viser «Pin #1 lagret», og en prikk med «1» sitter i hjørnet av knappen.
 - [ ] I terminalfane 1 logger daemonen pinen. I repoet: `ls .pek/pins`, `cat .pek/QUEUE.md`, og `open .pek/shots/*.png` for å se utsnittet. Det skal være skarpt og vise knappen med litt marg.
 - [ ] ⌥-klikk på «Legg i kurv» og trykk **Esc**. Knappen skal fortsatt si «Legg i kurv», så siden fikk ikke klikket.
 - [ ] Klikk «Bestill nå» (vanlig klikk) for å åpne modalen. ⌥-klikk «Send bestilling», skriv litt og trykk **Esc**. Bare popoveren lukkes, modalen blir stående, og ingenting havner i e-postfeltet.
@@ -300,7 +303,7 @@ Når noe ikke virker: lim inn utskriften fra `pek doctor <adressen>` sammen med 
 | Symptom | Sjekk |
 |---|---|
 | Usikker på hva som er galt | `pek doctor <adressen>` i repoet. Linjer med ✗ er feil, ! er advarsler |
-| «Pek-daemonen svarer ikke» | Kjører `pek start`? Samme port i innstillingene som daemonen (4747)? |
+| «Pek-daemonen svarer ikke», eller rødt ikon på skinnen | Kjører `pek start`? Samme port i innstillingene som daemonen (4747)? Klikk ikonet og «Prøv igjen» |
 | «Tokenet stemmer ikke» | `pek token \| pbcopy` og lim inn på nytt |
 | «Fant ingen dev-server i et git-repo» | Kjører dev-serveren, og ligger mappen i et git-repo? Test: `curl -s -H "x-pek-token: $(cat ~/.pek/token)" "http://127.0.0.1:4747/resolve?origin=http://localhost:3000"` |
 | ⌥-hover virker, men ⌥-klikk gjør ingenting | Spike-extensionen fra M0 («Pek spike S1 – component chain») er fortsatt lastet og spiser klikket. Fjern den i `chrome://extensions` og last fanen på nytt |

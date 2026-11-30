@@ -333,9 +333,26 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
 
 ### 7.8 Utseende (28.11)
 - To utseender, valgt i innstillingene (lagret under `pek:look`, adskilt fra tokenet): **Følger siden** (standard) gir lyst
-  glass på lyse sider og mørkt glass på mørke, med blå–lilla aksent; **Alltid mørkt** gir mørkt glass med cyan. Alle
-  farger er CSS-variabler i `style.css`, så et nytt utseende er et sett variabler. Skisser av fire retninger:
-  designartefakten «Pek – visuelle retninger».
+  glass på lyse sider og mørkt glass på mørke, med blå–lilla aksent; **Alltid mørkt** gir mørkt glass med cyan. Skisser
+  av fire retninger: designartefakten «Pek – visuelle retninger».
+- **Felles uttrykk** (30.11, [#26](https://github.com/egeiran/pek/issues/26)): alt Pek viser (overlayet, fangingen,
+  biblioteket, innstillingene) bygger på `lib/ui/tokens.css` (farger per utseende, og skalaer for avstand, radius,
+  skriftstørrelse, kontrollhøyde og varighet) og `lib/ui/components.css` (tastetopper, knapper med varianter og
+  størrelser, statusbrikken, felt). Ikonene ligger i `lib/ui/icons.tsx`, målene koden plasserer paneler etter i
+  `lib/ui/sizes.ts`, og utseendet følges live overalt med `useLook()` (før leste biblioteket og fangingen det bare én
+  gang). Lyst glass virker både på roten (bibliotek- og innstillingssiden) og på et panel. En test sjekker at hver
+  farge og dens `-rgb` stemmer, at målene i CSS og kode er like, og at komponent-CSS-en ikke har egne fargeverdier.
+  Referanser er lilla helt gjennom: fange-popoveren bruker referansefargen som aksent.
+- **Innstillingssiden** følger utseendet: mørk med «Alltid mørkt», systemets lys/mørk-modus med «Følger siden» (svaret
+  på #26s åpne spørsmål). Status først (daemon med versjon, skjermbilder, utseende), oppsettstegene bare når noe mangler
+  (eller bak «Endre»), utseendet som to små bilder av en popover på lys og mørk side, og tastene som tastetopper i stedet
+  for «Bruk»-listen. Versjonen (0.3.0) er felles for extensionen og daemonen; er de ulike, sier siden fra.
+- **Eget ikon** for verktøylinjen og extensions-siden (`assets/icon.svg`, PNG-er tegnet med Chrome for Testing).
+- **Daemonen utenfor rekkevidde:** før sto feilen bare i et åpent utkast. Nå får skinnen et rødt ikon når et kall fra
+  siden sier at daemonen er nede, mangler token, har feil token eller er for gammel (med ⌥, eller når siden har prikker,
+  så sider der du ikke bruker Pek forblir rene). Klikk gir hva som er galt og «Prøv igjen» eller «Åpne innstillinger»;
+  bare ekte klikk teller. Ingen ny polling: pin- og valgpollingen som finnes, merker det. Kommandoer i feilmeldinger
+  (`pek start`) vises som kode, ikke med backticks.
 - «Følger siden» avgjøres per panel: første bakgrunn som er minst halvveis dekkende, fra elementet panelet hører til
   og utover (`rgb`, `oklch`, `lab` …; Tailwind 4 bruker oklch). Gradienter teller (30.11, [#12](https://github.com/egeiran/pek/issues/12)):
   fargestoppene i `background-image` gir en snitt-lyshet (vektet med alfa), lagt over elementets egen farge, så
@@ -570,7 +587,11 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   nå («levert til «Pek #3» · jobber»); `set_status` ber om korte fremdriftsnotater. Ingen endring i dataformatet
   (`delivered` fantes). Testet: enhetstester (status, velger, MCP-beskrivelsen) og e2e (prikken etter hooken, øktens
   tilstand fra en falsk `claude agents`). PostToolUse-hook valgt bort (§12).
-- [ ] Felles uttrykk for Peks egne sider: innstillingssiden, ikon og nye paneler får overlayets tokens og komponenter (§7.8) ([#26](https://github.com/egeiran/pek/issues/26))
+- [x] Felles uttrykk for Peks egne sider ([#26](https://github.com/egeiran/pek/issues/26), 30.11, §7.8): tokens og
+  komponenter i `lib/ui/`, ny innstillingsside, biblioteket og fangingen i takt (lys ramme på lys side, live
+  utseende, ikoner i stedet for tegn), eget ikon, versjon 0.3.0, varsel på skinnen når daemonen er utenfor rekkevidde.
+  Testet: enhetstester (tokens, utseende, varsel, meldinger, ikoner, versjon), e2e (versjon, varsel som et script ikke
+  kan åpne, gradient), og før/etter-bilder med `pnpm --filter e2e shots`.
 
 **M3 – v2 → open source**
 - [ ] «Gjør som dette» (§7.11, [#16](https://github.com/egeiran/pek/issues/16)): fang element fra *andres* sider som referanse på en pin, i en lokal bank som rydder seg selv.

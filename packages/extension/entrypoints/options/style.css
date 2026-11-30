@@ -1,127 +1,445 @@
-:root {
-  color-scheme: light dark;
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-  --accent: #e5177e;
-}
+/*
+ * The settings page (#26): the overlay's tokens and components on a page of its own. «Alltid mørkt» is dark,
+ * «Følger siden» follows the system (lib/ui/use-look.ts). Layout: one column of cards, status first.
+ */
+@import "../../lib/ui/tokens.css";
+@import "../../lib/ui/components.css";
+
+html,
 body {
   margin: 0;
 }
-main {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 32px 24px 64px;
+
+html {
+  background: Canvas;
 }
-h1 {
-  margin: 0;
-  color: var(--accent);
-  font-size: 32px;
+
+.pek-page {
+  min-height: 100vh;
+  background: var(--ground);
+  color: var(--text);
+  font: var(--fs-base) / 1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
 }
-.lead {
-  margin-top: 4px;
-  opacity: 0.75;
-}
-section {
-  margin-top: 28px;
-}
-h2 {
-  font-size: 17px;
-}
-form {
+
+.pek-page__main {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: end;
-}
-label {
-  display: flex;
-  flex: 1 1 260px;
   flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
-  font-weight: 600;
-}
-label.narrow {
-  flex: 0 0 100px;
-}
-input {
-  padding: 8px 10px;
-  border: 1px solid #9ca3af;
-  border-radius: 8px;
-  font: inherit;
-}
-button {
-  padding: 8px 14px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--accent);
-  color: #fff;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-button:disabled {
-  opacity: 0.5;
-}
-.status {
-  font-size: 14px;
-}
-.status--ok {
-  color: #16a34a;
-}
-.status--error {
-  color: #dc2626;
-}
-code,
-kbd {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgb(127 127 127 / 0.15);
-  font-family: ui-monospace, Menlo, monospace;
-  font-size: 0.9em;
+  gap: var(--space-7);
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 40px var(--space-8) 64px;
 }
 
-label.choice {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  margin: 6px 0;
-  font-weight: 500;
-}
-
-/* Tabs: «Generelt» and «Referanser» (the library page in settings mode, in its own look). */
-main.wide {
+.pek-page__main--wide {
   max-width: 1140px;
 }
 
-.tabs {
+.pek-page__head {
   display: flex;
-  gap: 4px;
-  margin: 8px 0 20px;
-  border-bottom: 1px solid rgb(0 0 0 / 0.1);
+  align-items: center;
+  gap: var(--space-5);
 }
 
-.tabs button {
-  padding: 8px 14px;
+.pek-page__logo {
+  border-radius: var(--radius-sm);
+}
+
+.pek-page h1 {
+  margin: 0;
+  font: 650 20px / 1 var(--sans);
+  letter-spacing: -0.01em;
+}
+
+.pek-page__version {
+  padding: 3px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font: 500 var(--fs-xs) / 1 var(--mono);
+}
+
+.pek-tabs {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--chip);
+}
+
+.pek-tabs button {
+  height: 28px;
+  padding: 0 14px;
   border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font: 600 var(--fs-md) / 1 var(--sans);
   cursor: pointer;
+  transition: color var(--dur-fast), background-color var(--dur-fast);
 }
 
-.tabs button[aria-selected="true"] {
-  border-bottom-color: currentColor;
+.pek-tabs button:hover {
+  color: var(--text);
+}
+
+.pek-tabs button[aria-selected="true"] {
+  background: var(--panel-solid);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 0.2), inset 0 0 0 1px var(--hairline);
+}
+
+.pek-tabs button:focus-visible,
+.pek-look:focus-within {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
+  outline-offset: 2px;
+}
+
+/* ---- cards and rows ---- */
+
+.pek-card-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-solid);
+  box-shadow: inset 0 1px 0 var(--hi), 0 1px 3px rgb(var(--shadow-rgb) / 0.08);
+}
+
+.pek-row {
+  padding: 14px var(--space-7);
+}
+
+.pek-row + .pek-row {
+  border-top: 1px solid var(--hairline);
+}
+
+.pek-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-5);
+  min-height: var(--control);
+}
+
+.pek-row__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--control);
+  height: var(--control);
+  border-radius: var(--radius-md);
+  background: rgb(var(--accent-rgb) / 0.1);
+  color: var(--accent-text);
+}
+
+.pek-row__icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.pek-row__title {
+  margin: 0;
+  font: 600 var(--fs-lg) / 1.2 var(--sans);
+}
+
+.pek-row__action {
+  margin-left: auto;
+}
+
+.pek-row__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  margin: var(--space-5) 0 0 40px;
+}
+
+.pek-row__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-md);
+}
+
+.pek-row__note {
+  margin: 0;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-md);
+}
+
+.pek-row__note--warn {
+  border-color: rgb(var(--warn-rgb) / 0.35);
+  background: rgb(var(--warn-rgb) / 0.1);
+  color: var(--warn);
+}
+
+.pek-row__note--error {
+  border-color: rgb(var(--danger-rgb) / 0.35);
+  background: rgb(var(--danger-rgb) / 0.08);
+  color: var(--danger);
+}
+
+.pek-page code {
+  padding: 1px 5px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--chip);
+  font: var(--fs-md) var(--mono);
+}
+
+/* ---- setup: only while something is missing ---- */
+
+.pek-setup__steps {
+  margin: 0 0 var(--space-5);
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.pek-setup__steps li + li {
+  margin-top: var(--space-2);
+}
+
+.pek-setup__fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4);
+}
+
+.pek-setup__fields label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--muted);
+  font: 600 var(--fs-sm) / 1.2 var(--sans);
+}
+
+.pek-setup__token {
+  flex: 1 1 240px;
+}
+
+.pek-setup__port {
+  flex: 0 0 96px;
+}
+
+.pek-setup .pek-field {
+  height: var(--control);
+  padding-block: 0;
+}
+
+/* ---- the look: two small pictures ---- */
+
+.pek-looks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+}
+
+.pek-look {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--chip);
+  cursor: pointer;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+
+.pek-look:hover {
+  border-color: rgb(var(--accent-rgb) / 0.35);
+}
+
+.pek-look[data-chosen="true"] {
+  border-color: rgb(var(--accent-rgb) / 0.65);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.14);
+}
+
+.pek-look__scene {
+  display: flex;
+  height: 92px;
+}
+
+.pek-look__ground {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+/* A light page and a dark page behind the little popover (fixed colours: they are pages, not Pek). */
+.pek-look__ground[data-ground="light"] {
+  background: linear-gradient(160deg, #f8fafc, #e2e8f0);
+}
+
+.pek-look__ground[data-ground="dark"] {
+  background: linear-gradient(160deg, #1e1b4b, #0f172a);
+}
+
+.pek-look__mini {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 132px;
+  padding: 7px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: inset 0 1px 0 var(--hi), var(--shadow);
+  color: var(--text);
+}
+
+.pek-look__line {
+  width: 55%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--muted);
+  opacity: 0.5;
+}
+
+.pek-look__field {
+  overflow: hidden;
+  padding: 4px 6px;
+  border: 1px solid rgb(var(--accent-rgb) / 0.55);
+  border-radius: 6px;
+  background: var(--chip);
+  font: 9.5px / 1.2 var(--sans);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pek-look__keys {
+  display: flex;
+  gap: 3px;
+}
+
+.pek-look__keys .pek-kbd {
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 4px;
+  font-size: 8px;
+}
+
+.pek-look__text {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-6);
+  border-top: 1px solid var(--hairline);
+}
+
+.pek-look__text input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.pek-look__text strong {
+  display: block;
   font-weight: 600;
 }
+
+.pek-look__text small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.pek-look__text svg {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  color: var(--accent-text);
+}
+
+/* ---- keys ---- */
+
+.pek-keys-box {
+  padding: 14px var(--space-7);
+}
+
+.pek-keys-box h2 {
+  margin: var(--space-2) 0 var(--space-4);
+  color: var(--muted);
+  font: 600 var(--fs-xs) / 1 var(--sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pek-keymap {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-7);
+  margin: 0 0 var(--space-7);
+}
+
+.pek-keymap__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.pek-keymap dt {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 104px;
+}
+
+.pek-keymap dd {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-md);
+}
+
+.pek-keymap__word {
+  color: var(--muted);
+  font: 500 var(--fs-xs) / 1 var(--mono);
+}
+
+/* ---- «Referanser»: the library page in settings mode ---- */
 
 iframe.references {
   display: block;
   width: 100%;
-  height: calc(100vh - 180px);
+  height: calc(100vh - 150px);
   min-height: 520px;
   border: 0;
-  border-radius: 16px;
-  background: #0b1119;
+  background: transparent;
+}
+
+@media (max-width: 560px) {
+  .pek-page__main {
+    padding-inline: var(--space-7);
+  }
+
+  .pek-tabs {
+    margin-left: 0;
+  }
+
+  .pek-page__head {
+    flex-wrap: wrap;
+  }
+
+  .pek-row__body {
+    margin-left: 0;
+  }
+
+  .pek-looks,
+  .pek-keymap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pek-page *,
+  .pek-page *::before,
+  .pek-page *::after {
+    transition: none !important;
+  }
 }

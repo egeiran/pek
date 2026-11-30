@@ -1,4 +1,5 @@
-// Stroke icons for the overlay (plan §7.8). Decorative: the button around each has the label.
+// Pek's stroke icons (plan §7.8, #26), for the overlay, the capture UI, the library and the settings page.
+// Decorative: the control around each has the label.
 import type { ReactNode } from "react";
 
 function Icon({ children, width = 2 }: { children: ReactNode; width?: number }) {
@@ -114,5 +115,61 @@ export const GearIcon = () => (
   <Icon>
     <circle cx="12" cy="12" r="3" />
     <path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" />
+  </Icon>
+);
+
+export const PlusIcon = () => (
+  <Icon width={2.2}>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+);
+
+/** Opens somewhere else (a page in a new tab). */
+export const ExternalIcon = () => (
+  <Icon>
+    <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5" />
+  </Icon>
+);
+
+/** The daemon cannot be reached: a plug pulled out. */
+export const OfflineIcon = () => (
+  <Icon>
+    <path d="M9 3v4M15 3v4M6 7h12v3a6 6 0 01-6 6 6 6 0 01-6-6V7zM12 16v5" />
+    <path d="M3 3l18 18" />
+  </Icon>
+);
+
+/** The daemon: a plug. */
+export const PlugIcon = () => (
+  <Icon>
+    <path d="M9 3v4M15 3v4M6 7h12v3a6 6 0 01-6 6 6 6 0 01-6-6V7zM12 16v5" />
+  </Icon>
+);
+
+export const CameraIcon = () => (
+  <Icon>
+    <path d="M4 8a2 2 0 012-2h1.5l1.5-2h6l1.5 2H18a2 2 0 012 2v9a2 2 0 01-2 2H6a2 2 0 01-2-2V8z" />
+    <circle cx="12" cy="12.5" r="3.5" />
+  </Icon>
+);
+
+/** The look: half light, half dark. */
+export const LookIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8" />
+    <path d="M12 4a8 8 0 010 16z" fill="currentColor" stroke="none" />
+  </Icon>
+);
+
+export const KeyboardIcon = () => (
+  <Icon>
+    <rect x="3" y="6" width="18" height="12" rx="2" />
+    <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
+  </Icon>
+);
+
+export const ChevronIcon = () => (
+  <Icon>
+    <path d="M9 6l6 6-6 6" />
   </Icon>
 );

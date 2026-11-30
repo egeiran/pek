@@ -17,15 +17,17 @@ import { requestChainEntries } from "@/lib/probe-client";
 import { reanchor } from "@/lib/reanchor";
 import { selectorFor } from "@/lib/selector";
 import { send } from "@/lib/send";
-import { ACTIVE_STATUSES, askToast, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
+import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
+import { plainText, Rich } from "@/lib/ui/rich";
 import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
-import { CheckIcon, CloseIcon, Kbd, LibraryIcon, PageIcon, PagePlusIcon, PenIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "./icons";
+import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
+import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PageIcon, PagePlusIcon, PenIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "@/lib/ui/icons";
 
 const POLL_MS = 2000;
 /** How often a dev page asks whether an agent wants you to pick references. */
 const PICK_POLL_MS = 3000;
 const SESSION_POLL_MS = 5000; // what the session of an open, sent pin's card does (#25)
-const POPOVER_WIDTH = 320;
+const POPOVER_WIDTH = SIZES.popoverWidth;
 const POPOVER_HEIGHT = 150;
 /** One row of «som denne» thumbnails with their captions (refs.css). */
 const REFS_ROW_HEIGHT = 84;
@@ -169,7 +171,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
   /** A dot's card and a draft with text can both be open: the one clicked last is on top. */
   const [front, setFront] = useState<"card" | "draft">("draft");
   /** Which list the rail has open: pins without an element, or pins for the whole page. */
-  const [list, setList] = useState<"loose" | "page" | null>(null);
+  const [list, setList] = useState<"loose" | "page" | "daemon" | null>(null);
+  /** Pek cannot reach its daemon (down, no token, wrong token, too old): a warning on the rail (#26). */
+  const [daemonProblem, setDaemonProblem] = useState<PekErrorCode | null>(null);
+  const noteDaemon = useCallback((result: { ok: true } | { ok: false; error: PekErrorCode }) => setDaemonProblem((current) => daemonProblemAfter(current, result)), []);
   /** ⌥ is down (or was a moment ago): the rail offers «pin for hele siden». */
   const [altHeld, setAltHeld] = useState(false);
   const altTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -247,7 +252,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const showToast = useCallback((text: string, action?: Toast["action"]) => {
     const next: Toast = { text, action };
     setToast(next);
-    setTimeout(() => setToast((current) => (current === next ? null : current)), action ? 10_000 : 2500);
+    setTimeout(() => setToast((current) => (current === next ? null : current)), action ? TOAST_MS.action : TOAST_MS.plain);
   }, []);
 
   // ---- repo + pins ----
@@ -260,18 +265,20 @@ export function Overlay({ host }: { host: HTMLElement }) {
     const current = repoRef.current;
     if (current?.repo || (!force && current && Date.now() - current.checkedAt < 2000)) return current;
     const result = await send("resolve", { origin: location.origin });
+    noteDaemon(result);
     const next: RepoState = result.ok
       ? { repo: result.data.repo, error: result.data.repo ? undefined : "no_repo", checkedAt: Date.now() }
       : { repo: null, error: result.error, checkedAt: Date.now() };
     repoRef.current = next;
     setRepoState(next);
     return next;
-  }, []);
+  }, [noteDaemon]);
 
   const refreshPins = useCallback(async () => {
     const repo = repoRef.current?.repo;
     if (!repo) return;
     const result = await send("listPins", { repo });
+    noteDaemon(result);
     if (!result.ok) return;
     // The agent just finished one on this page: say so, since its dot is hidden from now on.
     const here = (pin: Pin) => pathOf(pin.page.url) === location.pathname;
@@ -291,7 +298,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         },
       });
     } else if (fixed.length && !showFixedRef.current) showToast(fixedToast(fixed), { label: "Vis", run: () => setShowFixed(true) });
-  }, [showToast]);
+  }, [showToast, noteDaemon]);
 
   /** Send the answer typed under the agent's question. */
   const sendReply = useCallback(
@@ -362,6 +369,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
     const check = async () => {
       if (document.visibilityState !== "visible") return;
       const result = await send("openPicks", { repo: repoKnown });
+      noteDaemon(result);
       if (!result.ok) return;
       for (const pick of result.data) {
         if (seenPicks.current.has(pick.id)) continue;
@@ -372,7 +380,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
     void check();
     const timer = setInterval(() => void check(), PICK_POLL_MS);
     return () => clearInterval(timer);
-  }, [repoKnown, showToast]);
+  }, [repoKnown, showToast, noteDaemon]);
 
   useEffect(() => {
     const onFocus = () => void refreshPins();
@@ -1198,7 +1206,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
       )}
     </>
   );
-  const railShown = altHeld || loose.length > 0 || fixedHere > 0 || wholePagePins.length > 0;
+  // A daemon problem shows with ⌥, or when the page has dots (they may be stale): not on pages where you don't use Pek.
+  const railShown = altHeld || loose.length > 0 || fixedHere > 0 || wholePagePins.length > 0 || (daemonProblem !== null && pagePins.length > 0);
   const railSurface = railShown ? surfaceAt(innerWidth - 28, innerHeight / 2) : "dark";
 
   return (
@@ -1263,7 +1272,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         <div
           className="pek-card pek-enter"
           data-surface={surfaceOf(openPlaced?.el)}
-          style={{ top: openPinRect.top + 16, left: Math.min(openPinRect.right - 10, innerWidth - 292), zIndex: front === "card" ? 2 : 1 }}
+          style={{ top: openPinRect.top + 16, left: Math.min(openPinRect.right - 10, innerWidth - SIZES.cardWidth - 12), zIndex: front === "card" ? 2 : 1 }}
           onPointerDown={() => setFront("card")}
         >
           <div className="pek-card__head">
@@ -1271,7 +1280,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
             <span className="pek-state" data-status={openPinData.status} data-delivered={pickedUp(openPinData) || undefined}>
               {pinStateLabel(openPinData)}
             </span>
-            <button type="button" className="pek-close" aria-label="Lukk" tabIndex={-1} onClick={() => setOpenPin(null)}>
+            <button type="button" className="pek-close pek-button pek-button--ghost pek-button--sm pek-button--icon" aria-label="Lukk" tabIndex={-1} onClick={() => setOpenPin(null)}>
               <CloseIcon />
             </button>
           </div>
@@ -1283,6 +1292,19 @@ export function Overlay({ host }: { host: HTMLElement }) {
             </p>
           )}
           {thread(openPinData)}
+          {openPinData.deliverTo && (
+            <p className="pek-card__meta">
+              <TerminalIcon />
+              <span>
+                {deliveryLabel(
+                  openPinData.delivered,
+                  sentTo[openPinData.id] ?? sessionInfo?.byId[openPinData.deliverTo]?.title,
+                  !!sessionInfo,
+                  sessionInfo?.byId[openPinData.deliverTo]?.status,
+                )}
+              </span>
+            </p>
+          )}
           <div className="pek-card__actions">
             {ACTIVE_STATUSES.includes(openPinData.status) && (
               <button
@@ -1312,16 +1334,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
             >
               <TrashIcon />
             </button>
-            {openPinData.deliverTo && (
-              <span className="pek-card__meta">
-                {deliveryLabel(
-                  openPinData.delivered,
-                  sentTo[openPinData.id] ?? sessionInfo?.byId[openPinData.deliverTo]?.title,
-                  !!sessionInfo,
-                  sessionInfo?.byId[openPinData.deliverTo]?.status,
-                )}
-              </span>
-            )}
+
           </div>
         </div>
       )}
@@ -1335,6 +1348,24 @@ export function Overlay({ host }: { host: HTMLElement }) {
           onPointerEnter={() => (railHovered.current = true)}
           onPointerLeave={() => (railHovered.current = false)}
         >
+          {daemonProblem && (
+            <button
+              type="button"
+              className="pek-rail__btn"
+              data-kind="daemon"
+              data-testid="daemon-status"
+              data-problem={daemonProblem}
+              aria-expanded={list === "daemon"}
+              aria-label={plainText(ERROR_TEXT[daemonProblem])}
+              title={plainText(ERROR_TEXT[daemonProblem])}
+              tabIndex={-1}
+              onClick={(event) => {
+                if (realPointerClick(event)) setList((v) => (v === "daemon" ? null : "daemon"));
+              }}
+            >
+              <OfflineIcon />
+            </button>
+          )}
           <button
             type="button"
             className="pek-rail__btn"
@@ -1403,6 +1434,51 @@ export function Overlay({ host }: { host: HTMLElement }) {
               <span className="pek-rail__n">{loose.length}</span>
             </button>
           )}
+        </div>
+      )}
+      {list === "daemon" && daemonProblem && (
+        <div className="pek-loose__list pek-daemon" data-surface={railSurface} role="status" data-testid="daemon-panel">
+          <p className="pek-daemon__title">
+            <OfflineIcon />
+            {daemonProblem === "daemon_down" ? "Ingen kontakt med Pek" : daemonProblem === "old_daemon" ? "Daemonen er utdatert" : "Pek trenger tokenet"}
+          </p>
+          <p className="pek-daemon__text">
+            <Rich text={ERROR_TEXT[daemonProblem]} />
+          </p>
+          <div className="pek-daemon__actions">
+            {daemonProblem === "no_token" || daemonProblem === "bad_token" ? (
+              <button
+                type="button"
+                className="pek-button pek-button--primary pek-button--sm"
+                tabIndex={-1}
+                onClick={(event) => {
+                  if (realPointerClick(event)) void send("openOptions", {});
+                }}
+              >
+                Åpne innstillinger
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="pek-button pek-button--sm"
+                tabIndex={-1}
+                onClick={(event) => {
+                  if (!realPointerClick(event)) return;
+                  void send("health", {}).then((result) => {
+                    noteDaemon(result);
+                    if (result.ok) {
+                      setList(null);
+                      void resolveRepo(true).then((state) => {
+                        if (state.repo) void refreshPins();
+                      });
+                    }
+                  });
+                }}
+              >
+                Prøv igjen
+              </button>
+            )}
+          </div>
         </div>
       )}
       {listed.length > 0 && (
@@ -1510,7 +1586,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
             {draft.editable !== null && !draft.notice && !draft.text.trim() && !draft.saving && (
               <button
                 type="button"
-                className="pek-button pek-popover__edit"
+                className="pek-button pek-button--sm pek-popover__edit"
                 title="Rediger teksten direkte (⌥ + dobbeltklikk)"
                 tabIndex={-1}
                 onClick={(event) => {
@@ -1588,10 +1664,18 @@ export function Overlay({ host }: { host: HTMLElement }) {
           )}
           {draft.error && (
             <div className="pek-popover__error">
-              {ERROR_TEXT[draft.error]}
+              <Rich text={ERROR_TEXT[draft.error]} />
               {draft.error === "no_repo" && <> ({location.origin})</>}
               {(draft.error === "no_token" || draft.error === "bad_token") && (
-                <button type="button" className="pek-link" onClick={() => void send("openOptions", {})}>
+                <button
+                  type="button"
+                  className="pek-link"
+                  tabIndex={-1}
+                  onClick={(event) => {
+                    // Only a real click (plan §7.6): a page script must not be able to open the settings through us.
+                    if (realPointerClick(event)) void send("openOptions", {});
+                  }}
+                >
                   Åpne innstillinger
                 </button>
               )}
@@ -1684,11 +1768,13 @@ export function Overlay({ host }: { host: HTMLElement }) {
 
       {toast && (
         <div className="pek-toast" data-surface={surfaceAt(innerWidth / 2, innerHeight - 44)} role="status">
-          <span className="pek-toast__text">{toast.text}</span>
+          <span className="pek-toast__text">
+            <Rich text={toast.text} />
+          </span>
           {toast.action && (
             <button
               type="button"
-              className="pek-toast__action"
+              className="pek-toast__action pek-button pek-button--soft pek-button--sm pek-button--round"
               tabIndex={-1}
               onClick={(event) => {
                 if (!realPointerClick(event)) return;

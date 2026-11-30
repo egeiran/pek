@@ -74,7 +74,8 @@ dev-modus på localhost (f.eks. `next dev` eller Vite).
 3. **Installer extensionen:** `chrome://extensions` → slå på Utviklermodus → **Last inn upakket** →
    `packages/extension/.output/chrome-mv3`. Innstillingene åpnes av seg selv første gang (senere: høyreklikk
    Pek-ikonet → Alternativer, eller tannhjulet i biblioteket). Lim inn tokenet fra `pek token` og trykk
-   **Lagre og test**. Klikk **Tillat skjermbilder** hvis du vil ha utsnitt på pinene.
+   **Lagre og test**. Siden viser status øverst: daemonen, skjermbilder og utseende. Klikk **Tillat** ved
+   Skjermbilder hvis du vil ha utsnitt på pinene.
 4. **Koble til Claude Code:**
    ```bash
    pek install --dry-run   # se hva som vil endres
@@ -107,6 +108,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 | Klikk et bilde under «som denne» i pin-popoveren | Legg en referanse fra banken ved pinen (raden scroller sidelengs; «alle» åpner biblioteket) |
 | Klikk **Pek-ikonet** i verktøylinjen | Biblioteket: et flytende panel over siden, på hvilken som helst side |
 
+- **Når Pek ikke får kontakt** med daemonen (nede, uten token, feil token, for gammel), har skinnen til høyre et rødt
+  ikon (når du holder ⌥, eller når siden har prikker). Klikk det for hva som er galt og «Prøv igjen» eller «Åpne
+  innstillinger».
 - **Prikkene** viser status: en ring som pulserer (åpen), fylt med fast ring (plukket opp: en Claude-økt har fått
   pinen), en bue som snurrer (agenten jobber), gul (venter på svar fra deg). Fiksede pins skjules; haken på skinnen viser dem. Pins som ikke finner elementet sitt etter en endring, ligger
   bak lenke-ikonet på skinnen.
@@ -135,7 +139,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 ## Konfigurasjon
 
 - **Extensionen** (tannhjulet nederst i biblioteket, eller høyreklikk Pek-ikonet → Alternativer):
-  - «Generelt»: token, port, skjermbilder og utseende («Følger siden» eller «Alltid mørkt glass med cyan»).
+  - «Generelt»: status for daemonen (med token og port bak «Endre», eller oppsettet når noe mangler), skjermbilder,
+    utseende («Følger siden» eller «Alltid mørkt», vist som to små bilder) og tastene. Siden selv er mørk med
+    «Alltid mørkt» og følger systemets lys/mørk-modus med «Følger siden».
   - «Referanser»: «Fang på alle sider» med listen «aldri her», smaksprofilen og hele biblioteket.
   - Hurtigtasten ⌥⇧P endrer du på `chrome://extensions/shortcuts`.
 - **`~/.pek/config.json`** (valgfri):

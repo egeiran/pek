@@ -9,13 +9,14 @@
 import type { Pick } from "@pek/shared";
 import { BANK } from "@pek/shared/limits";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DEFAULT_LOOK, LOOK_KEY, normalizeLook, type Theme } from "@/lib/look";
 import { ERROR_TEXT, type DraftTarget, type LibraryItem, type PekErrorCode, type SuggestionItem } from "@/lib/messages";
 import { expiryLabel } from "@/lib/panel";
 import { DEFAULT_REF_SETTINGS, normalizeRefSettings, REF_SETTINGS_KEY, type RefSettings } from "@/lib/ref-settings";
 import { send } from "@/lib/send";
 import { SCREENSHOT_ORIGINS } from "@/lib/settings";
-import { CheckIcon, GearIcon, PinIcon, SearchIcon, TrashIcon } from "../content/icons";
+import { CheckIcon, ChevronIcon, ExternalIcon, GearIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon } from "@/lib/ui/icons";
+import { Rich } from "@/lib/ui/rich";
+import { useLook, usePageSurface } from "@/lib/ui/use-look";
 
 const PAGE = 24;
 const params = new URLSearchParams(location.search);
@@ -32,7 +33,7 @@ function Thumb({ item, mark }: { item: LibraryItem; mark: "check" | "plus" | nul
   return (
     <>
       {item.thumb ? <img src={item.thumb} alt="" /> : <span className="pek-lib-card__none">{item.host}</span>}
-      {mark && <span className="pek-lib-card__mark" aria-hidden="true">{mark === "check" ? <CheckIcon /> : "+"}</span>}
+      {mark && <span className="pek-lib-card__mark" aria-hidden="true">{mark === "check" ? <CheckIcon /> : <PlusIcon />}</span>}
     </>
   );
 }
@@ -67,7 +68,7 @@ function PickView({ id, onDone }: { id: string; onDone: (sent: boolean) => void 
   if (error) {
     return (
       <div className="pek-lib__pick">
-        <p className="pek-lib__error">{error === "unknown" ? "Valget finnes ikke lenger (det er sendt, eller over en time gammelt)." : ERROR_TEXT[error]}</p>
+        <p className="pek-lib__error">{error === "unknown" ? "Valget finnes ikke lenger (det er sendt, eller over en time gammelt)." : <Rich text={ERROR_TEXT[error]} />}</p>
         {back}
       </div>
     );
@@ -110,10 +111,10 @@ function PickView({ id, onDone }: { id: string; onDone: (sent: boolean) => void 
         })}
       </ul>
       <div className="pek-lib__pick-actions">
-        <button type="button" className="pek-lib__primary" disabled={sending || selected.length === 0} data-testid="pick-send" onClick={(event) => real(event) && void answer(selected)}>
+        <button type="button" className="pek-button pek-button--ref" disabled={sending || selected.length === 0} data-testid="pick-send" onClick={(event) => real(event) && void answer(selected)}>
           Send valget{selected.length ? ` (${selected.length})` : ""}
         </button>
-        <button type="button" className="pek-lib__secondary" disabled={sending} onClick={(event) => real(event) && void answer([])}>
+        <button type="button" className="pek-button" disabled={sending} onClick={(event) => real(event) && void answer([])}>
           Ingen av disse
         </button>
       </div>
@@ -226,8 +227,14 @@ function SettingsView() {
             {draftTaste.length}/{BANK.taste}
             {taste?.updatedAt ? ` · sist endret ${new Date(taste.updatedAt).toLocaleString("nb-NO")}` : ""}
           </span>
-          <button type="button" className="pek-lib__primary" disabled={taste !== null && draftTaste === taste.markdown} onClick={(event) => real(event) && void saveTaste()}>
-            {tasteSaved ? "Lagret ✓" : "Lagre"}
+          <button type="button" className="pek-button pek-button--ref pek-button--sm" disabled={taste !== null && draftTaste === taste.markdown} onClick={(event) => real(event) && void saveTaste()}>
+            {tasteSaved ? (
+              <>
+                <CheckIcon /> Lagret
+              </>
+            ) : (
+              "Lagre"
+            )}
           </button>
         </div>
       </section>
@@ -248,7 +255,10 @@ export function Bank() {
 }
 
 function Library() {
-  const [theme, setTheme] = useState<Theme>(DEFAULT_LOOK.theme);
+  // The look follows the settings live (#26). In the panel, the glass is the page's under it (?surface=, read
+  // once by the overlay); in the settings, it follows the system, like the settings page around it.
+  const theme = useLook();
+  const pageSurface = usePageSurface(theme);
   const [pickId, setPickId] = useState<string | null>(params.get("pick"));
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState<string | null>(null);
@@ -265,10 +275,6 @@ function Library() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const loading = useRef(0);
-
-  useEffect(() => {
-    void browser.storage.local.get(LOOK_KEY).then((stored) => setTheme(normalizeLook(stored[LOOK_KEY]).theme));
-  }, []);
 
   const load = useCallback(async () => {
     const ticket = ++loading.current;
@@ -341,7 +347,9 @@ function Library() {
   };
 
   const attached = new Set(draft?.attached ?? []);
-  const surface = theme === "auto" && params.get("surface") === "light" ? "light" : "dark";
+  const surface = SETTINGS ? pageSurface : theme === "auto" && params.get("surface") === "light" ? "light" : "dark";
+  // Same colour scheme as the page around the iframe, or Chrome paints the iframe opaque (settings mode).
+  document.documentElement.style.colorScheme = surface;
 
   if (pickId) {
     return (
@@ -417,6 +425,7 @@ function Library() {
             data-testid="suggestions-toggle"
             onClick={(event) => real(event) && setShowSuggestions((open) => !open)}
           >
+            <ChevronIcon />
             Forslag fra agenten ({suggestions.length})
           </button>
           {showSuggestions && (
@@ -426,12 +435,12 @@ function Library() {
                   <span className="pek-lib-card__host">{suggestion.host}</span>
                   <p>{suggestion.why}</p>
                   <div className="pek-lib-card__actions">
-                    <a className="pek-lib__icon" href={suggestion.url} target="_blank" rel="noreferrer noopener" title="Åpne siden, og fang det du liker med ⌥⇧P">
-                      Åpne ↗
+                    <a className="pek-button pek-button--sm" href={suggestion.url} target="_blank" rel="noreferrer noopener" title="Åpne siden, og fang det du liker med ⌥⇧P">
+                      <ExternalIcon /> Åpne
                     </a>
                     <button
                       type="button"
-                      className="pek-lib__icon pek-lib__icon--danger"
+                      className="pek-button pek-button--sm pek-button--danger"
                       title="Avvis forslaget"
                       onClick={(event) => {
                         if (!real(event)) return;
@@ -455,7 +464,11 @@ function Library() {
         </p>
       )}
 
-      {error && <p className="pek-lib__error">{ERROR_TEXT[error]}</p>}
+      {error && (
+        <p className="pek-lib__error">
+          <Rich text={ERROR_TEXT[error]} />
+        </p>
+      )}
 
       {items !== null && items.length === 0 && !error && (
         <p className="pek-lib__empty">{query || tag ? "Ingen referanser passer." : "Banken er tom. Trykk ⌥⇧P på en side du liker, og klikk et element."}</p>
@@ -489,7 +502,7 @@ function Library() {
               <div className="pek-lib-card__actions">
                 <button
                   type="button"
-                  className="pek-lib__icon"
+                  className="pek-button pek-button--sm pek-button--icon pek-lib__keep"
                   aria-pressed={item.keep}
                   data-testid="library-keep"
                   title={item.keep ? "Beholdes (klikk for å la den utløpe igjen)" : "Behold: utløper aldri"}
@@ -497,12 +510,12 @@ function Library() {
                 >
                   <PinIcon />
                 </button>
-                <a className="pek-lib__icon" href={item.url} target="_blank" rel="noreferrer noopener" title="Åpne siden den er fra">
-                  ↗
+                <a className="pek-button pek-button--sm pek-button--icon" href={item.url} target="_blank" rel="noreferrer noopener" title="Åpne siden den er fra" aria-label="Åpne siden den er fra">
+                  <ExternalIcon />
                 </a>
                 <button
                   type="button"
-                  className="pek-lib__icon pek-lib__icon--danger"
+                  className={`pek-button pek-button--sm pek-button--danger${confirmDelete === item.id ? "" : " pek-button--icon"}`}
                   data-confirm={confirmDelete === item.id}
                   title={confirmDelete === item.id ? "Klikk igjen for å slette" : "Slett"}
                   onClick={(event) => real(event) && void remove(item.id)}
@@ -523,10 +536,10 @@ function Library() {
 
       <footer className="pek-lib__foot">
         <span>
-          {total} {total === 1 ? "referanse" : "referanser"} · rydder seg selv etter {BANK.expiryDays} dager uten bruk
+          {total} {total === 1 ? "referanse" : "referanser"} · ryddes etter {BANK.expiryDays} dager uten bruk
         </span>
         {!SETTINGS && (
-          <button type="button" className="pek-lib__icon" title="Innstillinger" onClick={(event) => real(event) && void browser.runtime.openOptionsPage()}>
+          <button type="button" className="pek-button pek-button--ghost pek-button--sm pek-button--icon" title="Innstillinger" aria-label="Innstillinger" onClick={(event) => real(event) && void browser.runtime.openOptionsPage()}>
             <GearIcon />
           </button>
         )}

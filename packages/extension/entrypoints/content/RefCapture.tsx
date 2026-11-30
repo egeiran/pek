@@ -10,15 +10,18 @@ import { toRect } from "@/lib/capture";
 import type { Rect } from "@/lib/crop";
 import { captureArea, captureElement, parseTags } from "@/lib/design-capture";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
-import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
+import { backgroundsOf, pagePrefersDark, surfaceFor, type Surface } from "@/lib/look";
 import { ERROR_TEXT, type DraftTarget, type PekErrorCode } from "@/lib/messages";
 import { isReferenceGesture, onArm, refMode, requestHide } from "@/lib/ref-mode";
 import { selectorFor } from "@/lib/selector";
 import { send } from "@/lib/send";
 import { BankPanel } from "./BankPanel";
-import { Kbd } from "./icons";
+import { CheckIcon, CloseIcon, Kbd } from "@/lib/ui/icons";
+import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
+import { Rich } from "@/lib/ui/rich";
+import { useLook } from "@/lib/ui/use-look";
 
-const POPOVER_WIDTH = 300;
+const POPOVER_WIDTH = SIZES.popoverWidth; // the same width as a pin's popover (#26; it was 300)
 const POPOVER_HEIGHT = 140;
 const BLOCKED = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick", "contextmenu"] as const;
 /** Not `input`: stopping it at the window would keep it from React's own listener in our shadow root. */
@@ -67,7 +70,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [capturing, setCapturing] = useState(false);
-  const [theme, setTheme] = useState<Theme>(DEFAULT_LOOK.theme);
+  const theme = useLook(); // followed live (#26)
   const [, setFrame] = useState(0);
   const draftRef = useRef<Draft | null>(null);
   const armedRef = useRef(false);
@@ -83,16 +86,12 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     refMode.drafting = draft !== null;
   }, [armed, draft]);
 
-  useEffect(() => {
-    void browser.storage.local.get(LOOK_KEY).then((stored) => setTheme(normalizeLook(stored[LOOK_KEY]).theme));
-  }, []);
-
   const isOurs = useCallback((event: Event) => event.composedPath().includes(host), [host]);
 
   const showToast = useCallback((text: string, action?: Toast["action"]) => {
     const next: Toast = { text, action };
     setToast(next);
-    setTimeout(() => setToast((current) => (current === next ? null : current)), action ? 8000 : 3000);
+    setTimeout(() => setToast((current) => (current === next ? null : current)), action ? TOAST_MS.action : TOAST_MS.plain);
   }, []);
 
   const elementAt = useCallback(
@@ -400,7 +399,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
                 if (realPointerClick(event)) setDraft({ ...draft, attach: !draft.attach });
               }}
             >
-              <span className="pek-ref-attach__box" aria-hidden="true">{draft.attach ? "✓" : ""}</span>
+              <span className="pek-ref-attach__box" aria-hidden="true">{draft.attach && <CheckIcon />}</span>
               Legg ved utkastet på {draft.target.origin.replace(/^https?:\/\//, "")}
             </button>
           )}
@@ -409,7 +408,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
               <span className="pek-ref-motion__done">
                 Bevegelse tatt opp · {draft.motion.frames} bilder
                 <button type="button" className="pek-ref-motion__x" tabIndex={-1} aria-label="Fjern bevegelsen" onClick={(event) => realPointerClick(event) && setDraft({ ...draft, motion: { state: "none" } })}>
-                  ✕
+                  <CloseIcon />
                 </button>
               </span>
             ) : (
@@ -426,8 +425,8 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
               </button>
             )}
           </div>
-          {draft.motion.state === "error" && <div className="pek-popover__error">{ERROR_TEXT[draft.motion.error]}</div>}
-          {draft.error && <div className="pek-popover__error">{ERROR_TEXT[draft.error]}</div>}
+          {draft.motion.state === "error" && <div className="pek-popover__error"><Rich text={ERROR_TEXT[draft.motion.error]} /></div>}
+          {draft.error && <div className="pek-popover__error"><Rich text={ERROR_TEXT[draft.error]} /></div>}
           <div className="pek-keys">
             {draft.saving ? (
               "Lagrer …"
@@ -441,17 +440,19 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         </div>
       )}
       {armed && !draft && (
-        <div className="pek-ref-armed" role="status">
+        <div className="pek-ref-armed" data-surface={surfaceAt(innerWidth / 2, 30)} role="status">
           <span className="pek-ref-badge">referanse</span> Klikk et element · dra for et område <Kbd>esc</Kbd>
         </div>
       )}
       {toast && (
-        <div className="pek-toast" role="status">
-          <span className="pek-toast__text">{toast.text}</span>
+        <div className="pek-toast" data-surface={surfaceAt(innerWidth / 2, innerHeight - 44)} role="status">
+          <span className="pek-toast__text">
+            <Rich text={toast.text} />
+          </span>
           {toast.action && (
             <button
               type="button"
-              className="pek-toast__action"
+              className="pek-toast__action pek-button pek-button--soft pek-button--sm pek-button--round"
               tabIndex={-1}
               onClick={(event) => {
                 if (!realPointerClick(event)) return;

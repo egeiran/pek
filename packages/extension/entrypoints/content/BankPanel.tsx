@@ -7,7 +7,7 @@ import type { Surface, Theme } from "@/lib/look";
 import { clampPlace, defaultPlace, normalizePlace, PANEL_KEY, panelSize, snapPlace, type PanelPlace } from "@/lib/panel";
 import { onHide, onPanel } from "@/lib/ref-mode";
 import { send } from "@/lib/send";
-import { CloseIcon, GripIcon, LibraryIcon, MinimizeIcon } from "./icons";
+import { CloseIcon, GripIcon, LibraryIcon, MinimizeIcon } from "@/lib/ui/icons";
 
 /** A press that moves less than this is a click (the pill opens), not a drag. */
 const CLICK_SLOP = 4;
@@ -28,6 +28,8 @@ export function BankPanel({ surfaceAt, capturing, theme }: { surfaceAt: (x: numb
   const [hidden, setHidden] = useState(false);
   const [place, setPlace] = useState<PanelPlace | null>(null);
   const [src, setSrc] = useState<string | null>(null);
+  // The glass of the page under the panel, read when it opens: the frame matches the library inside it.
+  const [surface, setSurface] = useState<Surface>("dark");
   const [dragging, setDragging] = useState(false);
   const [, setResized] = useState(0);
   const drag = useRef<{ dx: number; dy: number; x0: number; y0: number; moved: boolean; pointer: number } | null>(null);
@@ -48,6 +50,7 @@ export function BankPanel({ surfaceAt, capturing, theme }: { surfaceAt: (x: numb
     const issued = await send("issuePanelKey", {});
     const key = issued.ok ? issued.data.key : "";
     setSrc(`${browser.runtime.getURL("/bank.html")}?surface=${surface}&key=${key}${pick ? `&pick=${encodeURIComponent(pick)}` : ""}`);
+    setSurface(surface);
     // A pick opens the panel unfolded: it is waiting for you.
     setPlace(pick ? clampPlace({ ...next, collapsed: false }, viewport()) : next);
     setOpen(true);
@@ -134,6 +137,7 @@ export function BankPanel({ surfaceAt, capturing, theme }: { surfaceAt: (x: numb
     <div
       className={`pek-layer pek-bank${collapsed ? " pek-bank--pill" : " pek-enter"}`}
       data-theme={theme}
+      data-surface={theme === "auto" ? surface : "dark"}
       style={{ left: current.x, top: current.y, ...(collapsed ? {} : { width: size.width, height: size.height }), ...away }}
       data-dragging={dragging}
       data-testid={collapsed ? "bank-pill" : "bank-panel"}
@@ -146,7 +150,7 @@ export function BankPanel({ surfaceAt, capturing, theme }: { surfaceAt: (x: numb
             <LibraryIcon />
             Bibliotek
           </button>
-          <button type="button" className="pek-bank__icon" tabIndex={-1} aria-label="Lukk biblioteket" onClick={(event) => event.isTrusted && setOpen(false)}>
+          <button type="button" className="pek-bank__icon pek-button pek-button--ghost pek-button--sm pek-button--icon" tabIndex={-1} aria-label="Lukk biblioteket" onClick={(event) => event.isTrusted && setOpen(false)}>
             <CloseIcon />
           </button>
         </>
@@ -156,10 +160,10 @@ export function BankPanel({ surfaceAt, capturing, theme }: { surfaceAt: (x: numb
             <GripIcon />
           </span>
           <span className="pek-bank__title">Bibliotek</span>
-          <button type="button" className="pek-bank__icon" tabIndex={-1} aria-label="Fold sammen" title="Fold sammen" onClick={(event) => event.isTrusted && collapse()}>
+          <button type="button" className="pek-bank__icon pek-button pek-button--ghost pek-button--sm pek-button--icon" tabIndex={-1} aria-label="Fold sammen" title="Fold sammen" onClick={(event) => event.isTrusted && collapse()}>
             <MinimizeIcon />
           </button>
-          <button type="button" className="pek-bank__icon" tabIndex={-1} aria-label="Lukk biblioteket" title="Lukk" onClick={(event) => event.isTrusted && setOpen(false)}>
+          <button type="button" className="pek-bank__icon pek-button pek-button--ghost pek-button--sm pek-button--icon" tabIndex={-1} aria-label="Lukk biblioteket" title="Lukk" onClick={(event) => event.isTrusted && setOpen(false)}>
             <CloseIcon />
           </button>
         </div>

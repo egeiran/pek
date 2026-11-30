@@ -1,7 +1,9 @@
 // The library panel's place on the page (plan §7.11): dragged by its bar, it snaps to an edge when
 // let go near one, folds into a pill, and remembers where it was (per browser, not per site).
+import { SIZES } from "./ui/sizes";
+
 export const PANEL_KEY = "pek:panel";
-export const PANEL_WIDTH = 360;
+export const PANEL_WIDTH = SIZES.panelWidth;
 export const PANEL_MAX_HEIGHT = 580;
 /** Distance kept from the window's edges, and how close counts as «at the edge». */
 const MARGIN = 12;

@@ -351,7 +351,10 @@ async function main(): Promise<void> {
     const options = await context.newPage();
     await options.goto(`chrome-extension://${extensionId}/options.html`);
     await waitFor("connection status", async () => (await options.getByTestId("connection").textContent())?.includes("Tilkoblet"));
-    await waitFor("screenshot status", async () => (await options.getByTestId("screenshots").textContent())?.includes("på"));
+    await waitFor("screenshot status", async () => (await options.getByTestId("screenshots").getAttribute("data-state")) === "on");
+    // #26: a real version, the same in the extension and the daemon (no warning about a mismatch).
+    assertEqual(await options.getByTestId("version").textContent(), "0.3.0", "extension version on the settings page");
+    assertEqual(await options.getByTestId("version-mismatch").count(), 0, "no version mismatch");
     await options.close();
   });
 
@@ -1034,6 +1037,29 @@ async function main(): Promise<void> {
     await dot(page, areaPin.number).waitFor({ timeout: 5000 });
   });
 
+  await step("without the daemon the rail says so, a page script cannot open it, and it goes when the daemon is back (#26)", async () => {
+    const sw = context.serviceWorkers()[0];
+    assert(sw, "no service worker");
+    // Port 9: nothing listens, so every call from the page is «daemon_down» (the picks poll notices within 3 s).
+    await sw.evaluate(async (t) => chrome.storage.local.set({ "pek:settings": { token: t, port: 9 } }), token);
+    const status = page.locator("pek-overlay [data-testid=daemon-status]");
+    const panel = page.locator("pek-overlay [data-testid=daemon-panel]");
+    await page.keyboard.down("Alt");
+    await waitFor("the rail warns", async () => (await status.count()) === 1, 8000);
+    await page.keyboard.up("Alt");
+    assertEqual(await status.getAttribute("data-problem"), "daemon_down", "the problem");
+    await page.evaluate(() => (document.querySelector("pek-overlay")?.shadowRoot?.querySelector("[data-testid=daemon-status]") as HTMLElement | null)?.click());
+    await page.waitForTimeout(300);
+    assertEqual(await panel.count(), 0, "panel opened by a page script");
+    await status.click();
+    await panel.waitFor();
+    assertEqual(await panel.locator("code").textContent(), "pek start", "the command as code, not in backticks");
+    await page.screenshot({ path: join(shotsDir, "15-daemon-down.png") });
+    await sw.evaluate(async ([t, port]) => chrome.storage.local.set({ "pek:settings": { token: t, port } }), [token, DAEMON_PORT] as const);
+    await panel.getByRole("button", { name: "Prøv igjen" }).click();
+    await waitFor("the warning goes", async () => (await status.count()) === 0 && (await panel.count()) === 0, 8000);
+  });
+
   // ---------- «gjør som dette»: references from other sites (plan §7.11) ----------
 
   const foreignPort = await startForeignSite();
@@ -1456,7 +1482,7 @@ async function main(): Promise<void> {
     await options.locator("input[name=port]").fill(String(DAEMON_PORT));
     await options.getByRole("button", { name: "Lagre og test" }).click();
     await waitFor("connected", async () => (await options.getByTestId("connection").textContent())?.includes("Tilkoblet"));
-    assert((await options.getByTestId("screenshots").textContent())?.includes("av"), "screenshots should be off by default");
+    assertEqual(await options.getByTestId("screenshots").getAttribute("data-state"), "off", "screenshots should be off by default");
     await options.close();
 
     const pin = await saveInOpenTab("lagt inn før installasjon");

@@ -1,7 +1,20 @@
 /* «Gjør som dette» (plan §7.11): the capture UI (RefCapture) and references on a pin draft. */
 
+/*
+ * A reference is purple through and through (#26): the capture's popover and pill take the references' hue as
+ * their accent, so focus rings, keycaps and buttons match the badge. Specific enough to win over the light glass.
+ */
+.pek-layer[data-theme] :is(.pek-ref-popover, .pek-ref-armed)[data-surface] {
+  --accent: var(--ref);
+  --accent-2: var(--ref);
+  --accent-rgb: var(--ref-rgb);
+  --accent-2-rgb: var(--ref-rgb);
+  --accent-text: var(--ref-text);
+  --on-accent: var(--on-ref);
+}
+
 .pek-outline--ref {
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: rgb(var(--ref-rgb) / 0.06);
   box-shadow: 0 0 0 1.5px rgb(var(--ref-rgb) / 0.95), 0 0 0 5px rgb(var(--ref-rgb) / 0.14), 0 0 16px rgb(var(--ref-rgb) / 0.28);
 }
@@ -30,8 +43,8 @@
   height: 18px;
   padding: 0 6px;
   margin-right: 4px;
-  border-radius: 5px;
-  font: 600 10px/1 var(--mono);
+  border-radius: var(--radius-xs);
+  font: 600 var(--fs-xs)/1 var(--mono);
   letter-spacing: 0.02em;
   text-transform: uppercase;
   color: var(--ref-text);
@@ -47,10 +60,10 @@
   margin: 8px 0 0;
   padding: 6px 8px;
   border: 1px solid var(--hairline);
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--chip);
   color: var(--text);
-  font: 500 12px/1.3 var(--sans);
+  font: 500 var(--fs-md)/1.3 var(--sans);
   text-align: left;
   cursor: pointer;
 }
@@ -60,10 +73,14 @@
   place-items: center;
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid rgb(var(--ref-rgb) / 0.5);
-  color: var(--on-accent);
-  font-size: 11px;
+  color: var(--on-ref);
+}
+
+.pek-ref-attach__box svg {
+  width: 11px;
+  height: 11px;
 }
 
 .pek-ref-attach[aria-pressed="true"] .pek-ref-attach__box {
@@ -80,14 +97,14 @@
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--text);
   background: var(--panel);
   -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5);
   backdrop-filter: blur(var(--blur)) saturate(1.5);
   border: 1px solid rgb(var(--ref-rgb) / 0.4);
   box-shadow: inset 0 1px 0 var(--hi), var(--shadow);
-  font: 500 12px/1 var(--sans);
+  font: 500 var(--fs-md)/1 var(--sans);
   pointer-events: none;
 }
 
@@ -104,10 +121,10 @@
   gap: 7px;
   padding: 5px 9px;
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--chip);
   color: var(--text);
-  font: 500 11.5px/1.2 var(--sans);
+  font: 500 var(--fs-sm)/1.2 var(--sans);
 }
 
 .pek-ref-motion__record {
@@ -122,7 +139,7 @@
 .pek-ref-motion__dot {
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--danger);
   box-shadow: 0 0 0 3px rgb(var(--danger-rgb) / 0.18);
 }
@@ -133,11 +150,26 @@
 }
 
 .pek-ref-motion__x {
-  padding: 0 2px;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
   border: 0;
+  border-radius: var(--radius-xs);
   background: none;
   color: var(--muted);
   cursor: pointer;
+}
+
+.pek-ref-motion__x:hover {
+  background: var(--chip);
+  color: var(--text);
+}
+
+.pek-ref-motion__x svg {
+  width: 11px;
+  height: 11px;
 }
 
 /* «Som denne» on a pin draft: what is attached first, then the latest from the bank, four to a row. */
@@ -156,13 +188,13 @@
 }
 
 .pek-refs__title {
-  font: 600 11px/1 var(--sans);
+  font: 600 var(--fs-sm)/1 var(--sans);
   letter-spacing: 0.02em;
   color: var(--ref-text);
 }
 
 .pek-refs__hint {
-  font: 500 10.5px/1 var(--sans);
+  font: 500 var(--fs-xs)/1 var(--sans);
   color: var(--muted);
 }
 
@@ -221,7 +253,7 @@
   box-sizing: border-box;
   overflow: hidden;
   padding: 4px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--hairline);
   /* A quiet checkerboard: a capture with transparent edges still reads as a picture. */
   background:
@@ -234,11 +266,11 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
 }
 
 .pek-ref-chip__none {
-  font: 600 10px/1.2 var(--mono);
+  font: 600 var(--fs-xs)/1.2 var(--mono);
   color: var(--muted);
   overflow-wrap: anywhere;
   text-align: center;
@@ -252,11 +284,11 @@
   place-items: center;
   width: 17px;
   height: 17px;
-  border-radius: 999px;
-  font: 700 12px/1 var(--sans);
+  border-radius: var(--radius-pill);
+  font: 700 var(--fs-md)/1 var(--sans);
   color: var(--on-accent);
   background: var(--ref);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+  box-shadow: 0 1px 4px rgb(var(--shadow-rgb) / 0.3);
   opacity: 0;
   transform: scale(0.8);
   transition: opacity 0.15s, transform 0.15s;
@@ -269,7 +301,7 @@
 
 .pek-ref-chip__host {
   overflow: hidden;
-  font: 500 9.5px/1.1 var(--mono);
+  font: 500 var(--fs-micro)/1.1 var(--mono);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -332,7 +364,7 @@
 }
 
 .pek-bank[data-dragging="true"] {
-  box-shadow: inset 0 1px 0 var(--hi), 0 30px 70px -18px rgb(0 0 0 / 0.55), 0 0 0 1.5px rgb(var(--ref-rgb) / 0.5);
+  box-shadow: inset 0 1px 0 var(--hi), 0 30px 70px -18px rgb(var(--shadow-rgb) / 0.55), 0 0 0 1.5px rgb(var(--ref-rgb) / 0.5);
 }
 
 /* While dragging, the iframe must not swallow the pointer. */
@@ -370,32 +402,9 @@
 
 .pek-bank__title {
   flex: 1;
-  font: 600 12px/1 var(--sans);
+  font: 600 var(--fs-md)/1 var(--sans);
   letter-spacing: 0.02em;
   color: var(--ref-text);
-}
-
-.pek-bank__icon {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.pek-bank__icon:hover {
-  color: var(--text);
-  background: var(--chip);
-}
-
-.pek-bank__icon svg {
-  width: 13px;
-  height: 13px;
 }
 
 .pek-bank__frame {
@@ -411,7 +420,7 @@
   gap: 2px;
   height: 36px;
   padding: 0 4px 0 2px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 
 .pek-bank__pill {
@@ -421,10 +430,10 @@
   height: 30px;
   padding: 0 10px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: none;
   color: var(--ref-text);
-  font: 600 12px/1 var(--sans);
+  font: 600 var(--fs-md)/1 var(--sans);
   cursor: grab;
   touch-action: none;
 }
