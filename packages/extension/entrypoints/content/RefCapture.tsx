@@ -10,7 +10,7 @@ import { toRect } from "@/lib/capture";
 import type { Rect } from "@/lib/crop";
 import { captureArea, captureElement, parseTags } from "@/lib/design-capture";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
-import { DEFAULT_LOOK, LOOK_KEY, normalizeLook, surfaceFor, type Surface, type Theme } from "@/lib/look";
+import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
 import { ERROR_TEXT, type DraftTarget, type PekErrorCode } from "@/lib/messages";
 import { isReferenceGesture, onArm, refMode, requestHide } from "@/lib/ref-mode";
 import { selectorFor } from "@/lib/selector";
@@ -326,9 +326,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
 
   const surfaceOf = (el: Element | null | undefined): Surface => {
     if (theme !== "auto" || !el) return "dark";
-    const backgrounds: string[] = [];
-    for (let node: Element | null = el; node && backgrounds.length < 40; node = node.parentElement) backgrounds.push(getComputedStyle(node).backgroundColor);
-    return surfaceFor(backgrounds, matchMedia("(prefers-color-scheme: dark)").matches);
+    return surfaceFor(backgroundsOf(el), pagePrefersDark());
   };
 
   /** The note counts only as your own typing: a page script cannot write «your» note (lib/field-guard.ts). */

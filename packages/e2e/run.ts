@@ -868,6 +868,11 @@ async function main(): Promise<void> {
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await waitFor("popover closed", async () => (await popover.count()) === 0);
+    // #12: the hero's background is a gradient (no background-color): dark glass too, not the light page behind it.
+    await altClick(page, "section h1");
+    assertEqual(await popover.getAttribute("data-surface"), "dark", "dark glass on the gradient hero");
+    await page.keyboard.press("Escape");
+    await waitFor("popover closed", async () => (await popover.count()) === 0);
     // Started on a link: no navigation, no download.
     const url = page.url();
     const priser = await center(page, "nav a:has-text('Priser')");

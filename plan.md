@@ -323,9 +323,12 @@ Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ve
   glass på lyse sider og mørkt glass på mørke, med blå–lilla aksent; **Alltid mørkt** gir mørkt glass med cyan. Alle
   farger er CSS-variabler i `style.css`, så et nytt utseende er et sett variabler. Skisser av fire retninger:
   designartefakten «Pek – visuelle retninger».
-- «Følger siden» avgjøres per panel: første bakgrunnsfarge som er minst halvveis dekkende, fra elementet panelet hører til
-  og utover (`rgb`, `oklch`, `lab` …; Tailwind 4 bruker oklch). Ingen dekkende bakgrunn: sidens `color-scheme`.
-  Bakgrunnsbilder og gradienter teller ikke.
+- «Følger siden» avgjøres per panel: første bakgrunn som er minst halvveis dekkende, fra elementet panelet hører til
+  og utover (`rgb`, `oklch`, `lab` …; Tailwind 4 bruker oklch). Gradienter teller (30.11, [#12](https://github.com/egeiran/pek/issues/12)):
+  fargestoppene i `background-image` gir en snitt-lyshet (vektet med alfa), lagt over elementets egen farge, så
+  hero-en i playground (indigo → fiolett, ingen `background-color`) gir mørkt glass. Bilder (`url()`) kan ikke leses
+  og teller ikke. Ingen dekkende bakgrunn: sidens `color-scheme`. Et temabytte på `<html>` (`class`, `style`,
+  `data-theme`) leses på nytt (`lib/look.ts`, testet med Chromes egne verdier, og i e2e).
 - Mindre tekst: ikoner med `aria-label` og tooltip i stedet for knappetekst, tastene som små `kbd`-brikker.
   Skinnen til høyre (midt på kanten, unna hjørnene der sider ofte har egne widgets) viser fiksede pins og pins uten
   element.
@@ -616,7 +619,8 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - **En sides egen widget kan legge seg over Pek** (sett på en ekte app, årsak ikke funnet; top layer?). Knappene er flyttet
   til skinnen midt på høyre kant. Lagt bort 28.11; åpnes igjen hvis det skjer på nytt. ([#9](https://github.com/egeiran/pek/issues/9))
 - ~~**Vekke en ledig økt** med Claude Codes kanaler~~: lagt bort 28.11, se §7.6. ([#11](https://github.com/egeiran/pek/issues/11))
-- **«Følger siden»** ser bare på `background-color`, ikke bilder og gradienter (§7.8). ([#12](https://github.com/egeiran/pek/issues/12))
+- ~~**«Følger siden»** ser bare på `background-color`~~: gradienter teller fra 30.11 (§7.8). Bilder (`url()`) gjør det
+  fortsatt ikke; et panel over et mørkt foto uten mørk gradient over kan få lyst glass. ([#12](https://github.com/egeiran/pek/issues/12))
 - ~~**Spør agenten av seg selv** med `ask` når en pin er tvetydig?~~ Testet bare når den ble bedt om det. Lagt bort 28.11. ([#21](https://github.com/egeiran/pek/issues/21))
 - **Claude Code lar ikke en agent starte arbeid fra en hook** uten brukerens ja (auto mode stoppet det i en ekte økt
   28.11). Stop-hooken ber derfor agenten spørre (§7.6). Gjelder trolig også kanaler.
@@ -639,7 +643,7 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
     gul prikk uten svarfelt. `ask` på en fjernet pin henter den tilbake. «Svar» kan flytte fokus ved neste polling.
   - *Utseende:* den stiplede kanten maler hver frame mens et område er åpent (ca. 30 ms/s). Overlayet er skjult under
     hele lagringen, uten `finally`. Skjermbildet kan i prinsippet komme fra en annen fane hvis du bytter i det korte
-    vinduet. «Følger siden» oppdateres ikke når temaet byttes på `<html>`. Fargeleseren: `rec2020`/`xyz`, `only dark`,
+    vinduet. ~~«Følger siden» oppdateres ikke når temaet byttes på `<html>`~~ (rettet 30.11). Fargeleseren: `rec2020`/`xyz`, `only dark`,
     `<meta name="color-scheme">`. Verten er et inline-element i `<body>` (påvirker grid-layout), `direction: rtl` arves,
     og sidens `@property --accent` kan nå inn.
   - *`pek install`:* en MCP-registrering kalt `pek` som kjører en hvilken som helst `cli.js`, regnes som Peks og byttes ut

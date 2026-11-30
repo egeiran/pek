@@ -18,7 +18,7 @@ import { reanchor } from "@/lib/reanchor";
 import { selectorFor } from "@/lib/selector";
 import { send } from "@/lib/send";
 import { ACTIVE_STATUSES, askToast, fixedToast, newlyAsking, newlyFixed, removedStatus, shownOnPage, STATUS_LABEL } from "@/lib/status";
-import { DEFAULT_LOOK, LOOK_KEY, normalizeLook, surfaceFor, type Surface, type Theme } from "@/lib/look";
+import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
 import { CheckIcon, CloseIcon, Kbd, LibraryIcon, PageIcon, PagePlusIcon, PenIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "./icons";
 
 const POLL_MS = 2000;
@@ -400,6 +400,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
       timer = setTimeout(() => setDomVersion((v) => v + 1), 300);
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "data-testid"] });
+    // A theme switch on <html> (class="dark", data-theme, color-scheme in style) changes what «Følger siden» sees.
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme", "data-mode"] });
     return () => {
       observer.disconnect();
       clearTimeout(timer);
@@ -1097,13 +1099,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
     if (theme !== "auto" || !el) return "dark";
     const cached = surfaceCache.current.map.get(el);
     if (cached) return cached;
-    const backgrounds: string[] = [];
-    for (let node: Element | null = el; node && backgrounds.length < 40; node = node.parentElement) {
-      backgrounds.push(getComputedStyle(node).backgroundColor);
-    }
-    const scheme = getComputedStyle(document.documentElement).colorScheme;
-    const prefersDark = scheme.includes("dark") && (scheme.trim() === "dark" || matchMedia("(prefers-color-scheme: dark)").matches);
-    const surface = surfaceFor(backgrounds, prefersDark);
+    const surface = surfaceFor(backgroundsOf(el), pagePrefersDark());
     surfaceCache.current.map.set(el, surface);
     return surface;
   };

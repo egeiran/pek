@@ -72,14 +72,71 @@ export function colorLightness(css: string): { lightness: number; alpha: number 
   }
 }
 
+/** One element's background: its colour and, when it has one, its `background-image` (computed values). */
+export interface Background {
+  color: string;
+  image?: string;
+}
+
+// Colour functions inside a computed gradient. «in oklab» (an interpolation space) has no «(», so it never matches.
+const COLOR_IN_GRADIENT = /\b(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^()]*\)|\btransparent\b/gi;
+const gradientMemo = new Map<string, { lightness: number; alpha: number } | null>();
+
+/**
+ * The average lightness and alpha of the gradients in a computed `background-image` (#12), or null when it has
+ * none (`none`, only `url()` images). Each colour stop counts the same; lightness is weighted by alpha, so a
+ * transparent stop does not pull a dark gradient towards black. `url()` images cannot be read: they are left out.
+ */
+export function gradientLightness(image: string): { lightness: number; alpha: number } | null {
+  if (!image.includes("gradient(")) return null;
+  const memo = gradientMemo.get(image);
+  if (memo !== undefined) return memo;
+  const stops = [...image.matchAll(COLOR_IN_GRADIENT)].map((match) => colorLightness(match[0])).filter((stop) => stop !== null);
+  const alphaSum = stops.reduce((sum, stop) => sum + stop.alpha, 0);
+  const result = stops.length ? { lightness: alphaSum ? stops.reduce((sum, stop) => sum + stop.lightness * stop.alpha, 0) / alphaSum : 0, alpha: alphaSum / stops.length } : null;
+  if (gradientMemo.size >= 64) gradientMemo.clear();
+  gradientMemo.set(image, result);
+  return result;
+}
+
+/** What one element paints: its gradient over its colour (a background image is drawn above the colour). */
+function painted(background: string | Background): { lightness: number; alpha: number } | null {
+  const layer = typeof background === "string" ? { color: background } : background;
+  const color = colorLightness(layer.color);
+  const gradient = layer.image ? gradientLightness(layer.image) : null;
+  if (!gradient) return color;
+  if (!color || color.alpha === 0) return gradient;
+  const alpha = gradient.alpha + (1 - gradient.alpha) * color.alpha;
+  const lightness = (gradient.lightness * gradient.alpha + color.lightness * color.alpha * (1 - gradient.alpha)) / alpha;
+  return { lightness, alpha };
+}
+
 /**
  * Light or dark: the first background that is mostly opaque, from the element outwards (its own,
- * its parents', then the page's). None readable: the page's colour scheme.
+ * its parents', then the page's). Gradients count (#12); a `url()` image does not, since its pixels cannot be
+ * read here. None readable: the page's colour scheme.
  */
-export function surfaceFor(backgrounds: readonly string[], prefersDark: boolean): Surface {
+export function surfaceFor(backgrounds: readonly (string | Background)[], prefersDark: boolean): Surface {
   for (const background of backgrounds) {
-    const color = colorLightness(background);
-    if (color && color.alpha >= 0.5) return color.lightness > 0.62 ? "light" : "dark";
+    const paint = painted(background);
+    if (paint && paint.alpha >= 0.5) return paint.lightness > 0.62 ? "light" : "dark";
   }
   return prefersDark ? "dark" : "light";
+}
+
+/** The backgrounds from `el` outwards, at most `max`, read with one getComputedStyle per element. */
+export function backgroundsOf(el: Element, max = 40): Background[] {
+  const out: Background[] = [];
+  for (let node: Element | null = el; node && out.length < max; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    const image = style.backgroundImage;
+    out.push(image && image !== "none" ? { color: style.backgroundColor, image } : { color: style.backgroundColor });
+  }
+  return out;
+}
+
+/** Whether the page is dark when nothing behind a panel says so: its `color-scheme`, and the OS for «light dark». */
+export function pagePrefersDark(): boolean {
+  const scheme = getComputedStyle(document.documentElement).colorScheme;
+  return scheme.includes("dark") && (scheme.trim() === "dark" || matchMedia("(prefers-color-scheme: dark)").matches);
 }
