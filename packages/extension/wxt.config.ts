@@ -13,7 +13,8 @@ export default defineConfig({
     // `--mode e2e` (packages/e2e) pre-grants screenshots: automation cannot click Chrome's prompt.
     host_permissions: mode === "e2e" ? [...DEV_MATCHES, ...SCREENSHOT_ORIGINS] : DEV_MATCHES,
     optional_host_permissions: SCREENSHOT_ORIGINS,
-    action: { default_title: "Pek – bibliotek" },
+    // The icons (public/icon/<size>.png) go into `icons` by themselves; the toolbar gets the small mark too.
+    action: { default_title: "Pek – bibliotek", default_icon: { 16: "icon/16.png", 32: "icon/32.png" } },
     // The library page in the floating panel (plan §7.11). A dynamic URL (new per session), so a page
     // cannot embed it on its own; only our content scripts know it, through runtime.getURL.
     web_accessible_resources: [{ resources: ["bank.html"], matches: ["<all_urls>"], use_dynamic_url: true }],

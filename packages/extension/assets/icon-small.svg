@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- The 16 and 32 px icon: the same mark without the ring, which would only blur at this size. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c83ff"/>
+      <stop offset="1" stop-color="#b46cff"/>
+    </linearGradient>
+  </defs>
+  <rect width="16" height="16" rx="4" fill="url(#bg)"/>
+  <path d="M5 3.5 L5 12.5 L7.2 10.4 L8.8 13.6 L10.5 12.8 L8.9 9.7 L12 9.7 Z" fill="#fff" stroke="#fff" stroke-width="0.6" stroke-linejoin="round"/>
+</svg>

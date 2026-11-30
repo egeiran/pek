@@ -215,6 +215,8 @@ pnpm -r test                     # enhetstester (vitest)
 pnpm e2e                         # hele løkken i Chrome for Testing, isolert (egen daemon, egne porter)
 pnpm --filter e2e agent          # med en ekte Claude-agent (koster tokens; krever at playground kjører)
 pnpm --filter playground dev     # testappen
+pnpm --filter e2e shots <mappe>  # faste skjermbilder og målinger, for før/etter (se TESTING.md)
+pnpm --filter e2e icons          # tegner ikonene i packages/extension/public/icon fra assets/*.svg
 ```
 
 - [`plan.md`](plan.md): spesifikasjonen, beslutningene og åpne spørsmål.

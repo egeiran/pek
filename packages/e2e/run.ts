@@ -319,6 +319,10 @@ async function main(): Promise<void> {
     for (const path of [CLI, EXT_GRANTED, EXT_PLAIN]) {
       assert(existsSync(path), `mangler ${path} – kjør \`pnpm -r build && pnpm --filter extension build:e2e\``);
     }
+    // Pek's own icon (#26), in the extension list and on the toolbar.
+    const manifest = JSON.parse(readFileSync(join(EXT_PLAIN, "manifest.json"), "utf8")) as { icons?: Record<string, string>; action?: { default_icon?: Record<string, string> } };
+    assertEqual(Object.keys(manifest.icons ?? {}), ["16", "32", "48", "128"], "manifest icons");
+    assertEqual(Object.keys(manifest.action?.default_icon ?? {}), ["16", "32"], "toolbar icon");
     findChrome();
   });
 
