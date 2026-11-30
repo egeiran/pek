@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { pekHome as defaultPekHome, ensureToken, readToken, tokenPath } from "./config.js";
 import { claudePaths, findMcpRegistrations, isRecord } from "./doctor.js";
 import { writeFileAtomic } from "./fs-util.js";
+import { markLine } from "./marks.js";
 import { findClaudeBin } from "./sessions.js";
 import { removeSkill, SKILLS, skillState, writeSkill } from "./skills.js";
 import { HOOK_EVENTS, pekHookCli, setupCommands, thisCli } from "./setup.js";
@@ -51,10 +52,8 @@ export interface Outcome {
   summary: string;
 }
 
-const MARK: Record<StepMark, string> = { ok: "✓", change: "→", fail: "✗" };
-
 export function formatOutcome(outcome: Outcome): string {
-  const steps = outcome.steps.map((s) => [`${MARK[s.mark]} ${s.text}`, ...(s.lines ?? []).map((l) => `    ${l}`)].join("\n"));
+  const steps = outcome.steps.map((s) => markLine(s.mark, s.text, s.lines));
   return `${[...steps, outcome.summary].join("\n")}\n`;
 }
 

@@ -50,7 +50,7 @@ Spesifikasjonen ligger i [`plan.md`](plan.md).
 
 ## Status
 
-Under utvikling (M2 i [`plan.md`](plan.md) §10). Testet på macOS med Chrome, Claude Code 2.1 og React 19
+Versjon 0.3.0, under utvikling (M3 i [`plan.md`](plan.md) §10; `pek --version` sier hvilken du har). Testet på macOS med Chrome, Claude Code 2.1 og React 19
 (Next.js 16). Ikke publisert på npm eller i Chrome Web Store ennå: du bygger fra kildekoden.
 Videre arbeid ligger som [issues](https://github.com/egeiran/pek/issues), og kjente begrensninger står i
 [`plan.md`](plan.md) §12.
@@ -85,6 +85,8 @@ dev-modus på localhost (f.eks. `next dev` eller Vite).
    ```bash
    pek doctor http://localhost:3000   # adressen til dev-serveren din
    ```
+   Rapporten bruker de samme merkene som `pek install`: ✓ i orden, → endret, ! verdt en titt, ✗ må fikses,
+   • til orientering.
 
 Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 

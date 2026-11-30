@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { summarizePin, type Pin } from "@pek/shared";
 import { DaemonClient, DaemonError } from "./client.js";
 import { daemonUrl, pekHome, readToken, tokenPath } from "./config.js";
+import { markLine } from "./marks.js";
 import { findRepoRoot } from "./repo-root.js";
 import { PROTOCOL } from "./server.js";
 import { SKILLS, skillState } from "./skills.js";
@@ -143,7 +144,7 @@ export function findHookRegistrations(
 
 /** `isStale`: the registration runs another cli.js than this one. */
 function registrationCheck(name: string, registrations: Registration[], cli: string, isStale: (r: Registration) => boolean): Check {
-  if (registrations.length === 0) return { state: "fail", label: `${name}: ikke registrert i Claude Code – se \`pek setup\`` };
+  if (registrations.length === 0) return { state: "fail", label: `${name}: ikke registrert i Claude Code – kjør \`pek install\` (eller se \`pek setup\`)` };
   const stale = registrations.filter(isStale);
   const lines = registrations.map((r) => `${r.where}: ${r.command}`);
   if (stale.length) return { state: "warn", label: `${name}: peker på en annen cli.js enn denne (${cli})`, lines };
@@ -262,10 +263,8 @@ function deliveryState(pin: Pin): string {
   return pin.delivered ? "levert" : "i køen";
 }
 
-const ICON: Record<CheckState, string> = { ok: "✓", warn: "!", fail: "✗", info: "•" };
-
 export function formatReport(checks: Check[], header = `pek doctor ${VERSION} · node ${process.version}`): string {
-  const body = checks.map((c) => [`${ICON[c.state]} ${c.label}`, ...(c.lines ?? []).map((l) => `    ${l}`)].join("\n"));
+  const body = checks.map((c) => markLine(c.state, c.label, c.lines));
   return `${header}\n\n${body.join("\n")}\n`;
 }
 

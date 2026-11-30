@@ -75,7 +75,7 @@ export async function start(): Promise<void> {
   server.listen(port, HOST, () => {
     log(`pek ${VERSION} lytter på ${daemonUrl(port)}`);
     log(`token: ${tokenPath(home)}  (vis med \`pek token\`)`);
-    log(claudeBin ? `claude: ${claudeBin}` : "fant ikke `claude` på PATH: «Send til → ny økt» er av");
+    log(claudeBin ? `claude: ${claudeBin}` : "fant ikke `claude` på PATH: «Ny økt i Terminal» er av");
     const repos = store.knownRepos();
     if (repos.length) log(`kjente repoer: ${repos.join(", ")}`);
   });
