@@ -752,12 +752,18 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - **Eldre `pek mcp` og tekstpins** (§7.12): en Claude-økt som startet før oppdateringen, kjører den gamle shimen, og dens
   `summarizePin` kjenner ikke `kind: "text"` (den tror det er et område og kaster), så `list_pins` feiler for hele repoet
   til økten startes på nytt. Daemonen selv er sjekket med protokoll 6. Står i TESTING.
+- **Fil og linje for markert tekst** ([#29](https://github.com/egeiran/pek/issues/29) nevner det): en tekstpin har, som en
+  elementpin, ingen kildefil og linje (§7.3); agenten finner ordene med søk. Oppslaget fra tekstredigeringen (§7.7,
+  `text-source.ts`) kunne gitt «står trolig i fil:linje» for en markering inne i én JSX-tekst. Ikke gjort 1.12.
 - **Markering Pek ikke ser** (§7.12): tekst i sidens egne shadow roots (web components) og i iframes gir ingen caret
   fra dokumentet, så et drag der blir et område. Dobbelt- og trippelklikk (ord, avsnitt) gir ikke en tekstpin.
 - **Tekstpins og skjult tekst:** sitatet utelater tekst som ikke vises (`display: none`, `hidden`,
   `visibility: hidden`), men tar med tekst som bare er klippet bort (`sr-only`), slik `innerText` gjør for en elementpin.
-- **Tekstpins koster litt på scroll:** merkepennen regnes ut i hver ramme. Målt 1.12 (én kjøring, headless): fire
-  tekstpins i tillegg til fire elementpins, tomgang 8,9 ms/s (10,5 uten dem, innenfor støyen), scroll 16,3 mot 11,2 ms/s.
+- **Hva tekstpins koster** (målt 1.12 på `c2d5858`, én kjøring, headless, `shots.ts`): fire tekstpins i tillegg til fire
+  elementpins gir tomgang 9,5 ms/s mot 9,9 uten dem (skriptdelen 6,3 mot 3,0) og scroll 15,9 mot 16,7: innenfor støyen.
+  Det som koster, er en side som endrer DOM-en hele tiden: med det roterende ordet på `/pricing` (hvert 2. sekund) gir
+  én tekstpin 8,5 ms/s mot 3,2 uten, ca. 10 ms per endring, fordi sidens tekst indekseres på nytt (med beregnet stil
+  per element). Mulig forbedring: indekser bare på nytt der endringen skjedde.
 - **En sides egen widget kan legge seg over Pek** (sett på en ekte app, årsak ikke funnet; top layer?). Knappene er flyttet
   til skinnen midt på høyre kant. Lagt bort 28.11; åpnes igjen hvis det skjer på nytt. ([#9](https://github.com/egeiran/pek/issues/9))
 - ~~**Vekke en ledig økt** med Claude Codes kanaler~~: lagt bort 28.11, se §7.6. ([#11](https://github.com/egeiran/pek/issues/11))

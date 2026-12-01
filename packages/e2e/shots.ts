@@ -654,6 +654,29 @@ async function main(): Promise<void> {
     });
   });
 
+  // The same on a page whose DOM keeps changing (the rotating word on /pricing, every 2 s): each change re-indexes
+  // the page's text for the text pins. Idle cost without, then with, one text pin there.
+  await part("text pin on a changing page", async () => {
+    await page.goto(`${APP}/pricing`, { waitUntil: "networkidle" });
+    await page.locator("pek-overlay").waitFor({ state: "attached" });
+    await page.mouse.move(5, 790);
+    await page.waitForTimeout(1500);
+    metrics.idleChangingNoText = await cost(cdp, IDLE_MS);
+    await api("POST", "/pins", {
+      comment: "tekst på en side som endrer seg",
+      target: { kind: "text", exact: "Send oss en linje", prefix: "", suffix: "", selector: "#kontakt p", tagName: "p", componentChain: ["PricingPage"], rect: { x: 0, y: 0, width: 1, height: 1 } },
+      page: { url: `${APP}/pricing`, origin: APP, route: "/pricing", viewport: { width: 1280, height: 800, dpr: 2 } },
+    });
+    await page.reload({ waitUntil: "networkidle" });
+    await page.locator("pek-overlay").waitFor({ state: "attached" });
+    await waitFor("its highlighter", async () => (await page.locator("pek-overlay .pek-highlight").count()) >= 1, 10_000);
+    await page.mouse.move(5, 790);
+    await page.waitForTimeout(1500);
+    metrics.idleChangingOneText = await cost(cdp, IDLE_MS);
+    await page.goto(`${APP}/`, { waitUntil: "networkidle" });
+    await page.locator("pek-overlay").waitFor({ state: "attached" });
+  });
+
   await part("hook timing", async () => {
     const prompt: number[] = [];
     const stop: number[] = [];
