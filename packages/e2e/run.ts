@@ -307,6 +307,71 @@ async function refClick(page: Page, selector: string): Promise<void> {
   );
 }
 
+/** Where a drag over `words` (inside the first `selector`) starts and ends: just inside the first and last letter. */
+async function wordsAt(page: Page, selector: string, words: string): Promise<{ start: { x: number; y: number }; end: { x: number; y: number }; middle: { x: number; y: number } }> {
+  return page.evaluate(
+    ([sel, wanted]) => {
+      const root = document.querySelector(sel);
+      if (!root) throw new Error(`no ${sel}`);
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = (node.textContent ?? "").indexOf(wanted);
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + wanted.length);
+        const rects = [...range.getClientRects()];
+        const first = rects[0]!;
+        const last = rects.at(-1)!;
+        return {
+          start: { x: first.left + 1, y: first.top + first.height / 2 },
+          end: { x: last.right - 1, y: last.top + last.height / 2 },
+          middle: { x: (first.left + first.right) / 2, y: first.top + first.height / 2 },
+        };
+      }
+      throw new Error(`no «${wanted}» in ${sel}`);
+    },
+    [selector, words] as const,
+  );
+}
+
+/** Press at `from`, drag to `to`, release: a real pointer (Playwright's mouse is trusted). */
+async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }, during?: () => Promise<void>): Promise<void> {
+  await page.mouse.move(from.x, from.y, { steps: 2 });
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 10 });
+  await during?.();
+  await page.mouse.up();
+}
+
+/** What ⌥⇧P does on a dev page (a real key press cannot be automated): background tells the tab to toggle Pek-modus. */
+async function pekMode(worker: Worker, url: string): Promise<void> {
+  await worker.evaluate(async (origin) => {
+    const tabs = await chrome.tabs.query({ url: `${origin}/*` });
+    if (tabs.length !== 1 || tabs[0]?.id === undefined) throw new Error(`expected one tab on ${origin}, found ${tabs.length}`);
+    await chrome.tabs.sendMessage(tabs[0].id, { type: "pek:toggle-mode" });
+  }, url);
+}
+
+/** Pixels of the lime highlighter on white in a pin's picture: background paints it in (plan §7.12). */
+async function limePixels(page: Page, png: Buffer): Promise<number> {
+  return page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const canvas = document.createElement("canvas"); // detached: never in the page's DOM
+    canvas.width = img.width;
+    canvas.height = img.height;
+    const context = canvas.getContext("2d");
+    if (!context) return 0;
+    context.drawImage(img, 0, 0);
+    const px = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    let lime = 0;
+    for (let i = 0; i < px.length; i += 4) if (px[i]! > 200 && px[i + 1]! > 240 && px[i + 2]! < 200) lime++;
+    return lime;
+  }, png.toString("base64"));
+}
+
 // ---------- the run ----------
 
 let daemon: ChildProcess | undefined;
@@ -1374,7 +1439,7 @@ async function main(): Promise<void> {
     await page.keyboard.up("Alt");
   });
 
-  await step("«aldri her» keeps the listener off a site; the wake key's capture mode still works there: a plain click, then Esc", async () => {
+  await step("«aldri her» keeps the listener off a site; the wake key's mode still works there: a plain click, it stays after a save, Esc ends it", async () => {
     const other = await context.newPage();
     await other.goto(`${OTHER}/`, { waitUntil: "load" });
     await other.keyboard.down("Shift");
@@ -1403,10 +1468,213 @@ async function main(): Promise<void> {
     await other.keyboard.press("Enter");
     await waitFor("saved", async () => saved() === before + 1);
     assertEqual(refsOnDisk().filter((ref) => ref.state === "suggested").length, 0, "the suggestion for this page is done");
-    assertEqual(await other.locator("pek-refs .pek-ref-armed").count(), 0, "capture mode ends after a save");
+    // Pek-modus stays on after a save (plan §7.12): one thing after another, until Esc.
+    await other.locator("pek-refs .pek-ref-armed").waitFor();
+    await other.keyboard.press("Escape");
+    await waitFor("Esc ends the mode", async () => (await other.locator("pek-refs .pek-ref-armed").count()) === 0);
     await other.mouse.click(at.x, at.y);
     assertEqual(await other.evaluate(() => (window as unknown as { handled?: boolean }).handled ?? false), true, "a normal click is the page's again");
     await other.close();
+  });
+
+  await step("Pek-modus on another site: a drag over text saves the words with their typography, in blue; the mode stays until Esc", async () => {
+    const other = await context.newPage();
+    await other.goto(`${OTHER}/`, { waitUntil: "load" });
+    await worker.evaluate(async (url) => {
+      const [tab] = await chrome.tabs.query({ url: `${url}/*` });
+      if (tab?.id === undefined) throw new Error("no tab");
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["/content-scripts/ref-capture.js"] });
+      await chrome.tabs.sendMessage(tab.id, { type: "pek:arm-capture" });
+    }, OTHER);
+    await other.locator("pek-refs .pek-ref-armed").waitFor();
+    const words = await wordsAt(other, ".card p", "delete the repository");
+    await drag(other, words.start, words.end, async () => {
+      await waitFor("the blue highlighter follows the drag", async () => (await other.locator("pek-refs [data-testid=ref-highlight]").count()) > 0);
+    });
+    await other.locator("pek-refs .pek-ref-popover").waitFor();
+    assert((await other.locator("pek-refs .pek-popover__label").innerText()).includes("«delete the repository»"), "the popover names the words");
+    assertEqual(await other.evaluate(() => String(getSelection())), "", "no native selection: Pek drew its own");
+    const before = refsOnDisk().length;
+    await other.keyboard.type("typografi som dette #type");
+    await other.keyboard.press("Enter");
+    await waitFor("saved", () => refsOnDisk().length === before + 1);
+    const ref = refsOnDisk().at(-1) as unknown as { kind: string; text?: string; tags: string[]; hasImage: boolean; typography?: Record<string, string> };
+    assertEqual(ref.kind, "text", "kind");
+    assertEqual(ref.text, "delete the repository", "the words");
+    assertEqual(ref.typography?.fontSize, "16px", "font size");
+    assertEqual(ref.typography?.lineHeight, "normal", "line height, normal kept");
+    assert(ref.typography?.fontWeight && ref.typography.fontFamily, "weight and family");
+    assert(ref.hasImage, "picture");
+    await other.locator("pek-refs .pek-ref-armed").waitFor(); // still on
+    await other.keyboard.press("Escape");
+    await waitFor("Esc ends it", async () => (await other.locator("pek-refs .pek-ref-armed").count()) === 0);
+    await other.close();
+  });
+
+  // ---------- Pek-modus and selected text on localhost (plan §7.12) ----------
+  for (const open of context.pages()) if (open.url().startsWith(APP)) await open.close();
+  const app = await context.newPage();
+  app.on("pageerror", (error) => console.log(`      [pageerror] ${error.message}`));
+  const openHere = async (path = "/") => {
+    await app.goto(`${APP}${path}`, { waitUntil: "networkidle" });
+    await waitFor("React hydration", () => app.evaluate(() => [...document.querySelectorAll("body *")].some((el) => Object.keys(el).some((k) => k.startsWith("__reactFiber$")))), 15_000);
+    await app.locator("pek-overlay").waitFor({ state: "attached" });
+  };
+  const pageClicks = () => app.evaluate(() => (window as unknown as { pageClicks?: number }).pageClicks ?? 0);
+  const countClicks = () => app.evaluate(() => {
+    const scope = window as unknown as { pageClicks?: number };
+    scope.pageClicks = 0;
+    document.addEventListener("click", () => (scope.pageClicks = (scope.pageClicks ?? 0) + 1));
+  });
+  const modePill = app.locator("pek-overlay [data-testid=mode-pill]");
+
+  await step("Pek-modus on localhost (⌥⇧P): hover and click point without a key, the page gets no click, the mode stays after a save, scroll works, Esc ends it", async () => {
+    await openHere();
+    await countClicks();
+    await pekMode(worker, APP);
+    await modePill.waitFor();
+    const order = await center(app, "text=Bestill nå");
+    await app.mouse.move(order.x - 4, order.y, { steps: 2 });
+    await app.mouse.move(order.x, order.y, { steps: 2 });
+    await app.locator("pek-overlay .pek-outline").waitFor(); // the sight, without ⌥
+    await app.mouse.click(order.x, order.y);
+    await app.locator("pek-overlay .pek-popover textarea").waitFor();
+    assertEqual(await pageClicks(), 0, "the page's click handlers");
+    assertEqual(await app.locator("[role=dialog][aria-modal=true]").count(), 0, "the order modal did not open");
+    const before = pinsOnDisk().length;
+    await app.keyboard.type("knappen i modusen");
+    await app.keyboard.press("Enter");
+    await waitFor("pin saved", () => pinsOnDisk().length === before + 1);
+    assertEqual(pinsOnDisk().at(-1)?.target.kind, "element", "a click in the mode pins the element");
+    await modePill.waitFor(); // still on
+    // The home page fits in 1280×800: a lower window, so there is something to scroll.
+    await app.setViewportSize({ width: 1280, height: 420 });
+    const scrolled = await app.evaluate(() => scrollY);
+    await app.mouse.move(640, 300);
+    await app.mouse.wheel(0, 300);
+    await waitFor("scrolling works", async () => (await app.evaluate(() => scrollY)) > scrolled);
+    await app.evaluate(() => scrollTo(0, 0));
+    await app.setViewportSize({ width: 1280, height: 800 });
+    // A page script cannot point in the mode: synthetic presses do nothing.
+    await app.evaluate(() => {
+      const target = document.querySelector("[data-testid=product-kenya] h3");
+      if (!target) throw new Error("no h3");
+      const box = target.getBoundingClientRect();
+      const at = { clientX: box.left + 4, clientY: box.top + box.height / 2, bubbles: true, composed: true, button: 0 };
+      target.dispatchEvent(new PointerEvent("pointerdown", { ...at, isPrimary: true, buttons: 1 }));
+      target.dispatchEvent(new PointerEvent("pointermove", { ...at, clientX: at.clientX + 60, isPrimary: true, buttons: 1 }));
+      target.dispatchEvent(new PointerEvent("pointerup", { ...at, clientX: at.clientX + 60, isPrimary: true }));
+      target.dispatchEvent(new MouseEvent("click", at));
+    });
+    await app.waitForTimeout(300);
+    assertEqual(await app.locator("pek-overlay .pek-popover").count(), 0, "no draft from synthetic events");
+    await app.keyboard.press("Escape");
+    await waitFor("Esc ends the mode", async () => (await modePill.count()) === 0);
+    await app.mouse.click(order.x, order.y);
+    await app.locator("[role=dialog][aria-modal=true]").waitFor(); // the page has its clicks back
+    // In the mode, Esc is Pek's: the page's modal stays open while Esc ends the mode.
+    await pekMode(worker, APP);
+    await modePill.waitFor();
+    await app.keyboard.press("Escape");
+    await waitFor("mode off", async () => (await modePill.count()) === 0);
+    assertEqual(await app.locator("[role=dialog][aria-modal=true]").count(), 1, "the modal did not see that Esc");
+    await app.keyboard.press("Escape");
+    await waitFor("the modal closes on the next Esc", async () => (await app.locator("[role=dialog][aria-modal=true]").count()) === 0);
+  });
+
+  let textPin: Pin | undefined;
+  await step("Pek-modus: a drag over text marks exactly those words; the pin has the quote, its context and the component, and the picture its highlighter", async () => {
+    await pekMode(worker, APP);
+    await modePill.waitFor();
+    const words = await wordsAt(app, "[data-testid=product-colombia] p", "rødt");
+    await drag(app, words.start, words.end, async () => {
+      await waitFor("Pek's highlighter while dragging", async () => (await app.locator("pek-overlay [data-testid=selecting]").count()) > 0);
+    });
+    await app.locator("pek-overlay .pek-popover textarea").waitFor();
+    assert((await app.locator("pek-overlay .pek-popover__label").innerText()).startsWith("«rødt»"), "the popover names the words");
+    assert((await app.locator("pek-overlay .pek-highlight--active").count()) >= 1, "the words are highlighted");
+    assertEqual(await app.evaluate(() => String(getSelection())), "", "no native selection: Pek drew its own");
+    const before = pinsOnDisk().length;
+    await app.keyboard.type("gjør dette ordet fetere");
+    await app.keyboard.press("Enter");
+    await waitFor("pin saved", () => pinsOnDisk().length === before + 1);
+    textPin = pinsOnDisk().at(-1);
+    assert(textPin && textPin.target.kind === "text", "a text pin");
+    assertEqual({ exact: textPin.target.exact, prefix: textPin.target.prefix, suffix: textPin.target.suffix }, { exact: "rødt", prefix: "Karamell, ", suffix: " eple" }, "the quote");
+    assertEqual(textPin.target.componentChain.at(-1), "ProductCard", "innermost component");
+    assert(textPin.lazy.hasScreenshot, "picture");
+    const lime = await limePixels(app, readFileSync(join(repo, ".pek", "shots", `${textPin.id}.png`)));
+    assert(lime > 200, `the highlighter is painted into the picture (${lime} lime pixels)`);
+    await waitFor("its dot and highlighter", async () => (await app.locator(`pek-overlay .pek-highlight[data-pin-id="${textPin!.id}"]`).count()) >= 1 && (await dot(app, textPin!.number).count()) === 1);
+    const list = (await mcp.callTool({ name: "list_pins", arguments: {} })) as { content: { text: string }[] };
+    assert(list.content[0]?.text.includes("tekst «rødt» i ProductCard"), `list_pins: ${list.content[0]?.text.slice(-300)}`);
+    const shown = (await mcp.callTool({ name: "get_pin", arguments: { id: textPin.id } })) as { content: { text: string }[] };
+    assert(shown.content[0]?.text.includes('"exact": "rødt"'), "get_pin has the quote");
+  });
+
+  await step("a selection across two elements is held by their common parent; after a reload the words are found again", async () => {
+    const from = await wordsAt(app, "[data-testid=product-colombia] h3", "Huila");
+    const to = await wordsAt(app, "[data-testid=product-colombia] p", "Karamell");
+    await drag(app, from.start, to.end);
+    await app.locator("pek-overlay .pek-popover textarea").waitFor();
+    const before = pinsOnDisk().length;
+    await app.keyboard.type("på tvers");
+    await app.keyboard.press("Enter");
+    await waitFor("pin saved", () => pinsOnDisk().length === before + 1);
+    const across = pinsOnDisk().at(-1);
+    assert(across?.target.kind === "text", "a text pin");
+    assertEqual(across.target.exact, "Huila Karamell", "the words, the block edge read as a space");
+    assertEqual(across.target.selector, '[data-testid="product-colombia"]', "held by the card around both");
+    await app.keyboard.press("Escape"); // the mode off
+    await waitFor("mode off", async () => (await modePill.count()) === 0);
+    await openHere();
+    for (const pin of [textPin!, across]) {
+      await waitFor(`#${pin.number} found again`, async () => (await app.locator(`pek-overlay .pek-highlight[data-pin-id="${pin.id}"]`).count()) >= 1 && (await dot(app, pin.number).count()) === 1, 5000);
+    }
+  });
+
+  await step("outside the mode: mark text with a drag, then ⌥-click it for a text pin; a selection the page makes itself never counts", async () => {
+    const words = await wordsAt(app, "[data-testid=product-kenya] p", "Solbær");
+    await drag(app, words.start, words.end);
+    assertEqual(await app.evaluate(() => String(getSelection())), "Solbær", "a native selection, as always outside the mode");
+    await app.keyboard.down("Alt");
+    await app.mouse.click(words.middle.x, words.middle.y);
+    await app.keyboard.up("Alt");
+    await app.locator("pek-overlay .pek-popover textarea").waitFor();
+    assert((await app.locator("pek-overlay .pek-popover__label").innerText()).startsWith("«Solbær»"), "⌥-click in the selection: the words");
+    await app.keyboard.press("Escape");
+    await waitFor("draft closed", async () => (await app.locator("pek-overlay .pek-popover").count()) === 0);
+    // A plain click clears it; then the page selects «Blomster» itself and the user ⌥-clicks there: the element, not the words.
+    const heading = await center(app, "#produkter h2");
+    await app.mouse.click(heading.x, heading.y);
+    await app.evaluate(() => {
+      const text = document.querySelector("[data-testid=product-etiopia] p")?.firstChild;
+      if (!text) throw new Error("no text");
+      getSelection()?.setBaseAndExtent(text, 0, text, "Blomster".length);
+    });
+    const page_ = await wordsAt(app, "[data-testid=product-etiopia] p", "Blomster");
+    await app.keyboard.down("Alt");
+    await app.mouse.click(page_.middle.x, page_.middle.y);
+    await app.keyboard.up("Alt");
+    await app.locator("pek-overlay .pek-popover textarea").waitFor();
+    assert(!(await app.locator("pek-overlay .pek-popover__label").innerText()).startsWith("«"), "the page's selection is not a text pin");
+    await app.keyboard.press("Escape");
+    await waitFor("draft closed", async () => (await app.locator("pek-overlay .pek-popover").count()) === 0);
+  });
+
+  await step("#8: a pin on text that rotates stays on its element while the word changes, and after a reload", async () => {
+    await openHere("/pricing");
+    const word = app.locator("[data-testid=ukens-bonne]");
+    await waitFor("a word other than the first", async () => (await word.innerText()) !== "Etiopia", 5000);
+    const pin = await saveAPin(app, "[data-testid=ukens-bonne]", "ukens bønne i fet");
+    assertEqual(pin.target.kind === "element" && pin.target.selector, '[data-testid="ukens-bonne"]', "a stable selector");
+    const shown = pin.target.kind === "element" ? pin.target.text : "";
+    await waitFor("the word changes", async () => (await word.innerText()) !== shown, 5000);
+    await app.waitForTimeout(500); // the overlay re-anchors after DOM changes (300 ms debounce)
+    assertEqual(await dot(app, pin.number).count(), 1, "still on the element while the word rotates");
+    assertEqual(await app.locator("pek-overlay [data-testid=loose]").count(), 0, "not in the list without an element");
+    await openHere("/pricing");
+    await waitFor("on the element after a reload", async () => (await dot(app, pin.number).count()) === 1, 5000);
   });
 
   await context.close();
