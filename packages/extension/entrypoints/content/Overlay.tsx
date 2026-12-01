@@ -11,6 +11,7 @@ import type { Rect } from "@/lib/crop";
 import { hoverLabel, toComponentChain } from "@/lib/component-chain";
 import { ERROR_TEXT, type PekErrorCode, type PinDraft, type ReferenceChip } from "@/lib/messages";
 import { isReferenceGesture, onHide, onPanelClosed, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
+import { horizontal, type Edge } from "@/lib/rail";
 import { coverage, shownOnly, span, toggle, toggleAll } from "@/lib/selection";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { editableText, fallbackComment, fallbackReason, sameText } from "@/lib/text-edit";
@@ -91,6 +92,8 @@ interface Picker {
   /** One pin, or several (#31): «Send N til økt», or the ones picked in the list. All in this repo. */
   pins: Pin[];
   rect: DOMRect;
+  /** Opened from the rail: beside it, on this edge's side. */
+  beside?: Edge;
   sessions: SessionInfo[] | null; // null while loading
   selected: number;
   permissionMode: PermissionMode;
@@ -150,7 +153,23 @@ function pickerHeight(options: readonly PickerOption[] | null): number {
   return 70 + options.reduce((sum, option) => sum + (option.kind === "session" && sessionPrompt(option.session) ? 60 : 44), 0);
 }
 
-function pickerStyle(rect: DOMRect, height: number): CSSProperties {
+/**
+ * Where the picker goes: under (or over) what opened it. `beside`: opened from the rail (#31), so beside the rail,
+ * towards the middle, as the list is, never on top of the rail's own buttons. `rect` is then the rail across, at the
+ * height (or width) of the button.
+ */
+function pickerStyle(rect: DOMRect, height: number, beside?: Edge): CSSProperties {
+  if (beside) {
+    const gap = 10;
+    const top = (value: number) => Math.min(Math.max(8, value), Math.max(8, innerHeight - height - 8));
+    const left = (value: number) => Math.min(Math.max(8, value), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
+    const middleY = top(rect.top + rect.height / 2 - height / 2);
+    const middleX = left(rect.left + rect.width / 2 - POPOVER_WIDTH / 2);
+    if (beside === "right") return { top: middleY, left: left(rect.left - gap - POPOVER_WIDTH), width: POPOVER_WIDTH };
+    if (beside === "left") return { top: middleY, left: left(rect.right + gap), width: POPOVER_WIDTH };
+    if (beside === "top") return { top: top(rect.bottom + gap), left: middleX, width: POPOVER_WIDTH };
+    return { top: top(rect.top - gap - height), left: middleX, width: POPOVER_WIDTH };
+  }
   const below = rect.bottom + 8 + height < innerHeight;
   const top = below ? rect.bottom + 8 : Math.max(8, rect.top - 8 - height);
   const left = Math.min(Math.max(8, rect.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
@@ -956,7 +975,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     void watchEdit(current, newText, where, undo, () => undone);
   }, [cancelDraft, showToast, watchEdit]);
 
-  const openPicker = useCallback(async (pins: Pin[], rect: DOMRect) => {
+  const openPicker = useCallback(async (pins: Pin[], rect: DOMRect, beside?: Edge) => {
     const first = pins[0];
     if (!first) return;
     if (hasInput(draftRef.current)) {
@@ -965,7 +984,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     }
     setDraft(null);
     setOpenPin(null);
-    setPicker({ pins, rect, sessions: null, selected: 0, permissionMode: "auto", sending: false });
+    setPicker({ pins, rect, ...(beside ? { beside } : {}), sessions: null, selected: 0, permissionMode: "auto", sending: false });
     const result = await send("listSessions", { repo: first.repo });
     setPicker((current) =>
       current && pickerKeyOf(current) === pickerKeyOf({ pins })
@@ -982,7 +1001,10 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     if (current && !current.sending) {
       const one = current.pins.length === 1 ? current.pins[0] : undefined;
       if (one) showToast(one.deliverTo ? `Pin #${one.number}: uendret` : `Pin #${one.number} ligger i køen`);
-      else showToast(`${pinsLabel(current.pins.map((pin) => pin.number))}: uendret`);
+      else {
+        const label = pinsLabel(current.pins.map((pin) => pin.number));
+        showToast(current.pins.some((pin) => pin.deliverTo) ? `${label}: uendret` : `${label} ligger i køen`);
+      }
     }
   }, [showToast]);
 
@@ -2379,7 +2401,11 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
               onClick={(event) => {
                 if (!realPointerClick(event)) return;
                 setList(null);
-                void openPicker(freshPins, event.currentTarget.getBoundingClientRect());
+                // Beside the rail, not on it: the rail across, at the button.
+                const button = event.currentTarget.getBoundingClientRect();
+                const rail = event.currentTarget.closest(".pek-rail")?.getBoundingClientRect() ?? button;
+                const across = horizontal(edge) ? new DOMRect(button.left, rail.top, button.width, rail.height) : new DOMRect(rail.left, button.top, rail.width, button.height);
+                void openPicker(freshPins, across, edge);
               }}
             >
               <SendIcon />
@@ -2620,7 +2646,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           ref={pickerElRef}
           className="pek-popover pek-picker pek-enter"
           data-surface={surfaceAt(picker.rect.left + picker.rect.width / 2, picker.rect.top + picker.rect.height / 2)}
-          style={pickerStyle(picker.rect, pickerHeight(picker.sessions ? pickerOptions(picker.sessions) : null))}
+          style={pickerStyle(picker.rect, pickerHeight(picker.sessions ? pickerOptions(picker.sessions) : null), picker.beside)}
           role="dialog"
           aria-label={`Send ${pinsLabel(picker.pins.map((pin) => pin.number))} til en Claude-økt`}
           tabIndex={-1}
