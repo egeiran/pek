@@ -1916,8 +1916,9 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           onClick={(event) => {
             // Only a real click picks: a script on the page must not choose what is sent or removed (#31).
             if (!realPointerClick(event)) return;
-            const shiftKey = event.shiftKey;
-            setPicked((list) => (shiftKey ? span(shownOrder, list, pickAnchor.current, pin.id) : toggle(list, pin.id)));
+            // The anchor is read now: the updater runs at render, after it has moved to this pin.
+            const anchor = event.shiftKey ? pickAnchor.current : null;
+            setPicked((list) => (anchor !== null ? span(shownOrder, list, anchor, pin.id) : toggle(list, pin.id)));
             pickAnchor.current = pin.id;
           }}
         >

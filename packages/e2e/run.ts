@@ -1970,10 +1970,14 @@ async function main(): Promise<void> {
     const library = app.frameLocator("pek-refs .pek-bank__frame");
     const cards = library.locator("[data-testid=library-card]");
     assert((await cards.count()) >= 3, `cards: ${await cards.count()}`);
-    await cards.nth(0).locator("[data-testid=library-check]").click();
-    await cards.nth(1).locator("[data-testid=library-check]").click({ modifiers: ["Shift"] });
     const bulk = library.locator("[data-testid=library-bulk]");
-    await waitFor("two picked", async () => (await bulk.locator(".pek-lib__bulk-n").textContent().catch(() => "")) === "2 valgt");
+    const count = () => bulk.locator(".pek-lib__bulk-n").textContent().catch(() => "");
+    // ⇧-click picks the span: three from the first and the third.
+    await cards.nth(0).locator("[data-testid=library-check]").click();
+    await cards.nth(2).locator("[data-testid=library-check]").click({ modifiers: ["Shift"] });
+    await waitFor("a span of three", async () => (await count()) === "3 valgt");
+    await cards.nth(2).locator("[data-testid=library-check]").click();
+    await waitFor("two picked", async () => (await count()) === "2 valgt");
     const field = library.locator("[data-testid=library-bulk-tag]");
     await field.fill("#Samlet");
     await field.press("Enter");

@@ -308,7 +308,9 @@ function Library() {
   const chosenItems = (items ?? []).filter((item) => chosen.includes(item.id));
 
   const pick = (id: string, shiftKey: boolean) => {
-    setPicked((list) => (shiftKey ? span(shown, shownOnly(list, shown), anchor.current, id) : toggle(shownOnly(list, shown), id)));
+    // The anchor is read now: the updater runs at render, after it has moved to this card.
+    const from = shiftKey ? anchor.current : null;
+    setPicked((list) => (from !== null ? span(shown, shownOnly(list, shown), from, id) : toggle(shownOnly(list, shown), id)));
     anchor.current = id;
   };
 
@@ -539,6 +541,8 @@ function Library() {
         </button>
       )}
 
+      {/* The bar for the picked cards and the footer stick to the bottom together. */}
+      <div className="pek-lib__bottom">
       {chosen.length > 0 && (
         <div className="pek-lib__bulk" role="toolbar" aria-label="De valgte referansene" data-testid="library-bulk">
           <div className="pek-lib__bulk-row">
@@ -645,6 +649,7 @@ function Library() {
           </button>
         )}
       </footer>
+      </div>
     </div>
   );
 }

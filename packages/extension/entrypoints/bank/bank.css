@@ -280,17 +280,22 @@ body {
   cursor: pointer;
 }
 
-.pek-lib__foot {
+/* The bar for picked cards (#31) and the footer: one block at the bottom, at the end of a short list too. */
+.pek-lib__bottom {
   position: sticky;
   bottom: 0;
+  z-index: 2;
+  margin: auto -12px 0; /* auto: at the bottom also when the list is short (.pek-lib is a column) */
+  background: var(--panel-solid);
+}
+
+.pek-lib__foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: auto -12px 0; /* auto: at the bottom also when the list is short (.pek-lib is a column) */
   padding: 8px 12px;
   border-top: 1px solid var(--hairline);
-  background: var(--panel-solid);
   font-size: var(--fs-sm);
   color: var(--muted);
 }
@@ -467,15 +472,10 @@ body {
 }
 
 .pek-lib__bulk {
-  position: sticky;
-  bottom: 41px; /* above the footer */
-  z-index: 2;
   display: grid;
   gap: 6px;
-  margin: 8px -12px 0;
   padding: 8px 12px;
   border-top: 1px solid var(--hairline);
-  background: var(--panel-solid);
 }
 
 .pek-lib__bulk-row {
@@ -533,10 +533,17 @@ body {
   background: var(--panel-solid);
 }
 
-.pek-lib[data-mode="settings"] .pek-lib__foot {
+.pek-lib[data-mode="settings"] .pek-lib__bottom {
   margin: 12px 0 0;
-  padding: 10px 2px;
   background: var(--ground);
+}
+
+.pek-lib[data-mode="settings"] .pek-lib__foot {
+  padding: 10px 2px;
+}
+
+.pek-lib[data-mode="settings"] .pek-lib__bulk {
+  padding: 10px 2px;
 }
 
 .pek-lib[data-mode="settings"] .pek-lib__grid {
