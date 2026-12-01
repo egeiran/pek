@@ -23,7 +23,7 @@ pin rett i JSON-en.
       under «som denne». Skriv `gjør denne som referansen`, Enter.
 - [ ] **Vedlegg fra banken:** ⌥-klikk noe nytt på localhost: «som denne» viser de siste referansene. Klikk ett for å
       legge det ved (klikk igjen tar det bort).
-- [ ] **⇧⌥ på localhost:** hold ⇧⌥ og beveg musa: blå hjørner og en svak blå flate (en pin har lime). ⇧⌥-klikk lagrer en referanse, ikke en pin.
+- [ ] **⇧⌥ på localhost:** hold ⇧⌥ og beveg musa: blå hjørner og en blå glød mot kanten (en pin har lime). ⇧⌥-klikk lagrer en referanse, ikke en pin.
 - [ ] **«Fang på alle sider»** (innstillingene, av som standard): slå på, last en side på nytt, og hold ⇧⌥ over et
       element: markeringen kommer uten hurtigtasten. Legg siden i «aldri her», last på nytt: ⇧⌥ gjør ingenting der
       (hurtigtasten virker fortsatt).
@@ -221,7 +221,7 @@ pnpm --filter playground dev
 
 Gå gjennom listen og noter det som ikke stemmer:
 
-- [ ] Hold **⌥** og beveg musen over «Priser» i headeren. Du skal se fire lime hjørner rundt den, en svak lime flate over den og en lime etikett som `NavButton · a.rounded-lg.px-4:nth-of-type(2)`.
+- [ ] Hold **⌥** og beveg musen over «Priser» i headeren. Du skal se fire lime hjørner rundt den, en lime glød mot kanten, et glimt som går over den når musa hviler, og en lime etikett som `NavButton · a.rounded-lg.px-4:nth-of-type(2)`.
 - [ ] Slipp ⌥. Rammen forsvinner.
 - [ ] **⌥ + klikk** på «Priser». En popover åpner seg under knappen, og siden **navigerer ikke** og laster ikke ned noe.
 - [ ] Skriv `gjør denne mindre og mer diskret` og trykk **Enter**. Toasten viser «Pin #1 lagret», og en prikk med «1» sitter i hjørnet av knappen.

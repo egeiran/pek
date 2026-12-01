@@ -58,6 +58,15 @@ function realPointerClick(event: { isTrusted: boolean; detail: number }): boolea
   return event.isTrusted && event.detail > 0;
 }
 
+// A key per element, so the sight remounts when the pointer moves on and its shimmer waits again (as for a pin).
+const elementKeys = new WeakMap<Element, number>();
+let lastElementKey = 0;
+function keyOf(el: Element): number {
+  let key = elementKeys.get(el);
+  if (key === undefined) elementKeys.set(el, (key = ++lastElementKey));
+  return key;
+}
+
 function labelOf(el: Element): string {
   const selector = selectorFor(el);
   return selector.length > 48 ? `${selector.slice(0, 47)}…` : selector;
@@ -362,9 +371,9 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     <>
     {panel}
     <div className="pek-layer" data-theme={theme} data-where={where}>
-      {hoverRect && hoverGround && !draft && (
+      {hover && hoverRect && hoverGround && !draft && (
         <>
-          <div className="pek-outline pek-outline--ref" data-ground={hoverGround} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
+          <div key={keyOf(hover)} className="pek-outline pek-outline--ref" data-ground={hoverGround} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
           <div className="pek-label pek-label--ref" data-surface={theme === "auto" ? hoverGround : "dark"} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
             referanse · {labelOf(hover as Element)}
           </div>

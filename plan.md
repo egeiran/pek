@@ -341,10 +341,12 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   Ingen glass og ingen gradienter: paneler er hel blekk, eller papir på lyse sider. Lime brukes bare som flate med blekk
   på (på papir har den ingen kontrast); linjer, ringer og fokus bruker `--mark`, som er lime på blekk og blekk på papir.
   Skissene (fem retninger, to runder) ligger i designartefakten «Pek – retninger for egen identitet».
-- **Siktet:** elementet under musen får fire hjørner (lime med blekkant, så de leses på hvit og svart side), en svak
-  lime flate over seg (sterkere på lyse sider, der lime er blek, og litt sterkere på en låst pin) og en lime etikett;
-  ingen ramme og ingen skimmer. Flaten følger siden under elementet uansett utseende (`data-ground`). Hjørnene smekker inn én gang når en pin låses, ikke når du sveiper med ⌥.
-  Et område har stiplet kant i lime og blekk. Referanser har de samme hjørnene i blått.
+- **Siktet:** elementet under musen får fire hjørner (lime med blekkant, så de leses på hvit og svart side), en lime
+  glød som er sterkest mot kanten over en flate du så vidt ser, og en lime etikett; ingen ramme. Gløden er sterkere på
+  lyse sider, der lime er blek, og litt sterkere på en låst pin, og følger siden under elementet uansett utseende
+  (`data-ground`). Hviler musa et øyeblikk, går et glimt over elementet (transform, ikke maling per bilde); ikke mens du
+  sveiper med ⌥, og ikke på en låst pin. Hjørnene smekker inn én gang når en pin låses.
+  Et område har stiplet kant i lime og blekk. Referanser har de samme hjørnene, gløden og glimtet i blått.
 - **Prikkene** er like på alle sider og i begge utseender, og skilles av mer enn farge: åpen er blekk med papirring,
   plukket opp er lime i dobbel ring, jobber har en lime bue som går rundt, venter på deg er oransje med en ring som puster,
   fikset er papir (nummeret står igjen, så du ser hvilken).

@@ -1232,7 +1232,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
     <div className="pek-layer" data-theme={theme}>
       {hoverRect && hover && (
         <>
-          {/* Keyed by element: the sight never animates from one element to the next. */}
+          {/* Keyed by element: a new element restarts the shimmer's delay. */}
           <div key={hover.selector} className="pek-outline" data-ground={groundOf(hover.el)} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
           <div className="pek-label" data-surface={surfaceOf(hover.el)} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
             {hover.label}

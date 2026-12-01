@@ -85,19 +85,23 @@
 /*
  * Four corners around the element, lime on an ink edge so they read on white and on black. Drawn as background
  * layers (no extra nodes, nothing to animate per frame), 4 px outside the element: content-box plus padding,
- * pulled back by the margin. The outline is remounted per element, so it never animates on hover; only a pin
- * that locks («--active») snaps in once.
+ * pulled back by the margin. The outline is remounted per element, so the corners never move with the pointer; a pin
+ * that locks («--active») snaps in once, and only the shimmer below moves.
  *
- * Under the corners a wash (--tint) shows what is aimed at, not only where: stronger on a light page (data-ground,
- * the page under the element whatever the look), where lime is faint, and a little stronger on a locked pin.
+ * Under the corners the element gets a glow that is strongest at the edge (--glow) over a wash you only just see
+ * (--tint), so you see what is aimed at and not only where. Stronger on a light page (data-ground, the page under the
+ * element whatever the look), where lime is faint, and a little stronger on a locked pin.
  */
 .pek-outline {
   --corner: var(--lime);
   --corner-edge: var(--ink);
-  --tint: rgb(var(--lime-rgb) / 0.1);
+  --tint: rgb(var(--lime-rgb) / 0.04);
+  --glow: rgb(var(--lime-rgb) / 0.32);
+  --glint: rgb(var(--lime-rgb) / 0.22);
   --arm: 14px;
   position: fixed;
   box-sizing: content-box;
+  overflow: hidden;
   margin: -4px 0 0 -4px;
   padding: 4px;
   background:
@@ -118,20 +122,48 @@
     linear-gradient(var(--corner-edge) 0 0) right bottom / calc(var(--arm) + 2px) 4px no-repeat,
     linear-gradient(var(--corner-edge) 0 0) right bottom / 4px calc(var(--arm) + 2px) no-repeat;
   background-color: var(--tint);
+  box-shadow: inset 0 0 10px var(--glow);
   pointer-events: none;
 }
 
+/*
+ * The shimmer: a band moved with transform (the compositor does it, no repaint per frame), and only once the
+ * pointer has rested on an element for a moment. The outline is remounted per element, so sweeping across the
+ * page with ⌥ held never starts it. Not on a locked pin or the page frame.
+ */
+.pek-outline::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  background: linear-gradient(100deg, transparent, var(--glint), transparent);
+  transform: translateX(-120%);
+  animation: pek-sweep 2.4s ease-in-out 1.2s infinite;
+  will-change: transform;
+}
+
 .pek-outline[data-ground="light"] {
-  --tint: rgb(var(--lime-rgb) / 0.2);
+  --tint: rgb(var(--lime-rgb) / 0.05);
+  --glow: rgb(var(--lime-rgb) / 0.65);
+  --glint: rgb(var(--lime-rgb) / 0.5);
 }
 
 .pek-outline--active {
-  --tint: rgb(var(--lime-rgb) / 0.14);
+  --tint: rgb(var(--lime-rgb) / 0.06);
+  --glow: rgb(var(--lime-rgb) / 0.42);
   animation: pek-lock var(--dur) var(--ease-out) both;
 }
 
 .pek-outline--active[data-ground="light"] {
-  --tint: rgb(var(--lime-rgb) / 0.26);
+  --tint: rgb(var(--lime-rgb) / 0.08);
+  --glow: rgb(var(--lime-rgb) / 0.8);
+}
+
+.pek-outline--active::after,
+.pek-outline--page::after {
+  display: none;
 }
 
 .pek-label {
@@ -836,6 +868,11 @@
 @keyframes pek-lock {
   from { opacity: 0.4; transform: scale(1.04); }
   to { opacity: 1; transform: none; }
+}
+
+@keyframes pek-sweep {
+  0% { transform: translateX(-120%); }
+  60%, 100% { transform: translateX(320%); }
 }
 
 @keyframes pek-ants {

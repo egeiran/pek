@@ -20,19 +20,25 @@
 /* The same sight as a pin, in the references' blue (two classes: style.css comes after this file). */
 .pek-outline.pek-outline--ref {
   --corner: var(--ref);
-  --tint: rgb(var(--ref-rgb) / 0.12);
+  --tint: rgb(var(--ref-rgb) / 0.05);
+  --glow: rgb(var(--ref-rgb) / 0.45);
+  --glint: rgb(var(--ref-rgb) / 0.28);
 }
 
 .pek-outline.pek-outline--ref[data-ground="light"] {
-  --tint: rgb(var(--ref-rgb) / 0.1);
+  --tint: rgb(var(--ref-rgb) / 0.04);
+  --glow: rgb(var(--ref-rgb) / 0.4);
+  --glint: rgb(var(--ref-rgb) / 0.22);
 }
 
 .pek-outline.pek-outline--ref.pek-outline--active {
-  --tint: rgb(var(--ref-rgb) / 0.16);
+  --tint: rgb(var(--ref-rgb) / 0.08);
+  --glow: rgb(var(--ref-rgb) / 0.55);
 }
 
 .pek-outline.pek-outline--ref.pek-outline--active[data-ground="light"] {
-  --tint: rgb(var(--ref-rgb) / 0.14);
+  --tint: rgb(var(--ref-rgb) / 0.06);
+  --glow: rgb(var(--ref-rgb) / 0.5);
 }
 
 .pek-label.pek-label--ref {
