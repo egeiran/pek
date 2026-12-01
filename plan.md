@@ -715,7 +715,10 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   (rammen og den lyse knappen, draget i grepet til en kant og plassen etter reload, at siden ikke kan dra den, pin-listen
   med denne siden først og en pin på en annen side som åpnes der, rammen ikke i skjermbildet, verktøylinjeikonet slår
   modusen av og på, skinnen på en annen side med biblioteket, hele siden som referanse og «Fanget her» med angre,
-  «Fang» på Generelt). Besluttet 1.12: skinnen er alltid
+  «Fang» på Generelt, og det vanlige bygget med lukket root: svar til agenten på siden, og at `window.find` ikke finner
+  pin-listens tekst). To uavhengige gjennomganger og en oppfølging; funnene er rettet. Avvik fra issuen: tre filtre
+  (Aktive, Venter på deg, Fikset; «åpen» og «jobber» er samlet i Aktive), og notat og tagger i «Fanget her» endres i
+  biblioteket, ikke på den fremmede siden. Besluttet 1.12: skinnen er alltid
   der i modusen, også på andres sider (modus av/på, biblioteket, «Fanget her», hele siden som referanse). Den dras og
   fester seg midt på en kant (venstre, høyre, topp, bunn), med én plass for alle sider. På localhost får den en liste
   over alle pins (siden først, så resten av repoet) og biblioteket. Pillen øverst fjernes: modusknappen lyser, og en tynn

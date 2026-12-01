@@ -303,6 +303,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [theme, setTheme] = useState<Theme>(DEFAULT_LOOK.theme);
   const surfaceCache = useRef({ version: -1, map: new WeakMap<Element, Surface>() });
+  const railSurfaceCache = useRef<{ edge: string; theme: Theme; version: number; at: number; surface: Surface } | null>(null);
 
   // The look (plan §7.8) is chosen on the options page; follow changes without a reload.
   useEffect(() => {
@@ -421,10 +422,16 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   anchored.current = samePath.length > 0 || draft !== null || openPin !== null || hover !== null || picker !== null || selecting !== null;
   const pagePins = samePath.filter((pin) => shownOnPage(pin.status, showFixed));
   const fixedHere = samePath.filter((pin) => pin.status === "fixed").length;
-  // The list on the rail shows every page's pins, so the whole repo's active pins keep the polling going.
-  const hasActive = pins.some((pin) => ACTIVE_STATUSES.includes(pin.status));
+  // Polling (below) runs while this page has active pins, or while the pin list is open (it shows the whole repo,
+  // #30). Not for the whole repo all the time: a page without pins of its own re-rendered every 2 s for a list nobody
+  // looked at (measured 1.12).
+  const hasActive = pagePins.some((pin) => ACTIVE_STATUSES.includes(pin.status)) || (list === "pins" && pins.some((pin) => ACTIVE_STATUSES.includes(pin.status)));
+  // Opening the list: its pins as they are now.
+  useEffect(() => {
+    if (list === "pins") void refreshPins();
+  }, [list, refreshPins]);
 
-  // Poll every 2 s while the repo has active pins (plan §7.5, the list shows them all, #30), and on focus.
+  // Poll every 2 s while there is something to keep fresh (above, plan §7.5), and on focus.
   useEffect(() => {
     if (!hasActive) return;
     const timer = setInterval(() => {
@@ -1572,8 +1579,18 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   // with fixed pins to show, or something open beside it. A daemon problem shows where Pek is in use.
   const railShown =
     mode || altHeld || pinCounts.active > 0 || fixedHere > 0 || list !== null || (daemonProblem !== null && pagePins.length > 0);
-  const railAt = { right: [innerWidth - 28, innerHeight / 2], left: [28, innerHeight / 2], top: [innerWidth / 2, 28], bottom: [innerWidth / 2, innerHeight - 28] }[edge];
-  const railSurface = railShown ? surfaceAt(railAt[0]!, railAt[1]!) : "dark";
+  // What is under the rail, read at most twice a second: surfaceAt asks elementsFromPoint and computed styles, and
+  // the rail is drawn on every scroll frame (measured 1.12).
+  const railSurface = ((): Surface => {
+    if (!railShown) return "dark";
+    const cached = railSurfaceCache.current;
+    const now = Date.now();
+    if (cached && cached.edge === edge && cached.theme === theme && cached.version === domVersion && now - cached.at < 500) return cached.surface;
+    const at = { right: [innerWidth - 28, innerHeight / 2], left: [28, innerHeight / 2], top: [innerWidth / 2, 28], bottom: [innerWidth / 2, innerHeight - 28] }[edge];
+    const surface = surfaceAt(at[0]!, at[1]!);
+    railSurfaceCache.current = { edge, theme, version: domVersion, at: now, surface };
+    return surface;
+  })();
 
   /** What is wrong with the daemon, and the one thing to do (#26), beside the rail. */
   const daemonPanel = (problem: PekErrorCode) => (
