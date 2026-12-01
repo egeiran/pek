@@ -688,6 +688,19 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   enhetstester (tekstankring, re-ankring, merkepenn i bildet, typografi, skjema, MCP), e2e (modusen på localhost og
   andre sider, tekstpin med sitat og merkepenn i bildet, på tvers av elementer, etter reload, ⌥-klikk i egen markering
   og ikke i sidens, syntetiske trykk, Esc og sidens modal, roterende ord), og spike S11.
+- [ ] Skinnen overalt i Pek-modus ([#30](https://github.com/egeiran/pek/issues/30)). Besluttet 1.12: skinnen er alltid
+  der i modusen, også på andres sider (modus av/på, biblioteket, «Fanget her», hele siden som referanse). Den dras og
+  fester seg midt på en kant (venstre, høyre, topp, bunn), med én plass for alle sider. På localhost får den en liste
+  over alle pins (siden først, så resten av repoet) og biblioteket. Pillen øverst fjernes: modusknappen lyser, og en tynn
+  ramme går rundt vinduet (lime for pins, blå for referanser). Ikonet i verktøylinjen slår på modusen i stedet for å
+  åpne biblioteket.
+- [ ] Bulk i Pek-modus ([#31](https://github.com/egeiran/pek/issues/31)). Besluttet 1.12: alle fire variantene. Pins fra
+  modusen lagres i køen med en gang og sendes samlet med «Send N til økt» (én ny Terminal-økt for alle, krever en ny
+  sendemåte for flere pins). I tillegg avkrysning i pin-listen, flere elementer i én pin (ny `target`, endring i
+  dataformatet) og bulk for referanser i biblioteket. Tagger bare på referanser (§12).
+- [ ] «Fang» på Generelt og agentens forslag som plakater ([#32](https://github.com/egeiran/pek/issues/32)). Besluttet
+  1.12: hele «Fang» flyttes fra Referanser til Generelt i innstillingene. Forslag fra agenten står i rutenettet som
+  plakater: `suggest_reference` får valgfri tittel, palett og font, siden Pek ikke kan hente et bilde (§12).
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på
@@ -810,6 +823,11 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - **Skills og `CLAUDE_CONFIG_DIR`** (§7.11): `pek install` skriver skillsene ved siden av `settings.json`, altså i
   `$CLAUDE_CONFIG_DIR/skills` når den er satt. Dokumentasjonen til Claude Code sier ikke om personlige skills følger
   `CLAUDE_CONFIG_DIR`; med standardmappen (`~/.claude/skills`) er det bekreftet. ([#16](https://github.com/egeiran/pek/issues/16))
+- ~~**Tagger på pins?**~~ Besluttet 1.12: nei, bare referanser har tagger, og bulk-tagging gjelder biblioteket. Pins får
+  ingen tagger, så dataformatet for pins endres ikke for det. ([#31](https://github.com/egeiran/pek/issues/31))
+- ~~**Bilde på agentens forslag?**~~ Besluttet 1.12: agenten gir en kort tittel, 3–5 farger og fonten den så, og kortet
+  blir en plakat. Et ekte bilde ville krevd et nettverkskall: sidens `og:image`, eller at Pek åpner en adresse agenten
+  valgte, med dine cookies. ([#32](https://github.com/egeiran/pek/issues/32))
 - **Valg lever i daemonens minne** (en time). Startes daemonen på nytt mens agenten venter, sier `pick_references` at
   valget er borte, og agenten må spørre igjen. ([#16](https://github.com/egeiran/pek/issues/16))
 - **Overlayet på localhost viser bank-data i en åpen shadow root** (§7.11): «som denne» i en pin-popover har bildene og
