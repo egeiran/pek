@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeE
 import { LIMITS } from "@pek/shared/limits";
 import { containerFor, describeArea, dragged, fromOffset, locateArea, MIN_AREA, normalizeRect, offsetIn } from "@/lib/area";
 import { describePage, describeTarget, lazyDetails, toRect } from "@/lib/capture";
-import { dotPosition } from "@/lib/dot";
+import { afterText, dotPosition } from "@/lib/dot";
 import type { Rect } from "@/lib/crop";
 import { hoverLabel, toComponentChain } from "@/lib/component-chain";
 import { ERROR_TEXT, type PekErrorCode, type PinDraft, type ReferenceChip } from "@/lib/messages";
@@ -18,7 +18,7 @@ import { requestChainEntries } from "@/lib/probe-client";
 import { onModeToggle } from "@/lib/mode";
 import { reanchor } from "@/lib/reanchor";
 import { selectorFor } from "@/lib/selector";
-import type { TextQuote } from "@/lib/text-quote";
+import { textIndex, type TextIndex, type TextQuote } from "@/lib/text-quote";
 import { caretAt, describeText, holderOf, locateText, pointInRects, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { send, whileHidden } from "@/lib/send";
 import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
@@ -270,6 +270,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const chainCache = useRef(new WeakMap<Element, string[]>());
   const anchorCache = useRef(new Map<string, { el: Element | null; range?: Range | null; version: number }>());
+  /** The page's text, indexed once per DOM version for every text pin on it (plan §7.12). */
+  const pageIndex = useRef<{ version: number; index: TextIndex } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [theme, setTheme] = useState<Theme>(DEFAULT_LOOK.theme);
   const surfaceCache = useRef({ version: -1, map: new WeakMap<Element, Surface>() });
@@ -606,6 +608,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
   /** Selected text (plan §7.12): a pin on exactly these words, held by the element around all of them. */
   const startTextDraft = useCallback(
     async (range: Range) => {
+      // Only words count: a drag over nothing but whitespace leaves the open card, list and picker alone.
+      const selected = quoteOf(range);
+      if (!selected || host.contains(selected.holder) || selected.holder === host) return;
       if (pickerRef.current) setPicker(null);
       setOpenPin(null);
       setFront("draft");
@@ -614,8 +619,6 @@ export function Overlay({ host }: { host: HTMLElement }) {
         textareaRef.current?.focus();
         return;
       }
-      const selected = quoteOf(range);
-      if (!selected || host.contains(selected.holder) || selected.holder === host) return;
       setHover(null);
       const box = unionRect(textRects(selected.range));
       const chain = await chainOf(selected.holder);
@@ -960,6 +963,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
     modeRef.current = next;
     setMode(next);
     gesture.current = null;
+    lastSelection.current = null;
+    plainPress.current = null;
     setMarquee(null);
     setSelecting(null);
     if (next) {
@@ -998,10 +1003,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
           if (current.kind === "text") {
             // The words between where a real pointer went down and where it came up (plan §7.12).
             const end = event.isTrusted ? caretAt(document, event.clientX, event.clientY) : null;
-            if (end && current.caret) {
-              if (pickerRef.current) setPicker(null);
-              void startTextDraft(rangeBetween(document, current.caret, end));
-            }
+            const range = end && current.caret ? rangeBetween(document, current.caret, end) : null;
+            if (range) void startTextDraft(range);
           } else {
             const area = normalizeRect(current.x, current.y, event.clientX, event.clientY);
             if (event.isTrusted && area.width >= MIN_AREA && area.height >= MIN_AREA) {
@@ -1014,7 +1017,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
           endGesture();
           if (!current.moved && (event.altKey || current.mode) && event.isTrusted && event.button === 0 && event.target instanceof Element) {
             if (pickerRef.current) setPicker(null);
-            pointAt(event.target, event.clientX, event.clientY);
+            // In the mode a click is the element: a selection from before the mode is not what you pointed at.
+            if (current.mode) void startDraft(event.target);
+            else pointAt(event.target, event.clientX, event.clientY);
           }
         }
         return;
@@ -1022,34 +1027,36 @@ export function Overlay({ host }: { host: HTMLElement }) {
       // ⇧⌥ is «save as reference» (RefCapture, its own host): not ours, and neither is anything while it is armed or open.
       if (isReferenceGesture(event) || refMode.armed || refMode.drafting) return;
       // Pek-modus (plan §7.12): the page gets no presses or clicks; a plain press points. A drag that starts on a
-      // letter marks text, one from anywhere else (or with ⌥) draws an area. Scrolling is untouched.
-      if (modeRef.current && !isOurs(event)) {
+      // letter marks text, one from anywhere else draws an area. Scrolling is untouched. With ⌥ it is the ⌥ path
+      // below, as outside the mode: ⌥-drag is an area, ⌥ + double-click edits the text (review 1.12).
+      if (modeRef.current && !isOurs(event) && !event.altKey) {
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.type !== "pointerdown" || !event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
         if (gesture.current) endGesture();
-        const caret = event.altKey || !startsOnText(document, event.clientX, event.clientY) ? null : caretAt(document, event.clientX, event.clientY);
+        const caret = startsOnText(document, event.clientX, event.clientY) ? caretAt(document, event.clientX, event.clientY) : null;
         gesture.current = { x: event.clientX, y: event.clientY, moved: false, kind: caret ? "text" : "area", caret, mode: true };
         return;
       }
       if (event.type === "pointerdown") {
         if (gesture.current) endGesture(); // a leftover from a gesture without a click
         pagePress.current = !event.altKey && !isOurs(event);
-        if (pagePress.current) {
+        if (pagePress.current && event.isTrusted) {
           // A plain press on a letter may start a selection the user ⌥-clicks next (plan §7.12). Pek notes where a
-          // real pointer went, so a selection the page makes with getSelection() never becomes a pin.
+          // real pointer went, so a selection the page makes with getSelection() never becomes a pin. Only a real
+          // press resets it: a page's synthetic one must not be able to wipe the user's selection.
           lastSelection.current = null;
           plainPress.current = null;
-          if (event.isTrusted && event.button === 0 && startsOnText(document, event.clientX, event.clientY)) {
+          if (event.button === 0 && startsOnText(document, event.clientX, event.clientY)) {
             const caret = caretAt(document, event.clientX, event.clientY);
             if (caret) plainPress.current = { x: event.clientX, y: event.clientY, caret };
           }
         }
       }
-      if (event.type === "pointerup" && !event.altKey && plainPress.current) {
+      if (event.type === "pointerup" && event.isTrusted && !event.altKey && plainPress.current) {
         const press = plainPress.current;
         plainPress.current = null;
-        if (event.isTrusted && dragged(press, { x: event.clientX, y: event.clientY })) {
+        if (dragged(press, { x: event.clientX, y: event.clientY })) {
           const end = caretAt(document, event.clientX, event.clientY);
           if (end) lastSelection.current = rangeBetween(document, press.caret, end);
         }
@@ -1098,7 +1105,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
       if (current.kind === "text") {
         // Pek's own highlighter while you drag: there is no native selection (the press was cancelled).
         const end = current.caret ? caretAt(document, event.clientX, event.clientY) : null;
-        setSelecting(end && current.caret ? textRects(rangeBetween(document, current.caret, end)) : []);
+        const range = end && current.caret ? rangeBetween(document, current.caret, end) : null;
+        setSelecting(range ? textRects(range) : []);
       } else setMarquee(normalizeRect(current.x, current.y, event.clientX, event.clientY));
     };
     const onMove = (event: MouseEvent) => {
@@ -1236,7 +1244,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
     if (!draft || draft.saving) return;
     textareaRef.current?.focus();
     if (draft.mode === "edit") textareaRef.current?.select(); // type to replace, arrows to adjust
-  }, [draft?.el, draft?.saving, draft?.mode]);
+  }, [draft?.el, draft?.saving, draft?.mode, draft?.quote?.range]);
 
   // A sent pin's card names the session (not its id) and says what it does now: «levert til «Pek #3» · jobber»
   // (#25). Looked up when such a card opens or its pin is sent, and every 5 s while it stays open in a visible tab
@@ -1292,12 +1300,16 @@ export function Overlay({ host }: { host: HTMLElement }) {
       range = cached.range;
     } else {
       if (target.kind === "text") {
-        range = locateText(document, target);
+        if (pageIndex.current?.version !== domVersion) pageIndex.current = { version: domVersion, index: textIndex(document.body) };
+        range = locateText(document, target, pageIndex.current.index);
         el = range ? holderOf(range) : null;
       } else if (target.kind === "element") {
-        // Set in this page view: the element it was set on, while it lives (rotating text keeps its pin, #8).
-        const own = ownElements.current.get(pin.id)?.deref();
-        el = own?.isConnected ? own : reanchor(document, target, ignore);
+        el = reanchor(document, target, ignore);
+        // Set in this page view and its text changed since (it rotates, #8): the element it was set on, while it
+        // lives and still has the same selector. A reused node in another place (React reconciling a new sibling
+        // into it) gets another selector, and the pin goes to the list rather than onto it (review 1.12).
+        const own = el ? null : ownElements.current.get(pin.id)?.deref();
+        if (own?.isConnected && selectorFor(own) === target.selector) el = own;
       } else el = locateArea(document, target, ignore)?.el ?? null;
       anchorCache.current.set(pin.id, { el, range, version: domVersion });
     }
@@ -1498,7 +1510,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
           data-pin-id={pin.id}
           data-surface={surfaceOf(el)}
           title={`#${pin.number} ${pin.comment} – ${pinStateLabel(pin)}`}
-          style={dotPosition(rect, { width: document.documentElement.clientWidth || innerWidth, height: innerHeight })}
+          style={dotPosition(pin.target.kind === "text" ? afterText(rect) : rect, { width: document.documentElement.clientWidth || innerWidth, height: innerHeight })}
           tabIndex={-1}
           onClick={(event) => {
             if (!realPointerClick(event)) return;

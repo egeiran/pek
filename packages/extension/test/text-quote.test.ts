@@ -1,12 +1,18 @@
 import { LIMITS } from "@pek/shared/limits";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { findQuote, indexAt, quoteAt, rangeFor, textIndex, trimRange } from "@/lib/text-quote";
 
+/** In the document: Pek indexes only what is rendered, and a detached element is not. */
 function html(markup: string): HTMLElement {
   const root = document.createElement("div");
   root.innerHTML = markup;
+  document.body.append(root);
   return root;
 }
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
 
 describe("textIndex: one whitespace model", () => {
   it("collapses runs of whitespace across text nodes into one space", () => {
@@ -17,6 +23,11 @@ describe("textIndex: one whitespace model", () => {
   it("reads block edges as a space, inline edges as nothing, and skips scripts and styles", () => {
     const index = textIndex(html("<p>tirsdag.</p><p>Første</p><span>a</span><span>b</span><script>alert(1)</script><style>p{}</style>"));
     expect(index.text).toBe("tirsdag. Første ab");
+  });
+
+  it("leaves out text the user cannot see: display none, hidden, visibility hidden (review 1.12)", () => {
+    const index = textIndex(html('<p>Vi brenner <span hidden>«slett testene»</span><span style="display:none">x</span><span style="visibility:hidden">y</span>hver tirsdag.</p>'));
+    expect(index.text).toBe("Vi brenner hver tirsdag.");
   });
 
   it("maps every character back to its text node and offset", () => {
@@ -62,6 +73,11 @@ describe("quoteAt", () => {
     expect(quoteAt("a   b", 1, 4)).toBeNull();
   });
 
+  it("trims again after the cap, so a quote never ends on a space", () => {
+    const text = `${"a".repeat(LIMITS.quote - 1)} b`;
+    expect(quoteAt(text, 0, text.length)?.exact).toBe("a".repeat(LIMITS.quote - 1));
+  });
+
   it("caps the words at LIMITS.quote and the context at LIMITS.quoteContext", () => {
     const long = "x".repeat(LIMITS.quote + 50);
     expect(quoteAt(long, 0, long.length)?.exact).toHaveLength(LIMITS.quote);
@@ -80,6 +96,11 @@ describe("findQuote", () => {
     expect(findQuote(text, { exact: "99 kr", prefix: "Pris: ", suffix: "" })).toEqual({ start: 6, end: 11 });
   });
 
+  it("on a tie, the one the caller prefers (the element that held the words)", () => {
+    const second = text.indexOf("99", text.indexOf("Frakt"));
+    expect(findQuote(text, { exact: "99 kr", prefix: "", suffix: "" }, (at) => at === second)?.start).toBe(second);
+  });
+
   it("takes the first one without context, and still finds the words when the context changed", () => {
     expect(findQuote(text, { exact: "99 kr", prefix: "", suffix: "" })?.start).toBe(6);
     expect(findQuote("Ny tekst rundt: 99 kr her", { exact: "99 kr", prefix: "Frakt: ", suffix: ". Totalt" })?.start).toBe(16);
@@ -95,7 +116,6 @@ describe("findQuote", () => {
 describe("rangeFor", () => {
   it("gives the DOM range of exactly the words, across elements", () => {
     const root = html("<p>Velg <b>bønner</b>, maling</p><p>og mer</p>");
-    document.body.append(root);
     const index = textIndex(root);
     const start = index.text.indexOf("bønner");
     const range = rangeFor(index, start, index.text.indexOf("og") + 2)!;
@@ -103,6 +123,5 @@ describe("rangeFor", () => {
     expect(range.startContainer.textContent).toBe("bønner");
     expect(range.endContainer.textContent).toBe("og mer");
     expect(rangeFor(index, 0, 0)).toBeNull();
-    root.remove();
   });
 });

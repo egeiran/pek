@@ -1,7 +1,7 @@
 // Background service worker: the only place that talks to the daemon (S5: host_permissions
 // let it skip CORS), and the only place that can take screenshots.
 import { referenceExpiresAt, type BankReference, type Pick, type Pin } from "@pek/shared";
-import { cropRect, marksInCrop, type Rect } from "@/lib/crop";
+import { cleanMarks, cropRect, marksInCrop, type Rect } from "@/lib/crop";
 import type { DraftTarget, LibraryItem, Message, PekErrorCode, ReferenceChip, RequestMap, RequestType, Result, SuggestionItem } from "@/lib/messages";
 import { addressOnly } from "@/lib/design-capture";
 import { MODE_MESSAGE } from "@/lib/mode";
@@ -80,9 +80,9 @@ async function daemonPng(path: string): Promise<string | null> {
 
 /**
  * The highlighter painted into a picture of selected text (plan §7.12): lime for a pin, blue for a reference,
- * as the overlay draws it (`--highlight` and `--highlight-ref` in lib/ui/tokens.css).
+ * as the overlay draws it while you select (`--highlight-strong` and `--highlight-ref-strong` in lib/ui/tokens.css).
  */
-const MARK_FILL = { pin: "rgb(217 255 99 / 0.45)", ref: "rgb(42 127 255 / 0.3)" } as const;
+const MARK_FILL = { pin: "rgb(217 255 99 / 0.6)", ref: "rgb(42 127 255 / 0.34)" } as const;
 type Marks = { rects: Rect[]; kind: keyof typeof MARK_FILL };
 
 /** Crop a captured tab to `rect` as PNG base64, scaled down to `maxWidth` device px if wider. */
@@ -396,7 +396,7 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       if (draft.target.kind === "text" && (health.protocol ?? 1) < 6) throw new PekError("old_daemon", "the daemon predates text pins");
     }
     const windowId = sender.tab?.windowId;
-    const png = crop && windowId !== undefined ? await screenshot(windowId, crop.rect, crop.viewport, crop.maxWidth, crop.marks) : null;
+    const png = crop && windowId !== undefined ? await screenshot(windowId, crop.rect, crop.viewport, crop.maxWidth, crop.marks ? cleanMarks(crop.marks) : undefined) : null;
     return daemon<Pin>("/pins", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -457,7 +457,7 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       const health = await daemon<{ protocol?: number }>("/health");
       if ((health.protocol ?? 1) < 6) throw new PekError("old_daemon", "the daemon predates text references");
     }
-    const shots = tab.windowId !== undefined ? await referenceShots(tab.windowId, crop.rect, crop.viewport, crop.marks) : { image: null, thumb: null };
+    const shots = tab.windowId !== undefined ? await referenceShots(tab.windowId, crop.rect, crop.viewport, crop.marks ? cleanMarks(crop.marks) : undefined) : { image: null, thumb: null };
     // The address is the tab's, as Chrome reports it, without query or fragment (tokens live there).
     const url = addressOnly(sender.url ?? tab.url ?? capture.url).slice(0, 4096);
     const motion = filmstrip ? await takeFilmstrip(tab.id) : null;

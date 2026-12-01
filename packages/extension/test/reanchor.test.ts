@@ -32,10 +32,17 @@ describe("reanchor", () => {
     expect(reanchor(document, { selector: "#count", tagName: "p", text: "2 i kurven" })?.id).toBe("count");
   });
 
-  it("stableSelector: an anchor without a position", () => {
+  it("a selector anchored on an ancestor is not trusted: a new button before the pinned one does not take it", () => {
+    document.body.innerHTML = `<div data-testid="card"><button class="rounded-lg">Favoritt</button><button class="rounded-lg">Kjøp</button></div>`;
+    const el = reanchor(document, { selector: '[data-testid="card"] button.rounded-lg', tagName: "button", text: "Kjøp" });
+    expect(el?.textContent).toBe("Kjøp");
+  });
+
+  it("stableSelector: an anchor of its own, without a position", () => {
     expect(stableSelector("#count")).toBe(true);
     expect(stableSelector('[data-testid="hero-word"]')).toBe(true);
-    expect(stableSelector('[data-testid="product-kenya"] button.rounded-lg')).toBe(true);
+    expect(stableSelector('[data-testid="product-kenya"] button.rounded-lg')).toBe(false); // the anchor is an ancestor's
+    expect(stableSelector('main > [data-testid="hero-word"]')).toBe(true);
     expect(stableSelector("main > #list > li:nth-of-type(2)")).toBe(false);
     expect(stableSelector("a.px-4")).toBe(false);
     expect(stableSelector("button.px-4")).toBe(false);

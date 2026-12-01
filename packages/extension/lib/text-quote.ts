@@ -35,7 +35,37 @@ export interface TextIndex {
 
 const isSpace = (char: string) => /\s/.test(char);
 
+type Visible = Element & { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean };
+
+/** Not rendered at all (display: none, `hidden`): nothing under it is on the screen. */
+function notRendered(el: Element): boolean {
+  if ((el as HTMLElement).hidden === true) return true; // Chrome's UA style; asked directly, so it holds everywhere
+  const check = (el as Visible).checkVisibility;
+  if (typeof check === "function") return !check.call(el);
+  return el.ownerDocument.defaultView?.getComputedStyle(el).display === "none";
+}
+
+/** Rendered but invisible (visibility: hidden). Per parent, since a child can be visible again. */
+function invisible(el: Element): boolean {
+  const check = (el as Visible).checkVisibility;
+  if (typeof check === "function") return !check.call(el, { visibilityProperty: true });
+  return el.ownerDocument.defaultView?.getComputedStyle(el).visibility === "hidden";
+}
+
+/**
+ * Only text the user can see: hidden text (display: none, `hidden`, visibility: hidden) is left out, so a page
+ * cannot slip words into a quote that the user never saw highlighted (review 1.12). As innerText does for an
+ * element pin.
+ */
 export function textIndex(root: Node): TextIndex {
+  const shown = new Map<Element, boolean>();
+  const visibleParent = (text: Text): boolean => {
+    const parent = text.parentElement;
+    if (!parent) return true;
+    let known = shown.get(parent);
+    if (known === undefined) shown.set(parent, (known = !invisible(parent)));
+    return known;
+  };
   const nodes: Text[] = [];
   const node: number[] = [];
   const offset: number[] = [];
@@ -50,6 +80,7 @@ export function textIndex(root: Node): TextIndex {
   };
   const visit = (current: Node) => {
     if (current.nodeType === 3) {
+      if (!visibleParent(current as Text)) return;
       const data = (current as Text).data;
       const n = nodes.length;
       nodes.push(current as Text);
@@ -69,7 +100,7 @@ export function textIndex(root: Node): TextIndex {
     }
     if (current.nodeType !== 1 && current.nodeType !== 11 && current.nodeType !== 9) return;
     const name = (current as Element).tagName;
-    if (name && SKIP.has(name)) return;
+    if (name && (SKIP.has(name) || notRendered(current as Element))) return;
     const block = name ? BLOCKS.has(name) : false;
     if (block) pendingBlock = true;
     for (let child = current.firstChild; child; child = child.nextSibling) visit(child);
@@ -123,7 +154,8 @@ export function trimRange(text: string, start: number, end: number): [number, nu
 /** The quote for `text[start, end)`, trimmed and capped (LIMITS.quote), with its context. Null when empty. */
 export function quoteAt(text: string, start: number, end: number, context = QUOTE_CONTEXT): TextQuote | null {
   const [s, trimmedEnd] = trimRange(text, start, end);
-  const e = Math.min(trimmedEnd, s + LIMITS.quote);
+  let e = Math.min(trimmedEnd, s + LIMITS.quote);
+  while (e > s && isSpace(text[e - 1]!)) e -= 1; // the cap can land on a space
   if (e <= s) return null;
   const width = Math.min(context, LIMITS.quoteContext);
   return { exact: text.slice(s, e), prefix: text.slice(Math.max(0, s - width), s), suffix: text.slice(e, e + width) };
@@ -149,20 +181,22 @@ const MAX_CANDIDATES = 1000;
 
 /**
  * Where the quote is in `text`: every occurrence of `exact`, scored by how much of the prefix and suffix
- * still surround it. The best wins; on a tie, the first. Null when the words are gone.
+ * still surround it. The best wins; on a tie, one that `prefer` likes (the element that held the words),
+ * else the first. Null when the words are gone.
  */
-export function findQuote(text: string, quote: TextQuote): { start: number; end: number } | null {
+export function findQuote(text: string, quote: TextQuote, prefer?: (start: number) => boolean): { start: number; end: number } | null {
   const exact = collapse(quote.exact).trim();
   if (!exact) return null;
   const prefix = collapse(quote.prefix);
   const suffix = collapse(quote.suffix);
-  let best: { start: number; score: number } | null = null;
+  let best: { start: number; score: number; preferred: boolean } | null = null;
   let from = 0;
   for (let seen = 0; seen < MAX_CANDIDATES; seen += 1) {
     const at = text.indexOf(exact, from);
     if (at < 0) break;
     const score = sharedEnd(text.slice(Math.max(0, at - prefix.length), at), prefix) + sharedStart(text.slice(at + exact.length, at + exact.length + suffix.length), suffix);
-    if (!best || score > best.score) best = { start: at, score };
+    if (!best || score > best.score) best = { start: at, score, preferred: prefer?.(at) ?? false };
+    else if (score === best.score && !best.preferred && prefer?.(at)) best = { start: at, score, preferred: true };
     from = at + 1;
   }
   return best ? { start: best.start, end: best.start + exact.length } : null;

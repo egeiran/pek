@@ -4,7 +4,7 @@
 import type { PinTarget } from "@pek/shared";
 import { LIMITS } from "@pek/shared/limits";
 import type { Rect } from "./crop";
-import { findQuote, indexAt, quoteAt, rangeFor, textIndex, trimRange, type TextQuote } from "./text-quote";
+import { findQuote, indexAt, quoteAt, rangeFor, textIndex, trimRange, type TextIndex, type TextQuote } from "./text-quote";
 
 type TextTarget = Extract<PinTarget, { kind: "text" }>;
 
@@ -60,20 +60,28 @@ export function startsOnText(doc: Document, x: number, y: number): boolean {
   return false;
 }
 
-/** The range between two carets, in document order whichever way the pointer went. */
-export function rangeBetween(doc: Document, a: Caret, b: Caret): Range {
-  const range = doc.createRange();
-  range.setStart(a.node, a.offset);
-  range.collapse(true);
-  const other = doc.createRange();
-  other.setStart(b.node, b.offset);
-  other.collapse(true);
-  if (range.compareBoundaryPoints(Range.START_TO_START, other) <= 0) range.setEnd(b.node, b.offset);
-  else {
-    range.setStart(b.node, b.offset);
-    range.setEnd(a.node, a.offset);
+/**
+ * The range between two carets, in document order whichever way the pointer went. Null when one of them is
+ * no longer in the page (the page replaced the text mid-drag): there is nothing to select then.
+ */
+export function rangeBetween(doc: Document, a: Caret, b: Caret): Range | null {
+  if (!a.node.isConnected || !b.node.isConnected) return null;
+  try {
+    const range = doc.createRange();
+    range.setStart(a.node, a.offset);
+    range.collapse(true);
+    const other = doc.createRange();
+    other.setStart(b.node, b.offset);
+    other.collapse(true);
+    if (range.compareBoundaryPoints(Range.START_TO_START, other) <= 0) range.setEnd(b.node, b.offset);
+    else {
+      range.setStart(b.node, b.offset);
+      range.setEnd(a.node, a.offset);
+    }
+    return range;
+  } catch {
+    return null; // an offset past the end, or two roots
   }
-  return range;
 }
 
 const plain = (r: DOMRectReadOnly): Rect => ({ x: r.x, y: r.y, width: r.width, height: r.height });
@@ -100,9 +108,15 @@ export function textRects(range: Range): Rect[] {
     add(root as Text, range.startOffset, range.endOffset);
     return rects;
   }
+  // From where the range starts, not the top of the holder (often <body>), and only until it ends.
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode() as Text | null; node && rects.length < MAX_RECTS; node = walker.nextNode() as Text | null) {
-    if (!range.intersectsNode(node)) continue;
+  walker.currentNode = range.startContainer;
+  let node = (range.startContainer.nodeType === 3 ? range.startContainer : walker.nextNode()) as Text | null;
+  for (; node && rects.length < MAX_RECTS; node = walker.nextNode() as Text | null) {
+    if (!range.intersectsNode(node)) {
+      if (range.comparePoint(node, 0) > 0) break; // past the end
+      continue; // before the start, inside the start element
+    }
     add(node, node === range.startContainer ? range.startOffset : 0, node === range.endContainer ? range.endOffset : node.data.length);
   }
   return rects;
@@ -123,14 +137,22 @@ export function holderOf(range: Range): Element | null {
   return common.nodeType === 1 ? (common as Element) : common.parentElement;
 }
 
+/** Where quotes are read and found: the whole page, so the context reaches past the holder's edges. */
+function pageOf(holder: Element): Node {
+  const body = holder.ownerDocument.body;
+  return body && body.contains(holder) ? body : holder;
+}
+
 /**
  * What a selection says: its holder, the quote (trimmed, capped at LIMITS.quote) and the range of exactly
- * those words. Null when nothing but whitespace is selected.
+ * those words. The prefix and suffix come from the page around it, not just the holder: a price in a list
+ * item, or a whole link, would otherwise have no context to tell it from the next one (review 1.12).
+ * Null when nothing but whitespace is selected.
  */
 export function quoteOf(range: Range): { holder: Element; quote: TextQuote; range: Range } | null {
   const holder = holderOf(range);
   if (!holder) return null;
-  const index = textIndex(holder);
+  const index = textIndex(pageOf(holder));
   const start = indexAt(index, range.startContainer, range.startOffset);
   const end = indexAt(index, range.endContainer, range.endOffset);
   const [from, to] = trimRange(index.text, start, end);
@@ -155,23 +177,25 @@ export function describeText(quote: TextQuote, selector: string, tagName: string
 }
 
 /**
- * A text pin after a reload: its words in the element that held them, else anywhere on the page
- * (the prefix and suffix pick the right repetition). Null when the words are gone: the pin goes in the
- * list of pins without an element rather than on the wrong words.
+ * A text pin after a reload: its words on the page, where the prefix and suffix fit best; on a tie, the
+ * repetition inside the element that held them. Never «the first hit in the holder» whatever its context:
+ * a list that got an item at the top would put the pin on the neighbour's price (review 1.12). Null when the
+ * words are gone: the pin goes in the list of pins without an element rather than on the wrong words.
+ * `index` is the page's text index, shared by all pins for one DOM version.
  */
-export function locateText(doc: Document, target: Pick<TextTarget, "selector" | "exact" | "prefix" | "suffix">): Range | null {
+export function locateText(doc: Document, target: Pick<TextTarget, "selector" | "exact" | "prefix" | "suffix">, index?: TextIndex): Range | null {
+  if (!doc.body) return null;
   let holder: Element | null = null;
   try {
     holder = doc.querySelector(target.selector);
   } catch {
     // no longer a valid selector
   }
-  for (const root of [holder, doc.body]) {
-    if (!root) continue;
-    const index = textIndex(root);
-    const hit = findQuote(index.text, target);
-    if (hit) return rangeFor(index, hit.start, hit.end, doc);
-    if (root === doc.body) break;
-  }
-  return null;
+  const page = index ?? textIndex(doc.body);
+  const inHolder = (start: number) => {
+    const node = page.nodes[page.node[start] ?? -1];
+    return !!holder && !!node && holder.contains(node);
+  };
+  const hit = findQuote(page.text, target, inHolder);
+  return hit ? rangeFor(page, hit.start, hit.end, doc) : null;
 }

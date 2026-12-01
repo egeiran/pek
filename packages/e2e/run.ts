@@ -1568,6 +1568,15 @@ async function main(): Promise<void> {
     });
     await app.waitForTimeout(300);
     assertEqual(await app.locator("pek-overlay .pek-popover").count(), 0, "no draft from synthetic events");
+    // ⌥ + double-click still edits a text in the mode (plan §7.7).
+    const heading = await center(app, "section h1");
+    await app.keyboard.down("Alt");
+    await app.mouse.dblclick(heading.x, heading.y);
+    await app.keyboard.up("Alt");
+    await app.locator("pek-overlay .pek-inline textarea").waitFor();
+    await app.keyboard.press("Escape"); // closes the editor (focus is in it); the mode stays
+    await waitFor("editor closed", async () => (await app.locator("pek-overlay .pek-inline").count()) === 0);
+    await modePill.waitFor();
     await app.keyboard.press("Escape");
     await waitFor("Esc ends the mode", async () => (await modePill.count()) === 0);
     await app.mouse.click(order.x, order.y);

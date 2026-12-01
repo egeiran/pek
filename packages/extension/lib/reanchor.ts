@@ -8,13 +8,17 @@ export interface AnchorTarget {
 }
 
 /**
- * A selector that names the element (an id or a data-testid, plus classes) and has no position in it:
- * it finds the same element whatever text it shows now, so rotating or counting text keeps its pin (#8).
- * A position (`:nth-of-type`) is not stable: when a link disappears, the next one slides into its place.
+ * A selector that names the element itself (its own id or data-testid) and has no position in it: it finds
+ * the same element whatever text it shows now, so rotating or counting text keeps its pin (#8). Only when
+ * the anchor is on the element, not an ancestor: `[data-testid="card"] button.rounded-lg` matches by tag and
+ * class, and a new button before it would take the pin (review 1.12). A position is not stable either: when
+ * a link disappears, the next one slides into its place.
  */
 export function stableSelector(selector: string): boolean {
   const unquoted = selector.replace(/"(?:\\.|[^"\\])*"/g, '""'); // a test id's own text is not syntax
-  return /(^|[\s>])(#-?[A-Za-z_]|\[data-testid=)/.test(unquoted) && !unquoted.includes(":nth-");
+  if (unquoted.includes(":nth-")) return false;
+  const last = unquoted.split(/[\s>+~]+/).filter(Boolean).at(-1) ?? "";
+  return /^(#-?[A-Za-z_]|\[data-testid=)/.test(last);
 }
 
 /**

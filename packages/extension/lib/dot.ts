@@ -22,3 +22,11 @@ export function dotPosition(
     left: Math.min(Math.max(MARGIN, left), viewport.width - size - MARGIN),
   };
 }
+
+/**
+ * A text pin's dot (plan §7.12): just after the last selected letter and raised a little, like a note mark,
+ * so it never covers the words it is about. The rect is the selection's last line.
+ */
+export function afterText(line: { top: number; right: number; bottom: number; left: number }, size = DOT_SIZE): { top: number; right: number; bottom: number; left: number } {
+  return { top: line.top - 4, right: line.right + size / 2 + 1, bottom: line.bottom, left: line.left };
+}

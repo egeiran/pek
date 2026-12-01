@@ -17,8 +17,8 @@ describe("rangeBetween", () => {
     const text = textIn("#a");
     const forward = rangeBetween(document, { node: text, offset: 5 }, { node: text, offset: 11 });
     const backward = rangeBetween(document, { node: text, offset: 11 }, { node: text, offset: 5 });
-    expect(forward.toString()).toBe("bønner");
-    expect(backward.toString()).toBe("bønner");
+    expect(forward?.toString()).toBe("bønner");
+    expect(backward?.toString()).toBe("bønner");
   });
 });
 
@@ -27,7 +27,7 @@ describe("quoteOf", () => {
     page("<section id=hero><p id=a>Velg bønner, maling og hvor ofte du vil ha dem. Vi brenner hver tirsdag.</p></section>");
     const text = textIn("#a");
     const start = text.data.indexOf(" Vi brenner");
-    const selected = quoteOf(rangeBetween(document, { node: text, offset: start }, { node: text, offset: start + 12 }))!;
+    const selected = quoteOf(rangeBetween(document, { node: text, offset: start }, { node: text, offset: start + 12 })!)!;
     expect(selected.holder.id).toBe("a");
     expect(selected.quote.exact).toBe("Vi brenner");
     expect(selected.quote.prefix.endsWith("du vil ha dem. ")).toBe(true);
@@ -37,7 +37,7 @@ describe("quoteOf", () => {
 
   it("anchors a selection across two elements to their nearest common parent", () => {
     page("<section id=hero><h1 id=h>Ferskbrent kaffe</h1><p id=p>Velg bønner</p></section>");
-    const range = rangeBetween(document, { node: textIn("#h"), offset: 11 }, { node: textIn("#p"), offset: 4 });
+    const range = rangeBetween(document, { node: textIn("#h"), offset: 11 }, { node: textIn("#p"), offset: 4 })!;
     const selected = quoteOf(range)!;
     expect(holderOf(range)?.id).toBe("hero");
     expect(selected.holder.id).toBe("hero");
@@ -47,7 +47,37 @@ describe("quoteOf", () => {
   it("is null for a selection of nothing but whitespace", () => {
     page("<p id=a>ab    cd</p>");
     const text = textIn("#a");
-    expect(quoteOf(rangeBetween(document, { node: text, offset: 2 }, { node: text, offset: 5 }))).toBeNull();
+    expect(quoteOf(rangeBetween(document, { node: text, offset: 2 }, { node: text, offset: 5 })!)).toBeNull();
+  });
+});
+
+describe("rangeBetween when the page replaced the text mid-drag", () => {
+  it("is null, not an exception", () => {
+    page("<p id=a>Velg bønner</p>");
+    const text = textIn("#a");
+    document.querySelector("#a")!.textContent = "Ny tekst";
+    expect(rangeBetween(document, { node: text, offset: 0 }, { node: textIn("#a"), offset: 3 })).toBeNull();
+  });
+});
+
+describe("the context reaches past the holder (review 1.12)", () => {
+  it("a price in a list item keeps its pin when an item is added at the top", () => {
+    page("<ul><li>Kenya — 99 kr</li><li id=e>Etiopia — 99 kr</li></ul>");
+    const text = textIn("#e");
+    const at = text.data.indexOf("99");
+    const selected = quoteOf(rangeBetween(document, { node: text, offset: at }, { node: text, offset: at + 5 })!)!;
+    expect(selected.quote.prefix.endsWith("Kenya — 99 kr Etiopia — ")).toBe(true);
+    document.querySelector("ul")!.insertAdjacentHTML("afterbegin", "<li>Brasil — 99 kr</li>");
+    const found = locateText(document, { selector: "li:nth-of-type(2)", ...selected.quote })!; // the selector now hits Kenya
+    expect(found.startContainer.parentElement?.id).toBe("e");
+  });
+
+  it("a whole link gets the text around it, so the right «Les mer» is found", () => {
+    page("<p>Om kaffen. <a>Les mer</a></p><p id=two>Om teen. <a id=tea>Les mer</a></p>");
+    const link = textIn("#tea");
+    const selected = quoteOf(rangeBetween(document, { node: link, offset: 0 }, { node: link, offset: 7 })!)!;
+    expect(selected.quote.prefix.endsWith("Om teen. ")).toBe(true);
+    expect(locateText(document, { selector: "a", ...selected.quote })?.startContainer.parentElement?.id).toBe("tea");
   });
 });
 

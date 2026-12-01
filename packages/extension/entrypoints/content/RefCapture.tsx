@@ -298,7 +298,8 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
           if (current.caret) {
             // The words between where a real pointer went down and came up; never getSelection() (plan §7.12).
             const end = event.isTrusted ? caretAt(document, event.clientX, event.clientY) : null;
-            if (end) void openText(rangeBetween(document, current.caret, end));
+            const range = end ? rangeBetween(document, current.caret, end) : null;
+            if (range) void openText(range);
           } else {
             const area = normalizeRect(current.x, current.y, event.clientX, event.clientY);
             if (event.isTrusted && area.width >= MIN_AREA && area.height >= MIN_AREA) {
@@ -342,7 +343,8 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         if (!current.moved) return;
         if (current.caret) {
           const end = caretAt(document, event.clientX, event.clientY);
-          setSelecting(end ? textRects(rangeBetween(document, current.caret, end)) : []);
+          const range = end ? rangeBetween(document, current.caret, end) : null;
+          setSelecting(range ? textRects(range) : []);
         } else setMarquee(normalizeRect(current.x, current.y, event.clientX, event.clientY));
         return;
       }

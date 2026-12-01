@@ -367,9 +367,18 @@ export const SessionInfo = z.object({
 export type SessionInfo = z.infer<typeof SessionInfo>;
 
 /** Kort form som list_pins og hooken bruker – holder konteksten liten. Hele pinen: get_pin. */
+/**
+ * Text the page controls (its words, component names, selectors) on one line, with « and » swapped for ‹ and ›:
+ * inside the line the hook and list_pins give the agent, it must not be able to close the user's «comment» and
+ * start something that reads like another pin (review 1.12).
+ */
+export function pageLine(value: string, max: number): string {
+  return oneLine(value, max).replace(/«/g, "‹").replace(/»/g, "›");
+}
+
 /** "NavButton (Header > NavMenu)": innermost component + up to two nearest parents. */
 function componentName(componentChain: readonly string[]): string | undefined {
-  const chain = componentChain.map((name) => oneLine(name, 60));
+  const chain = componentChain.map((name) => pageLine(name, 60));
   const name = chain.at(-1);
   const parents = chain.slice(-3, -1);
   return name && parents.length > 0 ? `${name} (${parents.join(" > ")})` : name;
@@ -379,18 +388,18 @@ export function summarizePin(p: Pin): string {
   let where: string;
   const target = p.target;
   if (target.kind === "element") {
-    where = [componentName(target.componentChain), oneLine(target.selector, 200)].filter(Boolean).join(" – ");
+    where = [componentName(target.componentChain), pageLine(target.selector, 200)].filter(Boolean).join(" – ");
   } else if (target.kind === "text") {
     // "tekst «Vi brenner hver tirsdag» i Hero (HomePage) – p.mt-3": the words and the component find the code.
     const component = componentName(target.componentChain);
-    where = [`tekst «${oneLine(target.exact, 160)}»${component ? ` i ${component}` : ""}`, oneLine(target.selector, 200)].join(" – ");
+    where = [`tekst «${pageLine(target.exact, 160)}»${component ? ` i ${component}` : ""}`, pageLine(target.selector, 200)].join(" – ");
   } else if (target.wholePage) {
     where = "hele siden";
   } else {
     // "område 396×176 i ProductList (HomePage) – «Colombia Huila Karamell …»": the component and text find the code.
     const component = target.container ? componentName(target.container.componentChain) : undefined;
     const size = `område ${Math.round(target.viewportRect.width)}×${Math.round(target.viewportRect.height)}`;
-    where = [component ? `${size} i ${component}` : size, target.text ? `«${oneLine(target.text, 120)}»` : undefined]
+    where = [component ? `${size} i ${component}` : size, target.text ? `«${pageLine(target.text, 120)}»` : undefined]
       .filter(Boolean)
       .join(" – ");
   }
