@@ -386,6 +386,11 @@ h2 {
   font-size: 1.7cqw;
 }
 
+.demo__notes {
+  color: #666666;
+  font-size: 1.6cqw;
+}
+
 /* ---- Pek in the demo: the sight, the label and the popover per target ---- */
 
 .t {
@@ -439,6 +444,24 @@ span.t {
   --glint-color: rgb(var(--lime-rgb) / 0.22);
   background-color: rgb(var(--lime-rgb) / 0.04);
   box-shadow: inset 0 0 1.2cqw rgb(var(--lime-rgb) / 0.32);
+}
+
+/* Selected text (plan §7.12): a lime highlighter on the words instead of the corners. */
+.t-word::before {
+  inset: -0.2cqw -0.3cqw;
+  background: rgb(var(--lime-rgb) / 0.55);
+  box-shadow: inset 0 -2px 0 var(--lime);
+  border-radius: 2px;
+  transform: none;
+}
+
+span.t-word {
+  display: inline;
+}
+
+/* As in Pek: selected text has no label, the popover names the words. */
+.t-word::after {
+  display: none;
 }
 
 .t::after {
@@ -622,13 +645,14 @@ span.t {
   display: block;
 }
 
-.demo:has(.t-nav:focus, .t-price:focus, .t-btn:focus) .cl-head {
+.demo:has(.t-nav:focus, .t-price:focus, .t-btn:focus, .t-word:focus) .cl-head {
   display: none;
 }
 
 .demo:has(.t-nav:focus) .cl-nav,
 .demo:has(.t-price:focus) .cl-price,
-.demo:has(.t-btn:focus) .cl-btn {
+.demo:has(.t-btn:focus) .cl-btn,
+.demo:has(.t-word:focus) .cl-word {
   display: block;
 }
 
