@@ -11,6 +11,7 @@ import {
   type BankReferenceUpdate,
   type PinReference,
   type ReferenceSuggestion,
+  type SuggestionPoster,
 } from "@pek/shared";
 import { lstat, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -176,8 +177,14 @@ export class RefStore {
     return this.withLock(async () => {
       const existing = await this.sweep();
       const suggestions = existing.filter((ref) => ref.state === "suggested");
+      const poster = posterOf(input);
       const same = suggestions.find((ref) => ref.url === input.url && ref.selector === input.selector);
-      if (same) return same;
+      if (same) {
+        // Suggested again: the newest why and poster win (the agent may have looked closer), the age stays.
+        const again = BankReference.parse({ ...same, suggestedWhy: input.why, ...(poster ? { poster } : {}) });
+        await this.write(again);
+        return again;
+      }
       // Suggestions are cheap and the agent's: the oldest simply gives way.
       const overflow = suggestions
         .sort((a, b) => Date.parse(a.capturedAt) - Date.parse(b.capturedAt))
@@ -191,6 +198,7 @@ export class RefStore {
         url: input.url,
         ...(input.selector ? { selector: input.selector } : {}),
         suggestedWhy: input.why,
+        ...(poster ? { poster } : {}),
         capturedAt: at,
         lastUsedAt: at,
       });
@@ -482,4 +490,14 @@ export class RefStore {
     this.lock = result.catch(() => {});
     return result;
   }
+}
+
+/** The poster part of a suggestion (#32), or nothing when the agent gave none of it. */
+function posterOf(input: ReferenceSuggestion): SuggestionPoster | undefined {
+  const poster: SuggestionPoster = {
+    ...(input.title ? { title: input.title } : {}),
+    ...(input.palette?.length ? { palette: input.palette } : {}),
+    ...(input.font ? { font: input.font } : {}),
+  };
+  return Object.keys(poster).length ? poster : undefined;
 }

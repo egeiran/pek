@@ -10,6 +10,7 @@ import {
   PickCreate,
   referenceExpiresAt,
   ReferenceSuggestion,
+  SendManyRequest,
   summarizeReference,
   PIN_SCHEMA_VERSION,
   Pin,
@@ -409,6 +410,31 @@ describe("references and the bank (plan §7.11)", () => {
     }
     expect(BankReferenceUpdate.safeParse({ state: "suggested" }).success).toBe(false);
     expect(ReferenceSuggestion.safeParse({ url: "https://a.test/", why: "" }).success).toBe(false);
+  });
+
+  it("a suggestion's poster: a short title, 1–5 colours as #rrggbb only, and a font name (#32)", () => {
+    const url = "https://a.test/";
+    const ok = ReferenceSuggestion.parse({ url, why: "fin", title: "  Luftige kort ", palette: ["#F4F1EA", "#1a1a1a"], font: "Inter" });
+    expect(ok).toMatchObject({ title: "Luftige kort", palette: ["#f4f1ea", "#1a1a1a"], font: "Inter" });
+    expect(ReferenceSuggestion.parse({ url, why: "fin" }).palette).toBeUndefined();
+    for (const color of ["red", "#fff", "#12345g", "rgb(0,0,0)", "#123456;background:url(x)", "url(https://x.test/a.png)"]) {
+      expect(ReferenceSuggestion.safeParse({ url, why: "fin", palette: [color] }).success, color).toBe(false);
+    }
+    expect(ReferenceSuggestion.safeParse({ url, why: "fin", palette: Array(LIMITS.posterColors + 1).fill("#000000") }).success).toBe(false);
+    expect(ReferenceSuggestion.safeParse({ url, why: "fin", palette: [] }).success).toBe(false);
+    expect(ReferenceSuggestion.safeParse({ url, why: "fin", title: "x".repeat(LIMITS.posterTitle + 1) }).success).toBe(false);
+    expect(ReferenceSuggestion.safeParse({ url, why: "fin", font: " " }).success).toBe(false);
+    // Stored on the suggestion in the bank, under `poster`.
+    expect(BankReference.parse(bankRef({ state: "suggested", poster: { palette: ["#AABBCC"] } })).poster).toEqual({ palette: ["#aabbcc"] });
+  });
+
+  it("sends several pins at once: unique ids, at least one, at most the limit (#31)", () => {
+    const send = { to: "session", sessionId: "6f1c2a52-7d1e-4b8e-9a43-1f2e3d4c5b6a" };
+    expect(SendManyRequest.parse({ ids: ["a", "b", "a"], send }).ids).toEqual(["a", "b"]);
+    expect(SendManyRequest.parse({ ids: ["a"], send: { to: "terminal" } }).send).toEqual({ to: "terminal", permissionMode: "auto" });
+    expect(SendManyRequest.safeParse({ ids: [], send }).success).toBe(false);
+    expect(SendManyRequest.safeParse({ ids: ["../x"], send }).success).toBe(false);
+    expect(SendManyRequest.safeParse({ ids: Array.from({ length: LIMITS.sendMany + 1 }, (_, i) => `p${i}`), send }).success).toBe(false);
   });
 
   it("expiry: 60 days without use, never with keep, 14 days for a suggestion", () => {

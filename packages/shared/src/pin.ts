@@ -170,6 +170,23 @@ export const PinReference = z.object({
 });
 export type PinReference = z.infer<typeof PinReference>;
 
+/** En farge på agentens plakat: bare `#rrggbb` (den havner i en `style`), lagret med små bokstaver. */
+export const HexColor = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/)
+  .transform((value) => value.toLowerCase());
+
+/**
+ * Agentens plakat for et forslag (#32): Pek henter ingen bilder, så kortet viser det agenten så.
+ * Tittel og font er tekst fra agenten og vises bare som tekst.
+ */
+export const SuggestionPoster = z.object({
+  title: z.string().trim().min(1).max(LIMITS.posterTitle).optional(),
+  palette: z.array(HexColor).min(1).max(LIMITS.posterColors).optional(),
+  font: z.string().trim().min(1).max(LIMITS.posterFont).optional(),
+});
+export type SuggestionPoster = z.infer<typeof SuggestionPoster>;
+
 /** En referanse i banken (~/.pek/refs/<id>.json). */
 export const BankReference = z.object({
   ...ReferenceCaptureFields,
@@ -180,6 +197,7 @@ export const BankReference = z.object({
   description: z.string().max(LIMITS.refDescription).optional(), // agentens beskrivelse
   agentTags: z.array(RefTag).max(LIMITS.refTags).default([]),
   suggestedWhy: z.string().max(LIMITS.refWhy).optional(),        // forslag: hvorfor agenten tror du vil ha den
+  poster: SuggestionPoster.optional(),                            // forslag: tittel, farger og font agenten så (#32)
   keep: z.boolean().default(false),
   repos: z.array(z.string().max(LIMITS.url)).max(LIMITS.refRepos).default([]), // repo-roter den er brukt i
   hasImage: z.boolean().default(false),
@@ -223,6 +241,7 @@ export const ReferenceSuggestion = z.object({
   url: WebUrl,
   selector: z.string().max(LIMITS.selector).optional(),
   why: z.string().min(1).max(LIMITS.refWhy),
+  ...SuggestionPoster.shape,
 });
 export type ReferenceSuggestion = z.infer<typeof ReferenceSuggestion>;
 
@@ -331,6 +350,20 @@ export const SendRequest = z.discriminatedUnion("to", [
   z.object({ to: z.literal("terminal"), permissionMode: PermissionMode.default("auto") }),
 ]);
 export type SendRequest = z.infer<typeof SendRequest>;
+
+/**
+ * POST /pins/send – flere pins til én økt om gangen (#31): «Send N til økt», og de valgte i listen.
+ * Med `to: "terminal"` åpnes én ny økt for alle. Alle må være aktive og i samme repo.
+ */
+export const SendManyRequest = z.object({
+  ids: z
+    .array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/))
+    .min(1)
+    .max(LIMITS.sendMany)
+    .transform((ids) => [...new Set(ids)]),
+  send: SendRequest,
+});
+export type SendManyRequest = z.infer<typeof SendManyRequest>;
 
 /**
  * POST /text-edits – rediger en tekst på siden direkte i kildekoden (plan §7.7). Repoet og filen

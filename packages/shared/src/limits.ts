@@ -33,6 +33,12 @@ export const LIMITS = {
   refVariables: 40,    // CSS-variabler i bruk
   refRepos: 10,        // repoer referansen er brukt i
   refWhy: 300,         // agentens begrunnelse for et forslag
+  // Agentens plakat for et forslag (#32): det den så, siden Pek ikke henter bilder
+  posterTitle: 60,
+  posterColors: 5,
+  posterFont: 60,
+  // «Send N til økt» (#31): så mange pins går i én økt om gangen
+  sendMany: 20,
 } as const;
 
 /** Banken i ~/.pek/refs (plan §7.11): utløp, tak og forslag. */

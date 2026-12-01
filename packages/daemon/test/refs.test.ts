@@ -163,6 +163,20 @@ describe("suggestions from the agent", () => {
     expect(await list()).toEqual([b.id]); // c expired as a suggestion, b now has 60 days
     expect((await call("POST", "/refs/suggestions", { url: "https://a.test/", why: "" })).status).toBe(400);
   });
+
+  it("keeps the agent's poster: title, colours and font; a colour that is not #rrggbb is refused (#32)", async () => {
+    const { call } = await setup();
+    const suggest = (body: Record<string, unknown>) => call("POST", "/refs/suggestions", { url: "https://a.test/", why: "luftig", ...body });
+    const ref = BankReference.parse(await (await suggest({ title: "Luftige kort", palette: ["#F4F1EA", "#1A1A1A"], font: "Inter" })).json());
+    expect(ref.poster).toEqual({ title: "Luftige kort", palette: ["#f4f1ea", "#1a1a1a"], font: "Inter" });
+    expect((await suggest({ palette: ["red"] })).status).toBe(400);
+    expect((await suggest({ palette: ["#000000;background:url(https://x.test/)"] })).status).toBe(400);
+    // Suggested again with a closer look: the same suggestion, with the newest poster.
+    const again = BankReference.parse(await (await suggest({ why: "enda mer luftig", title: "Rolige kort" })).json());
+    expect(again).toMatchObject({ id: ref.id, suggestedWhy: "enda mer luftig", poster: { title: "Rolige kort" } });
+    const none = BankReference.parse(await (await call("POST", "/refs/suggestions", { url: "https://b.test/", why: "fin" })).json());
+    expect(none.poster).toBeUndefined();
+  });
 });
 
 describe("references on pins (copies, so the bank can clean up without breaking a pin)", () => {
@@ -219,6 +233,22 @@ describe("references on pins (copies, so the bank can clean up without breaking 
     const other = Pin.parse(await (await call("POST", "/pins", pinCreate())).json());
     expect((await call("POST", `/pins/${other.id}/references`, { bankId: suggestion.id })).status).toBe(404);
     expect((await call("POST", `/pins/${other.id}/references`, { bankId: "../x" })).status).toBe(400);
+  });
+
+  it("a reference added from the browser to a pin a session already has is delivered there again (#31)", async () => {
+    const { call, capture, repo } = await setup();
+    const session = "3f0c0a3e-3c55-4f3c-9d3a-2a2f2c9a1b11";
+    const pin = Pin.parse(await (await call("POST", "/pins", pinCreate())).json());
+    await call("POST", `/pins/${pin.id}/send`, { to: "session", sessionId: session });
+    const first = (await (await call("POST", "/deliver", { repo, sessionId: session })).json()) as { pins: Pin[] };
+    expect(first.pins.map((p) => p.id)).toEqual([pin.id]);
+    const added = Pin.parse(await (await call("POST", `/pins/${pin.id}/references`, { bankId: (await capture()).id })).json());
+    expect(added.delivered).toBe(false);
+    const again = (await (await call("POST", "/deliver", { repo, sessionId: session })).json()) as { pins: { id: string }[] };
+    expect(again.pins.map((p) => p.id)).toEqual([pin.id]);
+    // A pin in the queue (sent nowhere) is simply in the queue still.
+    const queued = Pin.parse(await (await call("POST", "/pins", pinCreate())).json());
+    expect(Pin.parse(await (await call("POST", `/pins/${queued.id}/references`, { bankId: (await capture()).id })).json()).delivered).toBe(false);
   });
 });
 
