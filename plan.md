@@ -232,7 +232,7 @@ Skjermbilde: `chrome.tabs.captureVisibleTab` i background → crop med `Offscree
 
 ### 7.4 Re-ankring etter HMR/reload
 Ved innlasting: for hver åpen pin, prøv `selector`; hvis treff har annen tekst, søk etter element med samme tekst + tagName;
-hvis ingenting, vis pinen i listen bak lenke-ikonet på skinnen til høyre (pins uten element) i stedet for å plassere den feil.
+hvis ingenting, vis pinen i pin-listen på skinnen, merket «uten element» (§7.8), i stedet for å plassere den feil.
 Det samme gjelder et element som finnes, men ikke vises (`display:none`, et lukket fanepanel): boksen er 0×0 i 0,0, og
 et område ble da tegnet på et fast sted på skjermen (gjennomgangen 29.11).
 - **Tekst som endrer seg** ([#8](https://github.com/egeiran/pek/issues/8), 1.12): en *stabil* selector gjelder selv om
@@ -377,6 +377,25 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   på «Generelt», biblioteket på «Referanser». Status først (daemon med versjon, skjermbilder, utseende), oppsettstegene
   bare når noe mangler (eller bak «Endre»), utseendet som to små bilder av en popover på lys og mørk side, og tastene
   som tastetopper. Versjonen (0.3.0) er felles for extensionen og daemonen; er de ulike, sier siden fra.
+- **Skinnen** (1.12, [#30](https://github.com/egeiran/pek/issues/30)): stedet du styrer Pek fra. En dokk
+  (`Dock.tsx`, felles for overlayet og fangingen) midt på én kant, med skinnen og det som åpnes ved siden av den, alltid
+  mot midten av siden.
+  - **Flyttes:** ta tak i grepet nederst (eller mellom knappene) og dra; når du slipper, går den til nærmeste kant
+    (venstre, høyre, topp, bunn; vannrett oppe og nede, `lib/rail.ts`). Én plass for alle sider (`pek:rail`). Bare ekte
+    trykk drar. Grepet tar pekeren med en gang (`setPointerCapture`), en knapp først når pekeren har flyttet seg: Chrome
+    sender klikket til elementet som holder pekeren, så å ta den med en gang ville gjort hvert klikk på en knapp til et
+    klikk på skinnen.
+  - **På localhost:** Pek-modus av/på, **pin-listen** (alle pins i repoet: denne siden først, så de andre sidene etter
+    sti; filter Aktive, Venter på deg, Fikset; pins uten element og for hele siden er merket i listen og foldes ut med tråd
+    og knapper der; et klikk på en pin med prikk scroller dit og åpner kortet, en pin på en annen side går dit og åpnes
+    når siden er lastet, med samme origin og pinens sti, aldri adressen i pin-filen), ny pin for hele siden, biblioteket
+    (åpnes ved siden av skinnen), fiksede pins og daemonvarselet. Den vises i Pek-modus, med ⌥, og når repoet har aktive
+    pins (oversikten skal alltid kunne nås).
+  - **På andre sider** (i Pek-modus): modusen av, biblioteket, hele siden som referanse og «Fanget her»: det denne fanen
+    har lagret på siden mens den var åpen, med «Angre» de første 2 minuttene. Ingenting fra banken vises der (§7.11);
+    notat og tagger endres i biblioteket.
+  - **Overlayets shadow root er lukket** (åpen bare i e2e-bygget, som fangingen): pin-listen viser kommentarene på alle
+    pins i repoet, så et script på siden skal ikke kunne lese den.
 - **Eget ikon** for verktøylinjen og extensions-siden: et blekksikte på en lime rute (`assets/icon.svg`, og en enklere
   `icon-small.svg` for 16 og 32 px; PNG-er tegnet med Chrome for Testing).
 - **Daemonen utenfor rekkevidde:** før sto feilen bare i et åpent utkast. Nå får skinnen et rødt ikon når et kall fra
@@ -418,10 +437,10 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   til det som ligger inni (folk drar gjerne litt forbi siste kort), ellers minste element rundt hele området, med
   selector, komponentkjede og områdets `offset` i det. Komponentkjeden og teksten er det agenten finner koden med.
   Skjermbildet er området med marg.
-- **Hele siden:** holder du ⌥, dukker skinnen til høyre opp med «ny pin for hele siden». Er velgeren («Send til økt») åpen,
+- **Hele siden:** skinnen har «ny pin for hele siden» (holder du ⌥, dukker den opp). Er velgeren («Send til økt») åpen,
   lukkes den, ellers gikk Enter i det nye utkastet til velgeren og sendte den forrige pinen. Pinen har `wholePage: true` og
-  det synlige utsnittet som skjermbilde (skalert ned til maks 1600 px bredde). Den har ingen prikk, men ligger bak
-  side-ikonet på skinnen.
+  det synlige utsnittet som skjermbilde (skalert ned til maks 1600 px bredde). Den har ingen prikk, men står i pin-listen
+  på skinnen, merket «hele siden».
 - **Etter reload:** et område finnes igjen gjennom `container.selector` pluss `offset`, så prikken følger layouten og ikke
   rulleposisjonen. Er elementet borte, havner pinen i listen over pins uten element.
 - **Protokoll 3:** en eldre daemon ville kastet de nye feltene uten å si fra, så extensionen sjekker `/health` før den
@@ -447,10 +466,10 @@ Cosmos-kode: cosmos.so er bare én side du kan fange fra (Cosmos har ikke noe of
 web-appens egne GraphQL-kall med nettleserens Cosmos-cookie, og det bryter «ingen nettverkskall»). Pins først, idébank
 etterpå. Spikes: `spikes/s10-references/`.
 
-- **Gesten** (rettet etter gjennomgangen 29.11): ⇧⌥ = referanse, ⌥ = pin (uendret). Vanlig ⌥ på alle sider ville tatt `@ [ ] | { }` på et norsk
-  Mac-tastatur og sidenes egne ⌥-klikk. ⇧⌥-hover markerer (lilla, ikke blått som en pin), ⇧⌥-klikk åpner en liten
-  popover (notat, `#ord` blir tagger, Enter lagrer), ⇧⌥-dra fanger et område. Også på localhost, ved siden av overlayet
-  (egen Shadow DOM-host, så tastene deres aldri blandes; overlayet viker for ⇧⌥ og når fangingen er åpen).
+- **Gesten** (rettet etter gjennomgangen 29.11): ⌥⇧ = referanse, ⌥ = pin (uendret). Vanlig ⌥ på alle sider ville tatt `@ [ ] | { }` på et norsk
+  Mac-tastatur og sidenes egne ⌥-klikk. ⌥⇧-hover markerer (lilla, ikke blått som en pin), ⌥⇧-klikk åpner en liten
+  popover (notat, `#ord` blir tagger, Enter lagrer), ⌥⇧-dra fanger et område. Også på localhost, ved siden av overlayet
+  (egen Shadow DOM-host, så tastene deres aldri blandes; overlayet viker for ⌥⇧ og når fangingen er åpen).
 - **Hvor den kjører:**
   - **Hurtigtasten ⌥⇧P** (`commands`, kan endres på `chrome://extensions/shortcuts`) er hovedveien. Den gir
     `activeTab`, så fangingen lastes i bare den fanen, og skjermbildet virker uten `<all_urls>` (S6). Den slår på
@@ -458,15 +477,15 @@ etterpå. Spikes: `spikes/s10-references/`.
     sluttet fangemodusen etter én lagring.) På en dev-side gir ⌥⇧P pins, ikke referanser.
   - **«Fang på alle sider»** er av som standard. Slått på (krever `<all_urls>`, samme tillatelse som skjermbilder)
     registrerer background en liten lytter (`scripting.registerContentScripts`, `document_start`) på alle sider unntatt
-    dev-sidene og «aldri her». Den våkner bare av et ekte ⇧⌥-*trykk* med musa, aldri av taster (⇧⌥ er skriving på mange
-    tastaturer: `{ } \` på norsk Mac, ⇧⌥←/→ markerer ord). Da tar den hele den første gesten selv
+    dev-sidene og «aldri her». Den våkner bare av et ekte ⌥⇧-*trykk* med musa, aldri av taster (⌥⇧ er skriving på mange
+    tastaturer: `{ } \` på norsk Mac, ⌥⇧←/→ markerer ord). Da tar den hele den første gesten selv
     (`pointerdown`…`click`, `stopImmediatePropagation`), så siden ikke ser den, noterer hvor, og ber background laste
     fangingen, som åpner på det elementet. Siden lytteren starter ved `document_start`, kommer den foran sidens egne
     capture-lyttere. Background sjekker på nytt at innstillingen er på, at siden ikke er i «aldri her» og ikke er en
     dev-side: en fane som var åpen da innstillingen ble slått av, får nei, og lytteren slår seg av. Aldri i inkognito.
   - WXT legger `matches` for et `registration: "runtime"`-script inn i `host_permissions`. Derfor har
     `ref-capture`/`ref-listener` ingen `matches`, og `<all_urls>` forblir valgfri.
-- **Sidens egne lyttere:** ⇧⌥-klikket stoppes i capture-fasen på `window`, så knappens egne handlere og lenker aldri får
+- **Sidens egne lyttere:** ⌥⇧-klikket stoppes i capture-fasen på `window`, så knappens egne handlere og lenker aldri får
   det. Men en capture-lytter som siden selv la på `window` *før* fangingen ble lastet, ser det først (som for overlayet,
   §7.1). Den kan ikke stoppe det, bare se det.
 - **På andres sider** viser fangingen ingenting av dine data. Shadow rooten er lukket (bare e2e-bygget er åpent), også
@@ -500,8 +519,9 @@ etterpå. Spikes: `spikes/s10-references/`.
 - **Foran agenten:** se §6. Sidens innhold vises bare i `<untrusted>`-blokken, og listelinjene viser bare host, ditt notat
   og agentens beskrivelse.
 - **Biblioteket** (29.11): et flytende panel over siden, aldri ved siden av (siden beholder bredden; Chromes sidepanel
-  ble valgt bort av den grunn). Åpnes med Pek-ikonet i verktøylinjen på hvilken som helst side (klikket gir activeTab,
-  og fangingen lastes i fanen), eller «alle» i raden «som denne» (den scroller sidelengs, opptil 24 av de nyeste).
+  ble valgt bort av den grunn). Åpnes fra skinnen (ved siden av den, #30), eller «alle» først i raden «som denne» (den
+  scroller sidelengs, opptil 24 av de nyeste). Pek-ikonet i verktøylinjen slår på Pek-modus (#30; klikket gir activeTab,
+  og fangingen lastes i fanen); før 1.12 åpnet det biblioteket.
   - Toppen ligger i vår shadow root og dras (`setPointerCapture`, bare ekte trykk); slippes panelet nær en kant, fester
     det seg dit; det kan foldes til en pille, og plassen huskes (`pek:panel`, `lib/panel.ts`).
   - Selve biblioteket er en extension-side (`bank.html`) i en iframe, med `use_dynamic_url`: sidens script kan ikke
@@ -539,10 +559,12 @@ Forbildet er kommenteringen på Claudes artifacts: en modus der et vanlig klikk 
 holde en tast. Besluttet 1.12 etter spørsmålene i issuen. Spike: `spikes/s11-text-selection/`.
 
 - **Pek-modus:** ⌥⇧P slår den på i fanen: på en dev-side for pins (overlayet), på andre sider for referanser
-  (fangingen, §7.11). Knappen øverst på skinnen gjør det samme på localhost. Den varer til **Esc** eller ⌥⇧P igjen,
-  også etter en lagring, og en pille øverst sier «Pek-modus». ⌥-gestene utenfor modusen er uendret.
+  (fangingen, §7.11). Pek-ikonet i verktøylinjen og knappen øverst på skinnen gjør det samme. Den varer til **Esc** eller
+  ⌥⇧P igjen, også etter en lagring. Modusknappen på skinnen lyser lime, og en tynn ramme går rundt vinduet: lime for pins,
+  blå for referanser (1.12, #30; pillen øverst la seg midt i sidens egen header). Rammen skjules mens Pek tar skjermbilder.
+  ⌥-gestene utenfor modusen er uendret.
   - Hover viser siktet uten tast, et klikk åpner popoveren. Et drag som **starter på en bokstav**, markerer tekst; et
-    drag fra noe annet tegner et område, og ⌥-dra (⇧⌥-dra for en referanse) gir alltid et område.
+    drag fra noe annet tegner et område, og ⌥-dra (⌥⇧-dra for en referanse) gir alltid et område.
   - Siden får ingen trykk, klikk, kontekstmeny eller drag mens modusen er på; scroll virker. Esc stoppes, så en modal
     på siden ikke lukkes av den samme Esc-en (testet i e2e).
   - Bare background (hurtigtasten) eller et ekte klikk på skinnen slår modusen på, aldri siden. Dobbeltklikk har ingen
@@ -678,7 +700,7 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
 
 **M3 – v2 → open source**
 - [ ] «Gjør som dette» (§7.11, [#16](https://github.com/egeiran/pek/issues/16)): fang element fra *andres* sider som referanse på en pin, i en lokal bank som rydder seg selv.
-  - [x] Banken, fanging (⇧⌥, ⌥⇧P, «Fang på alle sider»), vedlegg på pin begge veier, MCP (`list_references`, `get_reference`, `describe_reference`, gjerdet). Testet: enhetstester (shared, daemon, extension), MCP mot bygget shim, e2e.
+  - [x] Banken, fanging (⌥⇧, ⌥⇧P, «Fang på alle sider»), vedlegg på pin begge veier, MCP (`list_references`, `get_reference`, `describe_reference`, gjerdet). Testet: enhetstester (shared, daemon, extension), MCP mot bygget shim, e2e.
   - [x] Biblioteket: flytende panel (dras, fester seg, pille, huskes), søk, tagger, behold, slett, legg ved; Pek-ikonet åpner det på alle sider. Testet: enhetstester (plassering, utløp), e2e (40 steg, inkl. at siden ikke kan lese biblioteket).
   - [x] Valg (`pick_references` → toast → biblioteket → svar til agenten og pinen), smaksprofil (`taste`), forslag (`suggest_reference`), Referanser-fanen i innstillingene, skills (`pek install`/`uninstall`/`doctor`), filmstripe. Testet: enhetstester (daemon 241, extension 74), MCP mot bygget shim, e2e 43/43 (inkl. et ekte opptak etter verktøylinjeikonet).
   - [ ] Manuell test i en ekte økt: `/pek-inspire`, og en agent som bruker en referanse på en pin.
@@ -688,7 +710,12 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   enhetstester (tekstankring, re-ankring, merkepenn i bildet, typografi, skjema, MCP), e2e (modusen på localhost og
   andre sider, tekstpin med sitat og merkepenn i bildet, på tvers av elementer, etter reload, ⌥-klikk i egen markering
   og ikke i sidens, syntetiske trykk, Esc og sidens modal, roterende ord), og spike S11.
-- [ ] Skinnen overalt i Pek-modus ([#30](https://github.com/egeiran/pek/issues/30)). Besluttet 1.12: skinnen er alltid
+- [x] Skinnen overalt i Pek-modus ([#30](https://github.com/egeiran/pek/issues/30), 1.12, §7.8) og «Fang» på Generelt
+  (første del av [#32](https://github.com/egeiran/pek/issues/32)). Testet: enhetstester (plassering, pin-listen), e2e
+  (rammen og den lyse knappen, draget i grepet til en kant og plassen etter reload, at siden ikke kan dra den, pin-listen
+  med denne siden først og en pin på en annen side som åpnes der, rammen ikke i skjermbildet, verktøylinjeikonet slår
+  modusen av og på, skinnen på en annen side med biblioteket, hele siden som referanse og «Fanget her» med angre,
+  «Fang» på Generelt). Besluttet 1.12: skinnen er alltid
   der i modusen, også på andres sider (modus av/på, biblioteket, «Fanget her», hele siden som referanse). Den dras og
   fester seg midt på en kant (venstre, høyre, topp, bunn), med én plass for alle sider. På localhost får den en liste
   over alle pins (siden først, så resten av repoet) og biblioteket. Pillen øverst fjernes: modusknappen lyser, og en tynn
@@ -751,10 +778,11 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
   legger `execCommand` fra siden inn teksten også der (prøvd i Chrome 29.11). Den stopper bare at siden setter `value`
   eller flytter fokus inn i feltet. Å tette det krever noe annet, f.eks. et ekte tastetrykk foran hver innsetting, og det
   kan ramme emoji-velgeren og diktering. ([#22](https://github.com/egeiran/pek/issues/22))
-- **Åpen Shadow DOM viser også økttitler og siste prompt:** et script på siden kan lese velgeren mens den er åpen: tittel, navn og de første 80 tegnene av det du sist skrev i hver Claude-økt i repoet. Det kan ikke styre den (bare ekte klikk og taster teller, testet i e2e). Siden er din egen dev-server, men tredjepartsscript på den (analyse, chat-widgets) ser det samme. Henger sammen med spørsmålet under. ([#22](https://github.com/egeiran/pek/issues/22))
-- **Lukket Shadow DOM?** Overlayet bruker WXT sin standard (åpen shadow root), så et script på siden kan *lese* overlayet: kommentarene på prikkene. Å *lage* pins krever ekte hendelser (§7.1). `mode: "closed"` ville stengt lesingen, men da når ikke Playwright inn, og e2e må skrives om. Lagt bort 28.11: den åpne beholdes, siden Pek bare kjører på dine egne lokale sider. Tas opp igjen hvis det endrer seg. ([#22](https://github.com/egeiran/pek/issues/22))
-  29.11: det endret seg for referanser (§7.11). Overlayet kjører fortsatt bare lokalt, men fangingen på andres sider har en
-  **lukket** shadow root (åpen bare i e2e-bygget) og viser ingenting av dine data.
+- ~~**Åpen Shadow DOM viser også økttitler og siste prompt**~~ og ~~**Lukket Shadow DOM?**~~ Løst 1.12 (#30): overlayet har
+  en **lukket** shadow root, som fangingen fikk 29.11 (åpen bare i e2e-bygget, så Playwright når inn). Pin-listen viser
+  kommentarene på alle pins i repoet, og da holdt ikke «siden er din egen dev-server» lenger. Et script på siden kan ikke
+  lese prikkene, velgeren (økttitler og siste prompt) eller listen. `execCommand` i et felt du står i, er fortsatt åpent
+  (over). ([#22](https://github.com/egeiran/pek/issues/22))
 - **Levert, men aldri vist:** `/deliver` merker sendte pins som levert før hooken har skrevet dem ut. Svarer daemonen tregere enn hookens 400 ms, gir hooken opp, og pinen vises ikke. `list_pins` ser den fortsatt. Sjeldent, og gjelder nå bare sendte pins. Lagt bort 28.11. ([#10](https://github.com/egeiran/pek/issues/10))
 - **Hook og MCP kan se ulike repoer:** hooken bruker `cwd` fra Claude Code (stdin), mens MCP-shimen bruker sin egen cwd ved oppstart. I et nøstet repo eller en submodul kan de være forskjellige, og da avviser `get_pin` en pin hooken nettopp leverte. Ikke observert. (Lenkede worktrees er håndtert: begge ser hovedrepoet.) Lagt bort 28.11. ([#10](https://github.com/egeiran/pek/issues/10))
 - ~~Valgfri `<all_urls>` for skjermbilder~~: godkjenningsdialogen er testet manuelt 27.11 og virker; skjermbildene blir skarpe i 2×.
@@ -830,9 +858,8 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
   valgte, med dine cookies. ([#32](https://github.com/egeiran/pek/issues/32))
 - **Valg lever i daemonens minne** (en time). Startes daemonen på nytt mens agenten venter, sier `pick_references` at
   valget er borte, og agenten må spørre igjen. ([#16](https://github.com/egeiran/pek/issues/16))
-- **Overlayet på localhost viser bank-data i en åpen shadow root** (§7.11): «som denne» i en pin-popover har bildene og
-  notatene til de nyeste referansene. Et script på din egen dev-side kan lese dem mens popoveren er åpen. Fangingen og
-  biblioteket ligger i lukkede shadow roots. ([#22](https://github.com/egeiran/pek/issues/22))
+- ~~**Overlayet på localhost viser bank-data i en åpen shadow root**~~ (§7.11): løst 1.12, overlayets shadow root er lukket
+  (#30). ([#22](https://github.com/egeiran/pek/issues/22))
 - **Notatet på en annen side kan skrives av siden** (rettet etter gjennomgangen 29.11): feltet har fokus med en gang, og
   sidens egen capture-lytter på `window` kan bruke `execCommand` før vi ser Enter. Notat og tagger fra andre sider er
   derfor data for agenten (inne i `<untrusted>`), ikke brukerens ord. ([#16](https://github.com/egeiran/pek/issues/16))

@@ -7,13 +7,29 @@ Har du allerede satt opp M1, gå rett til **«Nytt i M3»** og **«Nytt i M2»**
 > Stiene under antar at repoet ligger i `~/dev/Prosjekter/pek`. Ligger det et annet sted, bytt ut den delen.
 > Bytter du Node-versjon med nvm, endres stien til `node`. Kjør da `pek uninstall` og `pek install` (eller `pek setup` og gjør det for hånd).
 
+## Nytt 1.12: Skinnen (#30) og «Fang» på Generelt
+
+Last extensionen på nytt (daemonen er uendret).
+- [ ] **Ikonet:** klikk Pek-ikonet i verktøylinjen på localhost. Modusknappen øverst på skinnen lyser lime, og en tynn
+      lime ramme går rundt vinduet (ingen pille). Klikk ikonet igjen: av.
+- [ ] **Flytt skinnen:** ta tak i grepet nederst på skinnen og dra den mot venstre kant, toppen og bunnen. Den legger seg
+      midt på nærmeste kant (vannrett oppe og nede). Last siden på nytt, og åpne en annen side: den er der du la den.
+- [ ] **Pin-listen:** knappen under modusknappen viser tallet på aktive pins (en oransje prikk når en venter på deg).
+      Listen har denne siden først og så de andre sidene. Klikk en pin med prikk: siden scroller dit og kortet åpnes.
+      Klikk en pin på en annen side: Pek går dit og åpner den. Pins uten element og for hele siden er merket og foldes ut.
+- [ ] **Biblioteket:** knappen på skinnen åpner det ved siden av skinnen, ikke oppå.
+- [ ] **På en annen side:** ⌥⇧P eller ikonet gir en blå ramme og skinnen. Hele siden som referanse (side-ikonet), og
+      «Fanget her» viser det du har lagret der, med «Angre».
+- [ ] **Innstillinger:** «Pek-modus og fanging» står på Generelt («Fang på alle sider» og «aldri her»), ikke under
+      Referanser. Tastene skrives ⌥⇧ overalt.
+
 ## Nytt 1.12: Pek-modus og markert tekst
 
 Etter oppdatering: start daemonen på nytt (protokoll 6; `pek doctor` sier fra om en gammel), last extensionen på nytt, og
 **start Claude-økter på nytt**: en økt fra før kjører en gammel `pek mcp`, og der feiler `list_pins` med en gang det
 finnes en tekstpin i repoet.
-- [ ] **Pek-modus på localhost:** trykk **⌥⇧P** i playground. En pille øverst sier «Pek-modus». Beveg musa uten å holde
-      noe: siktet følger. Klikk «Bestill nå»: popoveren åpnes, men modalen gjør ikke det. Lagre med Enter: pillen står
+- [ ] **Pek-modus på localhost:** trykk **⌥⇧P** i playground. En lime ramme går rundt vinduet. Beveg musa uten å holde
+      noe: siktet følger. Klikk «Bestill nå»: popoveren åpnes, men modalen gjør ikke det. Lagre med Enter: rammen står
       fortsatt. Scroll virker. **Esc** avslutter (knappen øverst på skinnen gjør det samme).
 - [ ] **Markert tekst:** i Pek-modus, dra over et par ord i et produktkort. Du ser en lime merkepenn mens du drar, og
       popoveren åpnes under siste linje med ordene i tittelen. Lagre. Ordene har en svak merkepenn og prikken ved
@@ -33,8 +49,8 @@ Etter oppdatering: start daemonen på nytt (`pek doctor` sier fra om en gammel),
 `chrome://extensions`, og start nye Claude-økter. Det siste er viktig: en økt som startet før oppdateringen, kjører en
 gammel `pek mcp`, som verken har de nye verktøyene eller gjerdet rundt sidens innhold, og som viser referansene på en
 pin rett i JSON-en.
-- [ ] **Hurtigtasten:** på en hvilken som helst side (en du liker utseendet på), trykk **⌥⇧P**. En pille øverst
-      sier «Pek-modus». Klikk en knapp, skriv `liker radiusen #knapp`, Enter. Toasten sier «Lagret i banken», og modusen
+- [ ] **Hurtigtasten:** på en hvilken som helst side (en du liker utseendet på), trykk **⌥⇧P**. En blå ramme går
+      rundt vinduet, og skinnen kommer. Klikk en knapp, skriv `liker radiusen #knapp`, Enter. Toasten sier «Lagret i banken», og modusen
       står til Esc.
       `ls ~/.pek/refs` viser en `.json`, en `.png` og en `.thumb.png`. Står det ingen hurtigtast i innstillingene, sett
       den på `chrome://extensions/shortcuts`.
@@ -44,14 +60,14 @@ pin rett i JSON-en.
       under «som denne». Skriv `gjør denne som referansen`, Enter.
 - [ ] **Vedlegg fra banken:** ⌥-klikk noe nytt på localhost: «som denne» viser de siste referansene. Klikk ett for å
       legge det ved (klikk igjen tar det bort).
-- [ ] **⇧⌥ på localhost:** hold ⇧⌥ og beveg musa: blå hjørner og en blå glød mot kanten (en pin har lime). ⇧⌥-klikk lagrer en referanse, ikke en pin.
-- [ ] **«Fang på alle sider»** (innstillingene, av som standard): slå på, last en side på nytt, og hold ⇧⌥ over et
-      element: markeringen kommer uten hurtigtasten. Legg siden i «aldri her», last på nytt: ⇧⌥ gjør ingenting der
+- [ ] **⌥⇧ på localhost:** hold ⌥⇧ og beveg musa: blå hjørner og en blå glød mot kanten (en pin har lime). ⌥⇧-klikk lagrer en referanse, ikke en pin.
+- [ ] **«Fang på alle sider»** (innstillingene, av som standard): slå på, last en side på nytt, og hold ⌥⇧ over et
+      element: markeringen kommer uten hurtigtasten. Legg siden i «aldri her», last på nytt: ⌥⇧ gjør ingenting der
       (hurtigtasten virker fortsatt).
 - [ ] **Agenten:** si «fiks pinsene mine». `list_pins` sier «– 1 referanse (siden du fanget fra)», og agenten henter den med
       `get_pin`/`get_reference` og lager noe tilsvarende med prosjektets egne farger, uten å kopiere sidens tekst.
 - [ ] **Angre:** «Angre» i toasten etter en lagring fjerner referansen fra banken.
-- [ ] **Biblioteket:** klikk Pek-ikonet i verktøylinjen (på en hvilken som helst side), eller «alle» i raden «som denne».
+- [ ] **Biblioteket:** knappen på skinnen (i Pek-modus på en hvilken som helst side), eller «alle» først i raden «som denne».
       Panelet flyter over siden. Dra det i toppen mot venstre kant: det fester seg der, og ligger der neste gang. Fold
       det sammen (–) og åpne pillen igjen. Søk, klikk en tagg, merk «behold» (nålen), slett (to klikk). Med en pin
       under arbeid på localhost legger et klikk på et bilde det ved pinen, og «som denne» i popoveren følger med.
@@ -101,7 +117,7 @@ registrert» til du har gjort det. Start deretter nye Claude-økter.
 - [ ] **Fjern:** klikk en prikk og søppelbøtta. Prikken forsvinner, og toasten sier «Pin #… fjernet» med «Angre». Angre gir
       prikken tilbake. En fjernet pin kommer ikke i hooken eller i `list_pins`.
 - [ ] **Fikset skjules:** når agenten setter en pin til fikset mens siden er åpen, forsvinner prikken og toasten sier
-      «Pin #… er fikset: …» med «Vis». Haken på skinnen til høyre viser de grønne prikkene igjen.
+      «Pin #… er fikset: …» med «Vis». Haken på skinnen viser de grønne prikkene igjen.
 - [ ] **Utseende:** i innstillingene (høyreklikk Pek-ikonet → Alternativer) velger du «Følger siden» eller «Alltid mørkt»
       (de to små bildene). Det skifter med en gang i åpne faner, også i biblioteket og fangingen, og innstillingssiden
       selv blir mørk med «Alltid mørkt». Ser panelene riktige ut på en mørk side og over en gradient (hero-en)?
@@ -122,8 +138,8 @@ registrert» til du har gjort det. Start deretter nye Claude-økter.
 - [ ] Hold ⌥ og **dra** over noe som henger sammen, f.eks. to kort. Et stiplet område med mål følger musa, og popoveren
       sier «Område B×H · <komponent>». Skriv og trykk Enter. Prikken havner i områdets øvre høyre hjørne.
 - [ ] Start draget på en lenke og på tekst: siden skal ikke navigere eller markere tekst.
-- [ ] Hold ⌥: skinnen til høyre viser et side-ikon med pluss. Klikk det (⌥ kan slippes først). Popoveren sier «Hele siden».
-      Lagre: pinen ligger bak side-ikonet på skinnen.
+- [ ] Skinnen har et side-ikon med pluss (hold ⌥ hvis den ikke vises). Klikk det. Popoveren sier «Hele siden».
+      Lagre: pinen står i pin-listen på skinnen, merket «hele siden».
 - [ ] Be agenten fikse et område. Fant den riktig komponent ut fra «område … i <komponent> – «tekst»»?
 - [ ] Last siden på nytt: område-prikken kommer tilbake på samme sted.
 
@@ -159,7 +175,7 @@ som allerede kjører?
 |---|---|---|
 | Enhetstester (skjema og grenser, daemon, lagring, økter, sending, worktrees, MCP, hook, `pek doctor`, `pek install`/`uninstall` mot en falsk `claude` og midlertidige mapper, tekstsøk og -skriving med JS og oxc som orakler, økttitler, selector, komponentkjede, re-ankring, crop, velgeren) | `pnpm -r test` | 291 grønne (shared 24, extension 55, daemon 212) |
 | Referanser (§7.11, 29.11): banken (utløp, «behold», tak, forslag, kopier på pins, symlinker), valg og smaksprofil, gjerdet rundt sidens innhold i MCP, skills i `pek install`/`uninstall`/`doctor`, rensing av HTML og designverdier, filmstripens geometri, panelets plassering, «aldri her», og at «arm» fra hurtigtasten ikke forsvinner før fangingen er lastet | `pnpm -r test` | 361 grønne (shared 31, extension 77, daemon 253) |
-| Referanser i ekte Chrome (13 steg): lytteren er av som standard; ⇧⌥-klikk på en annen side lagrer notat, tagger, designverdier og bilde uten at knappens handler kjører; siden kan ikke fake ⇧⌥-klikk; «Legg ved utkastet» fra en annen fane; «som denne» og biblioteket (søk, behold, legg ved, dra, fest, pille, verktøylinjeikonet; siden kan ikke lese det); et valg fra MCP via toasten til pinen; forslag, smaksprofil og Referanser-fanen; et ekte filmstripe-opptak; ⇧-tapp tilbake til pin; «aldri her» og fangemodus | `pnpm e2e` | 43/43 grønne (hele løkken) |
+| Referanser i ekte Chrome (13 steg): lytteren er av som standard; ⌥⇧-klikk på en annen side lagrer notat, tagger, designverdier og bilde uten at knappens handler kjører; siden kan ikke fake ⌥⇧-klikk; «Legg ved utkastet» fra en annen fane; «som denne» og biblioteket (søk, behold, legg ved, dra, fest, pille, verktøylinjeikonet; siden kan ikke lese det); et valg fra MCP via toasten til pinen; forslag, smaksprofil og Referanser-fanen; et ekte filmstripe-opptak; ⇧-tapp tilbake til pin; «aldri her» og fangemodus | `pnpm e2e` | 43/43 grønne (hele løkken) |
 | Pek-modus og markert tekst (§7.12, 1.12): tekstankring (mellomromsmodell, sitat, prefix/suffix, på tvers av elementer), stabile selectorer (#8), merkepennen i bildet, typografi, modus-køen, skjema og `summarizePin`, MCP med tekstpin og typografi i gjerdet | `pnpm -r test` | 431 grønne (shared 35, extension 135, daemon 261) |
 | Pek-modus i ekte Chrome (6 nye steg): modusen på localhost (hover og klikk uten tast, siden får ikke klikket, står etter lagring, scroll, Esc, sidens modal ser ikke Esc, syntetiske trykk gjør ingenting); tekstpin med sitat, komponent og merkepenn i bildet, `list_pins`/`get_pin`; markering på tvers og etter reload; ⌥-klikk i egen markering, ikke i sidens; et roterende ord (#8); tekstreferanse med typografi på en annen side | `pnpm e2e` | 50/50 grønne (hele løkken) |
 | Hele løkken i ekte Chrome uten agent (30 steg, inkl. rediger tekst og angre). Inkluderer at siden ikke kan lage falske pins eller styre velgeren, at tekst siden setter inn i et felt ikke blir med ved neste tastetrykk, at siden ikke kan sende et svar med et Enter den styrer inn i feltet, at ⌥ under sidens eget trykk lar siden få slippet, at «hele siden» lukker velgeren, at et skjult element gir en pin uten element, at ⌥-klikk mens siden laster ikke laster ned, at kort og utkast ikke legger seg oppå hverandre, og «Send til økt» med en falsk `claude` og Terminal | `pnpm e2e` | 30/30 grønne |
@@ -218,7 +234,7 @@ Første gang lages tokenet i `~/.pek/token`.
 2. Gå til `chrome://extensions`, slå på **Utviklermodus** (øverst til høyre), klikk **Last inn upakket** og velg mappen
    `~/dev/Prosjekter/pek/packages/extension/.output/chrome-mv3`.
 3. Innstillingssiden åpnes av seg selv første gang. Senere: høyreklikk Pek-ikonet → Alternativer, eller tannhjulet nederst
-   i biblioteket (Pek-ikonet åpner nå biblioteket). Fest ikonet via puslespill-ikonet.
+   i biblioteket (Pek-ikonet slår på Pek-modus). Fest ikonet via puslespill-ikonet.
 4. Kopier tokenet: `pek token | pbcopy`. Lim det inn, la porten stå på 4747, og klikk **Lagre og test**.
    ✅ Forventet: «Tilkoblet · pek 0.3.0» i grønt ved Daemon, og skjemaet foldes bort (det kommer tilbake med «Endre»).
    Versjonen øverst (ved Pek-logoen) er extensionens; er de ulike, sier siden fra.
@@ -252,7 +268,7 @@ Gå gjennom listen og noter det som ikke stemmer:
 - [ ] ⌥-klikk på «Legg i kurv» og trykk **Esc**. Knappen skal fortsatt si «Legg i kurv», så siden fikk ikke klikket.
 - [ ] Klikk «Bestill nå» (vanlig klikk) for å åpne modalen. ⌥-klikk «Send bestilling», skriv litt og trykk **Esc**. Bare popoveren lukkes, modalen blir stående, og ingenting havner i e-postfeltet.
 - [ ] I modalen: ⌥-klikk «Send bestilling», skriv `gjør knappen grønn` og trykk **⌘ + Enter**. Velgeren åpnes (se «Nytt i M2»). Trykk **Esc**: pinen ligger i køen, og modalen er fortsatt åpen.
-- [ ] Lukk modalen. Pin #2 ligger bak lenke-ikonet på skinnen til høyre, fordi knappen ikke er på siden lenger.
+- [ ] Lukk modalen. Pin #2 står i pin-listen på skinnen, merket «uten element», fordi knappen ikke er på siden lenger.
 - [ ] Last siden på nytt. Prikk #1 kommer tilbake på samme sted.
 - [ ] Gå til «Priser» (vanlig klikk). Prikkene fra forsiden vises ikke på `/pricing`.
 
@@ -331,7 +347,7 @@ Når noe ikke virker: lim inn utskriften fra `pek doctor <adressen>` sammen med 
 | «Fant ingen dev-server i et git-repo» | Kjører dev-serveren, og ligger mappen i et git-repo? Test: `curl -s -H "x-pek-token: $(cat ~/.pek/token)" "http://127.0.0.1:4747/resolve?origin=http://localhost:3000"` |
 | ⌥-hover virker, men ⌥-klikk gjør ingenting | Spike-extensionen fra M0 («Pek spike S1 – component chain») er fortsatt lastet og spiser klikket. Fjern den i `chrome://extensions` og last fanen på nytt |
 | ⌥-klikk laster ned en fil | Content scriptet mangler. Last fanen på nytt |
-| Ingen prikker etter reload | Samme path? Prikker vises bare på siden pinen ble laget på. Ellers ligger den bak lenke-ikonet på skinnen til høyre. Fiksede pins er skjult: haken på skinnen viser dem |
+| Ingen prikker etter reload | Samme path? Prikker vises bare på siden pinen ble laget på. Ellers står den i pin-listen på skinnen, merket «uten element». Fiksede pins er skjult: haken på skinnen viser dem |
 | Agenten ser ingen pins | `/mcp` i Claude Code, og om hooken står i `~/.claude/settings.json`. Hooken nevner kø-pins én gang per økt; be agenten bruke `list_pins` |
 | Velgeren viser ingen økter | Kjører `claude` i samme repo? Skriv én melding i økten, så har hooken sett den. `pek doctor <adressen>` viser hvilke økter daemonen ser |
 | «Daemonen er eldre enn extensionen» | Stopp `pek start` (Ctrl+C) og start den igjen |

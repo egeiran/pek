@@ -37,11 +37,11 @@ Claude Code ── pek mcp  (verktøy: list_pins, get_pin, …) ──┤
   - **Overlayet** (pins, prikker, økter) kjører bare på lokale dev-servere (`localhost`, `127.0.0.1`, `*.localhost`).
   - **Fangingen av referanser** kjører på en annen side bare når du ber om det: **⌥⇧P** (Pek-modus) eller et klikk på Pek-ikonet
     laster den i den ene fanen. Selve fangingen viser ingenting av pinsene, øktene eller banken din.
-  - **Biblioteket** (Pek-ikonet, eller «alle» i en pin) viser hele banken din som et panel over siden du står på, også
+  - **Biblioteket** (knappen på skinnen, eller «alle» i en pin) viser hele banken din som et panel over siden du står på, også
     på andres sider. Det er en egen extension-side i en iframe som siden ikke kan lese eller bygge inn selv, men den
     vises på skjermen.
   - **«Fang på alle sider»** (av som standard) legger i tillegg en liten lytter på alle sider unntatt dev-serverne og
-    sidene du har lagt i «aldri her». Den gjør ingenting før du *trykker* med ⇧⌥ (taster alene vekker den ikke), og
+    sidene du har lagt i «aldri her». Den gjør ingenting før du *trykker* med ⌥⇧ (taster alene vekker den ikke), og
     da tar den hele trykket selv, så siden ikke får det. Aldri i inkognito.
 - **Daemonen** (`pek start`) lytter bare på `127.0.0.1:4747`, krever et token på hvert kall, finner repoet bak
   dev-serveren ut fra porten, og lagrer pins som filer i repoets `.pek/` (lagt i `.git/info/exclude`).
@@ -100,27 +100,32 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 | Hold **⌥** og beveg musa | Elementet under musa markeres, med komponentnavnet |
 | **⌥ + klikk** | Ny pin på elementet |
 | **⌥ + dra** | Ny pin for et område (f.eks. avstanden mellom to kort) |
-| Hold **⌥**, klikk side-ikonet på skinnen til høyre | Ny pin for hele siden |
+| Klikk side-ikonet på skinnen | Ny pin for hele siden |
 | **⌥ + dobbeltklikk** på en tekst | Endre teksten |
 | Marker tekst med musa, så **⌥ + klikk** i markeringen | Ny pin på akkurat de ordene, med en lime merkepenn |
 | **⌥⇧P** | Pek-modus i fanen: pek uten å holde ⌥. Klikk et element, dra over tekst for ordene, eller dra fra tomrom for et område. På localhost blir det pins, på andre sider referanser. Siden får ingen klikk (scroll virker). **Esc** eller ⌥⇧P igjen avslutter |
 | **Enter** | Lagre pinen i repoets kø |
 | **⌘ + Enter** | Lagre og send til en Claude-økt (↑↓ velg, Tab bytter tillatelser for en ny økt, Esc lar den ligge i køen) |
 | **Esc** | Avbryt |
-| **⇧⌥ + klikk** (eller **⇧⌥ + dra**) | Lagre elementet (eller området) som referanse i banken. På localhost alltid; på andre sider etter ⌥⇧P, eller med «Fang på alle sider» |
+| **⌥⇧ + klikk** (eller **⌥⇧ + dra**) | Lagre elementet (eller området) som referanse i banken. På localhost alltid; på andre sider etter ⌥⇧P, eller med «Fang på alle sider» |
 | Klikk et bilde under «som denne» i pin-popoveren | Legg en referanse fra banken ved pinen (raden scroller sidelengs; «alle» åpner biblioteket) |
-| Klikk **Pek-ikonet** i verktøylinjen | Biblioteket: et flytende panel over siden, på hvilken som helst side |
+| Klikk **Pek-ikonet** i verktøylinjen | Pek-modus i fanen, som ⌥⇧P |
+| **Skinnen** (midt på høyre kant; ta i grepet og dra den til en annen kant) | Pek-modus av/på, **pin-listen**, ny pin for hele siden og biblioteket. På andre sider i Pek-modus: biblioteket, hele siden som referanse og «Fanget her» |
 
-- **Når Pek ikke får kontakt** med daemonen (nede, uten token, feil token, for gammel), har skinnen til høyre et rødt
+- **Når Pek ikke får kontakt** med daemonen (nede, uten token, feil token, for gammel), har skinnen et rødt
   ikon (når du holder ⌥, eller når siden har prikker). Klikk det for hva som er galt og «Prøv igjen» eller «Åpne
   innstillinger».
 - **Prikkene** viser status: en ring som pulserer (åpen), fylt med fast ring (plukket opp: en Claude-økt har fått
-  pinen), en bue som snurrer (agenten jobber), gul (venter på svar fra deg). Fiksede pins skjules; haken på skinnen viser dem. Pins som ikke finner elementet sitt etter en endring, ligger
-  bak lenke-ikonet på skinnen.
+  pinen), en bue som snurrer (agenten jobber), gul (venter på svar fra deg). Fiksede pins skjules; haken på skinnen viser dem. Pins som ikke finner elementet sitt etter en endring, står i
+  pin-listen, merket «uten element».
 - **Markert tekst:** en tekstpin har en svak lime merkepenn på ordene og prikken ved slutten. Etter en reload finner Pek
-  ordene igjen (med litt tekst før og etter, så riktig forekomst velges); er de borte, havner pinen bak lenke-ikonet.
+  ordene igjen (med litt tekst før og etter, så riktig forekomst velges); er de borte, står pinen i pin-listen som «uten element».
   Agenten får ordene, teksten rundt og komponenten de står i. En **tekstreferanse** (dra over tekst i Pek-modus på en
   annen side) lagrer også typografien: font, størrelse, vekt, linjehøyde, sperring og farge, til «typografi som dette».
+- **Pin-listen** på skinnen er oversikten: alle pins i repoet, denne siden først og så de andre sidene, med filter for
+  aktive, de som venter på deg og fiksede. Et klikk viser pinen på siden og åpner kortet, eller går til siden den er på.
+  Pins uten element og for hele siden foldes ut i listen, med tråden og knappene.
+- **Pek-modus** vises med at knappen på skinnen lyser og en tynn ramme rundt vinduet: lime for pins, blå for referanser.
 - **Kortet** på en prikk viser kommentaren, agentens notat og tråden, og har knapper for å sende pinen til en økt og
   fjerne den. For en sendt pin står det hvor den er og hva økten gjør nå («levert til «Pek #3» · jobber»). Har agenten spurt, klikker du i svarfeltet (eller «Svar» i toasten), skriver og trykker Enter.
 - **Biblioteket** er et flytende panel over siden (siden beholder bredden): dra det i toppen, slipp det nær en kant så
@@ -178,9 +183,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   `value`-attributter, skjulte felt, passordfelt, tekst i `textarea` eller verdier i `data-*`; ingen spørrestreng eller
   fragment på adresser. Et område tar bare med det som ligger inni området.
 - Bare ekte tastetrykk og klikk lager, sender eller svarer på pins og referanser: et script på siden kan ikke gjøre det for
-  deg. Overlayet på localhost ligger i en åpen shadow root, så et script på din egen dev-side kan *lese* det (kommentarene,
-  og bildene og notatene i «som denne»), og sette inn tekst med `execCommand` i et felt du står i. Det er et bevisst valg
-  (se `plan.md` §12). Fangingen og biblioteket ligger i en **lukket** shadow root, også på localhost.
+  deg. Overlayet, fangingen og biblioteket ligger i **lukkede** shadow roots, så et script på siden kan ikke lese
+  kommentarene, pin-listen eller «som denne». Det kan fortsatt sette inn tekst med `execCommand` i et felt du står i (se
+  `plan.md` §12).
 - Fra en side som ikke er en dev-side godtar background bare: lagre en referanse, angre en fanget referanse fanen selv
   lagret de siste to minuttene, spørre om det finnes et åpent utkast (bare adressen til dev-siden), laste fangingen
   (bare med «Fang på alle sider» på og siden ikke i «aldri her»), ta opp bevegelse, og be om en engangsnøkkel til
