@@ -1,0 +1,1451 @@
+<!doctype html>
+<html lang="nb">
+<head>
+<meta charset="utf-8">
+<title>Pek – promo</title>
+<!--
+  A 30-second promo for Pek, drawn as a page and rendered frame by frame (render.mjs).
+  Everything that moves is a pure function of time: window.__seek(t) draws the frame at t seconds.
+  No CSS transitions or animations, so every frame is exact. Open it in a browser with #t=12.3 to look at one moment,
+  or #play to watch it in real time.
+-->
+<style>
+@font-face { font-family: "Syne"; src: url("../docs/fonts/syne.woff2") format("woff2"); font-weight: 400 800; }
+@font-face { font-family: "Schibsted"; src: url("../docs/fonts/schibsted-grotesk.woff2") format("woff2"); font-weight: 400 900; }
+@font-face { font-family: "JBMono"; src: url("../docs/fonts/jetbrains-mono.woff2") format("woff2"); font-weight: 100 800; }
+
+:root {
+  --ink: #0c0e11; --paper: #f4f1e8; --lime: #d9ff63; --orange: #ff8f5a; --ref: #2a7fff; --ref-text: #7fb0ff;
+  --panel: #12151a; --muted: #a8a59d; --mutedp: #5e5b54;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #000; }
+body { width: 1920px; height: 1080px; overflow: hidden; font-family: "Schibsted", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+#frame { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--ink); }
+.hide { visibility: hidden; }
+
+/* ---------- wallpaper ---------- */
+#bg { position: absolute; inset: 0; }
+.blob { position: absolute; border-radius: 50%; }
+.b1 { left: -420px; top: -520px; width: 1300px; height: 1300px; background: radial-gradient(circle, rgb(217 255 99 / 0.16), rgb(217 255 99 / 0) 62%); }
+.b2 { right: -480px; bottom: -620px; width: 1500px; height: 1500px; background: radial-gradient(circle, rgb(42 127 255 / 0.26), rgb(42 127 255 / 0) 62%); }
+.dotgrid { position: absolute; inset: -40px; background-image: radial-gradient(rgb(244 241 232 / 0.065) 1.3px, transparent 1.7px); background-size: 36px 36px; }
+#vig { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, rgb(0 0 0 / 0) 58%, rgb(0 0 0 / 0.42) 100%); }
+#fade { position: absolute; inset: 0; background: #000; pointer-events: none; opacity: 0; }
+
+/* ---------- scene 1: the hook ---------- */
+#s1 { position: absolute; inset: 0; }
+.s1-prompt { position: absolute; left: 50%; top: 50%; width: 1260px; height: 100px; margin: -50px 0 0 -630px; border-radius: 20px;
+  background: rgb(244 241 232 / 0.04); border: 1px solid rgb(244 241 232 / 0.13); display: flex; align-items: center; padding: 0 36px;
+  font: 500 33px/1 "JBMono"; color: var(--paper); box-shadow: 0 30px 80px -30px rgb(0 0 0 / 0.8); }
+.s1-gt { color: var(--lime); margin-right: 22px; }
+.s1-tx { position: relative; white-space: pre; }
+.s1-strike { position: absolute; left: -8px; right: -8px; top: 50%; height: 4px; margin-top: -1px; background: var(--orange); transform-origin: 0 50%; border-radius: 2px; }
+.s1-caret { display: inline-block; width: 15px; height: 38px; background: var(--paper); margin-left: 3px; vertical-align: middle; }
+.s1-who { position: absolute; left: 50%; top: 50%; margin: -110px 0 0 -630px; font: 500 20px/1 "JBMono"; color: var(--muted); letter-spacing: 0.02em; }
+.s1-head { position: absolute; left: 0; right: 0; top: 50%; height: 260px; margin-top: -150px; text-align: center; font: 800 210px/260px "Syne";
+  color: var(--paper); letter-spacing: -0.045em; white-space: nowrap; }
+.s1-head .ch { display: inline-block; }
+.s1-head .pt { color: var(--lime); }
+.s1-pek { position: relative; display: inline-block; }
+.s1-c { position: absolute; width: 46px; height: 46px; border: 0 solid var(--lime); }
+.s1-c.c1 { left: -26px; top: 6px; border-width: 11px 0 0 11px; border-top-left-radius: 8px; }
+.s1-c.c2 { right: -26px; top: 6px; border-width: 11px 11px 0 0; border-top-right-radius: 8px; }
+.s1-c.c3 { left: -26px; bottom: -6px; border-width: 0 0 11px 11px; border-bottom-left-radius: 8px; }
+.s1-c.c4 { right: -26px; bottom: -6px; border-width: 0 11px 11px 0; border-bottom-right-radius: 8px; }
+.s1-lab { position: absolute; left: -26px; top: -46px; background: var(--lime); color: var(--ink); font: 700 26px/1 "JBMono"; letter-spacing: 0; padding: 9px 16px;
+  border-radius: 8px; white-space: nowrap; transform-origin: 0 100%; }
+
+/* ---------- layers, worlds and windows ---------- */
+.layer { position: absolute; inset: 0; transform-origin: 960px 540px; }
+.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.win { position: absolute; left: 0; top: 0; width: 1280px; border-radius: 14px; overflow: hidden; background: #1a1d22;
+  box-shadow: 0 0 0 1px rgb(244 241 232 / 0.11), 0 50px 120px -30px rgb(0 0 0 / 0.9), 0 18px 40px -20px rgb(0 0 0 / 0.6); }
+.win__bar { position: relative; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 16px; background: #1a1d22; border-bottom: 1px solid rgb(244 241 232 / 0.06); }
+.tl { width: 12px; height: 12px; border-radius: 50%; }
+.tl.r { background: #ff5f57; } .tl.y { background: #febc2e; } .tl.g { background: #28c840; }
+.win__url { position: absolute; left: 50%; top: 9px; width: 420px; height: 26px; margin-left: -210px; border-radius: 8px; background: #0f1115; color: #b9b6ad;
+  font: 500 13px/26px "JBMono"; text-align: center; overflow: hidden; }
+.win__url svg { width: 11px; height: 11px; margin-right: 7px; vertical-align: -1px; opacity: 0.6; }
+.win__load { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--ref); transform-origin: 0 50%; transform: scaleX(0); }
+.view { position: relative; width: 1280px; height: 800px; overflow: hidden; background: #f8fafc; }
+.ov { position: absolute; inset: 0; pointer-events: none; }
+.ov > * { position: absolute; left: 0; top: 0; }
+
+/* ---------- the playground page (Kaffebaren), as in examples/playground ---------- */
+.kaffe { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; background: #f8fafc; font-family: "Inter", system-ui, sans-serif; color: #0f172a; }
+.k-head { height: 69px; background: #fff; border-bottom: 1px solid #e2e8f0; }
+.k-in { position: relative; width: 976px; height: 68px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; }
+.k-logo { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+.k-nav { display: flex; align-items: center; gap: 30px; font-size: 15px; color: #334155; }
+.k-cta { background: #4f46e5; color: #fff; border-radius: 8px; padding: 9px 16px; font-weight: 500; margin-left: -6px; }
+.k-main { position: relative; width: 976px; margin: 40px auto 0; }
+.k-hero { position: relative; height: 268px; border-radius: 16px; background: linear-gradient(135deg, #4f46e5, #7c3aed); padding: 56px 32px 0; color: #fff; }
+.k-hero h1 { position: relative; display: inline-block; margin: 0; font-size: 36px; line-height: 40px; font-weight: 700; letter-spacing: -0.025em; white-space: nowrap; }
+.k-hero h1 .w { position: relative; border-radius: 3px; }
+.k-hero h1 .w.sel { background: rgb(217 255 99 / 0.55); color: #1e1b4b; }
+.h1caret { display: inline-block; width: 2.5px; height: 34px; margin: 0 -1px; background: #fff; vertical-align: -5px; opacity: 0; }
+.k-hero p { margin: 12px 0 0; color: #e0e7ff; font-size: 16px; line-height: 24px; }
+.k-btns { margin-top: 32px; display: flex; gap: 12px; }
+.k-btn-w { display: inline-block; background: #fff; color: #4338ca; border-radius: 12px; padding: 12px 24px; font-size: 16px; font-weight: 600; line-height: 24px; }
+.k-btn-o { display: inline-block; color: #fff; border-radius: 12px; padding: 12px 24px; font-size: 16px; font-weight: 600; line-height: 24px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.4); }
+.k-h2 { margin: 36px 0 20px; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.015em; }
+.k-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 21px; margin: 0; padding: 0; list-style: none; }
+.k-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); }
+.k-card h3 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; }
+.k-card p { margin: 4px 0 0; font-size: 14px; line-height: 20px; color: #64748b; }
+.k-card p .s { position: relative; }
+.k-row { margin-top: 16px; display: flex; align-items: center; justify-content: space-between; }
+.k-row b { font-size: 18px; line-height: 28px; font-weight: 700; }
+.k-buy { position: relative; display: inline-block; overflow: hidden; background: #0f172a; color: #fff; border-radius: 8px; padding: 6px 12px; font-size: 14px; line-height: 20px; font-weight: 500; }
+.k-buy .shine { position: absolute; top: -10px; bottom: -10px; left: 0; width: 46px; background: linear-gradient(90deg, rgb(255 255 255 / 0), rgb(255 255 255 / 0.55), rgb(255 255 255 / 0)); transform: translateX(-80px) skewX(-18deg); }
+.kaffe.fixed .k-buy { background: #4f46e5; }
+.k-foot { position: absolute; left: 0; right: 0; top: 660px; border-top: 1px solid #e2e8f0; padding-top: 32px; text-align: center; color: #64748b; font-size: 14px; }
+.k-foot b { color: #475569; }
+
+/* ---------- someone else's page (kvist.example), for references ---------- */
+.kvist { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; overflow: hidden; font-family: "Inter", system-ui, sans-serif; color: #17151f;
+  background: radial-gradient(900px 500px at 15% -10%, #ffe7d6 0%, rgb(255 231 214 / 0) 60%), radial-gradient(900px 600px at 95% 10%, #e8e1ff 0%, rgb(232 225 255 / 0) 60%), #fbfaf7; }
+.kv-head { height: 72px; display: flex; align-items: center; justify-content: space-between; padding: 0 80px; }
+.kv-logo { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 800; letter-spacing: -0.04em; }
+.kv-leaf { width: 24px; height: 24px; border-radius: 4px 14px 4px 14px; background: linear-gradient(135deg, #7c5cff, #c06cff); }
+.kv-nav { display: flex; gap: 32px; align-items: center; font-size: 15px; color: #4b4760; font-weight: 500; }
+.kv-login { padding: 8px 16px; border-radius: 999px; background: #17151f; color: #fff; }
+.kv-hero { text-align: center; padding-top: 58px; }
+.kv-eyebrow { display: inline-block; padding: 6px 14px; border-radius: 999px; background: rgb(124 92 255 / 0.1); color: #5b3fe0; font-size: 13px; font-weight: 600; }
+.kv-hero h1 { margin: 18px 0 0; font-size: 74px; line-height: 80px; font-weight: 800; letter-spacing: -0.045em; }
+.kv-hero p { margin: 18px auto 0; width: 660px; font-size: 18px; line-height: 28px; color: #5d5970; }
+.kv-ctas { margin-top: 30px; display: flex; justify-content: center; gap: 12px; }
+.kv-cta { position: relative; display: inline-flex; align-items: center; gap: 10px; height: 54px; padding: 0 28px; border-radius: 999px; color: #fff; font-size: 17px; font-weight: 600;
+  background: linear-gradient(135deg, #7c5cff, #b45cff); box-shadow: 0 12px 30px -10px rgb(124 92 255 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.25); }
+.kv-cta i { font-style: normal; display: inline-block; }
+.kv-ghost { display: inline-flex; align-items: center; height: 54px; padding: 0 26px; border-radius: 999px; font-size: 17px; font-weight: 600; color: #17151f; background: #fff; box-shadow: inset 0 0 0 1px #e4e0ee; }
+.kv-cards { position: absolute; left: 166px; right: 166px; top: 512px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+.kv-card { height: 210px; border-radius: 22px; background: #fff; box-shadow: 0 1px 0 #ece8f4, 0 24px 50px -30px rgb(60 40 120 / 0.35); padding: 26px; }
+.kv-ic { display: block; width: 40px; height: 40px; border-radius: 12px; margin-bottom: 22px; }
+.kv-ic.a { background: linear-gradient(135deg, #ffb38a, #ff7a59); } .kv-ic.b { background: linear-gradient(135deg, #9ad8ff, #5b8cff); } .kv-ic.c { background: linear-gradient(135deg, #c7f59a, #6fd18a); }
+.kv-card b { font-size: 19px; letter-spacing: -0.02em; }
+.kv-card p { margin: 8px 0 0; color: #6b6780; font-size: 15px; line-height: 22px; }
+
+/* ---------- Pek's overlay (the look of packages/extension, «Sikte») ---------- */
+.mono { font-family: "JBMono", monospace; }
+.sight { width: 10px; height: 10px; transform-origin: 50% 50%; }
+.sight__fill { position: absolute; inset: -3px; border-radius: 4px; background: rgb(217 255 99 / 0.2); }
+.sight .c { position: absolute; width: 13px; height: 13px; border: 0 solid var(--lime); filter: drop-shadow(0 0 0.7px #0c0e11) drop-shadow(0 0 0.7px #0c0e11); }
+.sight .c1 { left: -6px; top: -6px; border-width: 3.5px 0 0 3.5px; }
+.sight .c2 { right: -6px; top: -6px; border-width: 3.5px 3.5px 0 0; }
+.sight .c3 { left: -6px; bottom: -6px; border-width: 0 0 3.5px 3.5px; }
+.sight .c4 { right: -6px; bottom: -6px; border-width: 0 3.5px 3.5px 0; }
+.sight.ref .sight__fill { background: rgb(42 127 255 / 0.16); }
+.sight.ref .c { border-color: var(--ref); }
+.slabel { white-space: nowrap; background: var(--lime); color: var(--ink); border: 1px solid var(--ink); border-radius: 5px; padding: 3px 8px; font: 700 11.5px/16px "JBMono"; }
+.slabel.ref { background: var(--ref); color: var(--ink); }
+
+.cur { width: 24px; height: 34px; transform-origin: 0 0; z-index: 50; }
+.cur svg { display: block; width: 24px; height: 34px; overflow: visible; filter: drop-shadow(0 3px 4px rgb(0 0 0 / 0.35)); }
+.rip { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--lime); box-shadow: 0 0 0 1px rgb(12 14 17 / 0.45), inset 0 0 0 1px rgb(12 14 17 / 0.3); transform-origin: 22px 22px; z-index: 49; }
+
+.kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 4px; background: #fff;
+  border: 1px solid rgb(12 14 17 / 0.16); box-shadow: 0 1px 0 rgb(12 14 17 / 0.14); font: 600 10.5px/1 "JBMono"; color: var(--ink); }
+.kbd.d { background: #0c0e11; border-color: rgb(244 241 232 / 0.2); color: var(--paper); box-shadow: 0 1px 0 rgb(0 0 0 / 0.5); }
+
+.pop { width: 320px; padding: 12px; border-radius: 14px; background: var(--paper); border: 1px solid rgb(12 14 17 / 0.14); color: var(--ink);
+  box-shadow: 0 24px 48px -20px rgb(12 14 17 / 0.45), 0 2px 8px rgb(12 14 17 / 0.09); transform-origin: 20px 0; font-family: "Schibsted"; }
+.pop__head { margin: 0 2px 10px; font: 500 11px/14px "JBMono"; color: var(--mutedp); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pop__field { position: relative; min-height: 76px; padding: 10px 12px; border-radius: 9px; background: #fff; border: 1px solid rgb(12 14 17 / 0.3); box-shadow: 0 0 0 3px rgb(12 14 17 / 0.06);
+  font-size: 14.5px; line-height: 21px; white-space: pre-wrap; }
+.pop__field .ph { color: #9a978f; }
+.caret { display: inline-block; width: 1.6px; height: 18px; margin-left: 1px; background: var(--ink); vertical-align: -4px; }
+.pop__foot { display: flex; align-items: center; gap: 7px; margin-top: 10px; font-size: 12.5px; color: var(--mutedp); }
+.pop__foot .sp { flex: 1; }
+.pop__foot .gap { width: 6px; }
+.pop__refs { display: flex; align-items: center; gap: 7px; margin-top: 10px; font-size: 12px; color: var(--mutedp); }
+.pop__refs .lbl { width: 56px; line-height: 1.2; }
+.pop__refs .all { margin-left: auto; font-weight: 600; color: #1f5fd1; }
+.rthumb { position: relative; width: 54px; height: 40px; border-radius: 6px; overflow: hidden; border: 1px solid rgb(12 14 17 / 0.14); }
+.rthumb .ring { position: absolute; inset: 0; border-radius: 6px; box-shadow: inset 0 0 0 2.5px var(--ink), inset 0 0 0 4.5px var(--lime); opacity: 0; }
+.attach { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; padding: 3px 9px 3px 4px; border-radius: 999px; background: rgb(42 127 255 / 0.12); color: #1f5fd1; font: 600 12px/18px "Schibsted"; }
+.attach i { width: 22px; height: 16px; border-radius: 4px; overflow: hidden; }
+
+.picker { transform-origin: 20px 100%; width: 340px; padding: 8px; border-radius: 14px; background: var(--panel); border: 1px solid rgb(244 241 232 / 0.12); color: var(--paper);
+  box-shadow: 0 24px 56px -20px rgb(0 0 0 / 0.75), 0 2px 8px rgb(0 0 0 / 0.3); font-family: "Schibsted"; }
+.picker__title { padding: 8px 10px 9px; font: 500 11px/1 "JBMono"; letter-spacing: 0.1em; color: var(--muted); }
+.picker__sel { position: absolute; left: 8px; right: 8px; top: 0; height: 66px; border-radius: 10px; border: 1px solid rgb(217 255 99 / 0.5); background: rgb(244 241 232 / 0.05); }
+.prow { position: relative; height: 66px; padding: 10px 12px; }
+.prow b { font-size: 14px; font-weight: 600; }
+.prow .q { margin-top: 3px; font-size: 12.5px; color: #c9c6bd; }
+.prow .m { margin-top: 3px; font: 400 10.5px/1.2 "JBMono"; color: #8b887f; }
+.prow .pterm { font: 700 13px/1 "JBMono"; color: var(--lime); margin-right: 6px; }
+.prow .m em { font-style: normal; color: var(--lime); font-weight: 700; }
+.chip-lime { display: inline-block; margin-left: 7px; padding: 3px 8px; border-radius: 999px; background: var(--lime); color: var(--ink); font: 700 9.5px/1 "JBMono"; letter-spacing: 0.06em; vertical-align: 1px; }
+.picker__foot { display: flex; align-items: center; gap: 7px; margin-top: 6px; padding: 9px 6px 4px; border-top: 1px solid rgb(244 241 232 / 0.08); font-size: 12px; color: var(--muted); }
+.picker__foot .sp { flex: 1; }
+
+.dot { width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: var(--paper); font: 700 11px/22px "Schibsted"; text-align: center;
+  box-shadow: 0 0 0 1.5px rgb(244 241 232 / 0.9), 0 2px 6px rgb(0 0 0 / 0.35); transform-origin: 50% 50%; }
+.dot span { position: relative; }
+.dot i { position: absolute; border-radius: 50%; opacity: 0; }
+.dot .arc { inset: -2px; background: conic-gradient(from 0deg, transparent 0 55%, var(--lime) 100%); -webkit-mask: radial-gradient(circle, transparent 11.5px, #000 12px); }
+.dot .ring { inset: -5px; box-shadow: 0 0 0 2px rgb(255 143 90 / 0.6); }
+.dot .pulse { inset: -2px; box-shadow: 0 0 0 2px rgb(217 255 99 / 0.9), 0 0 0 3px rgb(12 14 17 / 0.4); }
+.dot[data-s="picked"] { background: var(--lime); color: var(--ink); box-shadow: 0 0 0 2px var(--ink), 0 0 0 3.5px var(--lime), 0 2px 6px rgb(0 0 0 / 0.35); }
+.dot[data-s="working"] { box-shadow: 0 0 0 1.5px rgb(244 241 232 / 0.3), 0 2px 6px rgb(0 0 0 / 0.35); }
+.dot[data-s="working"] .arc { opacity: 1; }
+.dot[data-s="waiting"] { background: var(--orange); color: var(--ink); box-shadow: 0 0 0 1.5px var(--ink), 0 2px 6px rgb(0 0 0 / 0.35); }
+.dot[data-s="waiting"] .ring { opacity: 1; }
+.dot[data-s="fixed"] { background: var(--paper); color: var(--ink); box-shadow: 0 0 0 1.5px var(--ink), 0 2px 6px rgb(0 0 0 / 0.35); }
+
+.card { transform-origin: 92% 100%; width: 300px; padding: 14px; border-radius: 14px; background: var(--paper); border: 1px solid rgb(12 14 17 / 0.14); color: var(--ink);
+  box-shadow: 0 24px 48px -20px rgb(12 14 17 / 0.45), 0 2px 8px rgb(12 14 17 / 0.1); font-family: "Schibsted"; }
+.card__head { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 700; }
+.schip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 999px; font: 700 10px/1 "JBMono"; letter-spacing: 0.08em; }
+.schip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.schip.wait { background: rgb(168 72 26 / 0.12); color: #a8481a; }
+.schip.open { background: rgb(78 107 0 / 0.14); color: #4e6b00; }
+.schip.fix { background: rgb(12 14 17 / 0.07); color: var(--mutedp); }
+.card__x { margin-left: auto; color: var(--mutedp); font-weight: 400; font-size: 17px; }
+.card__c { margin: 10px 2px; font-size: 15px; }
+.card__q { display: flex; gap: 9px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgb(168 72 26 / 0.45); background: rgb(255 143 90 / 0.1); font-size: 14px; line-height: 20px; }
+.card__q .ic { color: #c65a24; font-weight: 700; }
+.card__r { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; min-height: 40px; padding: 9px 9px 9px 12px; border-radius: 9px;
+  border: 1px solid rgb(168 72 26 / 0.5); background: #fff; font-size: 14px; }
+.card__r .ph { color: #9a978f; }
+
+.toast { display: flex; align-items: center; gap: 11px; padding: 7px 7px 7px 8px; border-radius: 999px; background: var(--paper); border: 1px solid rgb(12 14 17 / 0.14);
+  box-shadow: 0 22px 44px -18px rgb(12 14 17 / 0.5); font: 500 14px/1 "Schibsted"; color: var(--ink); white-space: nowrap; }
+.toast .ok { width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: var(--lime); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; }
+.toast .vis { padding: 7px 13px; border-radius: 999px; background: rgb(78 107 0 / 0.14); color: #4e6b00; font-weight: 700; font-size: 13px; }
+
+.rail { width: 44px; padding: 6px 0; border-radius: 999px; background: var(--paper); border: 1px solid rgb(12 14 17 / 0.14); box-shadow: 0 14px 30px -14px rgb(12 14 17 / 0.45);
+  display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.rbtn { position: relative; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--ink); }
+.rbtn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.rbtn .on { position: absolute; inset: 0; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 1.5px var(--ink); opacity: 0; }
+.rbtn .on.blue { background: var(--ref); }
+.rbtn svg { position: relative; }
+.rbtn.rlib { color: #1f5fd1; }
+.rbtn.pg { color: #4e6b00; }
+.rbadge { position: absolute; right: -4px; top: -4px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 999px; background: var(--paper); border: 1px solid rgb(12 14 17 / 0.25);
+  font: 700 9px/13px "Schibsted"; text-align: center; color: var(--ink); transform-origin: 50% 50%; }
+.rgrip { width: 14px; height: 8px; margin: 3px 0 2px; background-image: radial-gradient(rgb(12 14 17 / 0.35) 1px, transparent 1.4px); background-size: 4.5px 4px; }
+
+.frame { inset: 0; width: 1280px; height: 800px; border: 4px solid var(--lime); box-shadow: inset 0 0 0 1px rgb(12 14 17 / 0.25); }
+.frame.blue { border-color: var(--ref); }
+
+.area { border: 2.5px solid var(--lime); background: rgb(217 255 99 / 0.07); }
+.area::after { content: ""; position: absolute; inset: -2.5px; border: 2.5px dashed var(--ink); }
+
+.edit { border-radius: 7px; border: 2px solid var(--lime); box-shadow: 0 0 0 1px var(--ink), 0 0 0 7px rgb(217 255 99 / 0.22); }
+.hl { border-radius: 2px; background: rgb(217 255 99 / 0.75); mix-blend-mode: multiply; }
+.hl.native { background: #b4d5fe; }
+
+.plist { width: 340px; border-radius: 14px; background: var(--paper); border: 1px solid rgb(12 14 17 / 0.14); box-shadow: 0 24px 48px -20px rgb(12 14 17 / 0.45);
+  font-family: "Schibsted"; color: var(--ink); transform-origin: 100% 30%; overflow: hidden; }
+.plist__head { display: flex; align-items: center; padding: 14px 14px 8px; font-weight: 700; font-size: 14px; }
+.plist__head .x { margin-left: auto; color: var(--mutedp); font-weight: 400; }
+.plist__chips { display: flex; gap: 6px; padding: 0 12px 10px; border-bottom: 1px solid rgb(12 14 17 / 0.1); }
+.fchip { padding: 5px 10px; border-radius: 999px; border: 1px solid rgb(12 14 17 / 0.16); font-size: 12px; }
+.fchip.on { background: var(--lime); border-color: var(--ink); font-weight: 600; }
+.fchip small { font: 700 9.5px "JBMono"; margin-left: 3px; }
+.plist__sec { padding: 10px 14px 4px; font: 700 10px/1 "JBMono"; color: var(--mutedp); letter-spacing: 0.04em; }
+.plist__body { position: relative; height: 222px; }
+.plist__empty { position: absolute; left: 14px; top: 8px; font-size: 13px; color: var(--mutedp); }
+.prow2 { position: absolute; left: 0; right: 0; top: 0; height: 66px; padding: 9px 14px 0 44px; }
+.prow2 .n { position: absolute; left: 14px; top: 10px; font-weight: 800; font-size: 13px; }
+.prow2 .t { font-size: 14px; white-space: nowrap; }
+.prow2 .m { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--mutedp); }
+
+.lib { width: 360px; height: 650px; border-radius: 14px; background: var(--paper); border: 1px solid rgb(42 127 255 / 0.45); box-shadow: 0 30px 60px -24px rgb(12 14 17 / 0.5);
+  font-family: "Schibsted"; color: var(--ink); overflow: hidden; }
+.lib__head { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-bottom: 1px solid rgb(12 14 17 / 0.1); font-weight: 700; font-size: 14px; color: #1f5fd1; }
+.lib__head .g { width: 8px; height: 12px; background-image: radial-gradient(rgb(12 14 17 / 0.35) 1px, transparent 1.4px); background-size: 4px 4px; }
+.lib__head .x { margin-left: auto; color: var(--mutedp); font-weight: 400; letter-spacing: 8px; }
+.lib__search { margin: 14px 14px 8px; height: 38px; border-radius: 999px; border: 1px solid rgb(12 14 17 / 0.14); background: #fff; display: flex; align-items: center; padding: 0 14px; gap: 9px; font-size: 13px; color: #8b887f; }
+.lib__tags { display: flex; gap: 6px; padding: 0 14px; }
+.lib__tags span { padding: 3px 9px; border-radius: 999px; background: rgb(12 14 17 / 0.06); border: 1px solid rgb(12 14 17 / 0.12); font: 500 11.5px/16px "JBMono"; color: #3b3934; }
+.lib__grid { position: absolute; left: 0; top: 150px; right: 0; bottom: 40px; }
+.litem { position: absolute; left: 0; top: 0; width: 158px; }
+.litem .th { position: relative; height: 86px; border-radius: 8px; overflow: hidden; border: 1px solid rgb(12 14 17 / 0.14); }
+.litem .mt { margin-top: 5px; font: 400 10px/1 "JBMono"; color: #8b887f; white-space: nowrap; }
+.litem .nt { margin-top: 4px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.litem .tg { margin-top: 2px; font: 500 11px/1.3 "JBMono"; color: #1f5fd1; }
+.litem .glow { position: absolute; inset: -4px; border-radius: 11px; box-shadow: 0 0 0 3px var(--ref); opacity: 0; }
+.lib__foot { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; display: flex; align-items: center; padding: 0 14px; border-top: 1px solid rgb(12 14 17 / 0.1); font-size: 12px; color: var(--mutedp); }
+
+.check { background: repeating-conic-gradient(#e4e0d6 0 25%, #f1eee6 0 50%) 0 0 / 12px 12px; }
+.mini { position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%; }
+.mini-cta { display: inline-flex; align-items: center; gap: 8px; height: 54px; padding: 0 28px; border-radius: 999px; color: #fff; font: 600 17px/1 "Inter"; white-space: nowrap;
+  background: linear-gradient(135deg, #7c5cff, #b45cff); box-shadow: 0 12px 30px -10px rgb(124 92 255 / 0.65); }
+.mini-cta i { font-style: normal; display: inline-block; }
+.mini-card { width: 300px; height: 150px; border-radius: 18px; background: #fff; box-shadow: 0 20px 40px -20px rgb(60 40 120 / 0.35); padding: 22px; font: 700 20px/1 "Inter"; color: #17151f; }
+.mini-card p { margin: 10px 0 0; font: 400 14px/1.4 "Inter"; color: #6b6780; }
+.mini-card .bar { margin-top: 18px; height: 10px; width: 60%; border-radius: 5px; background: linear-gradient(90deg, #ffb38a, #ff7a59); }
+.mini-type { font: 800 110px/1 "Syne"; color: #17151f; letter-spacing: -0.05em; }
+.mini-type small { font: 500 22px/1 "JBMono"; letter-spacing: 0; color: #6b6780; margin-left: 8px; }
+.mini-nav { display: flex; gap: 6px; padding: 6px; border-radius: 999px; background: #17151f; font: 600 18px/1 "Inter"; color: #c9c5d8; white-space: nowrap; }
+.mini-nav span { padding: 12px 18px; border-radius: 999px; }
+.mini-nav span.on { background: #fff; color: #17151f; }
+.mini-toggle { display: flex; align-items: center; gap: 14px; font: 600 20px/1 "Inter"; color: #17151f; white-space: nowrap; }
+.mini-toggle i { width: 64px; height: 36px; border-radius: 999px; background: #22c55e; position: relative; }
+.mini-toggle i::after { content: ""; position: absolute; right: 4px; top: 4px; width: 28px; height: 28px; border-radius: 50%; background: #fff; }
+.mini-av { display: flex; }
+.mini-av i { width: 64px; height: 64px; border-radius: 50%; border: 4px solid #fff; margin-left: -18px; }
+
+.cpop { width: 330px; padding: 13px; border-radius: 14px; background: var(--panel); border: 1px solid rgb(244 241 232 / 0.12); color: var(--paper);
+  box-shadow: 0 24px 56px -20px rgb(0 0 0 / 0.75), 0 2px 8px rgb(0 0 0 / 0.3); transform-origin: 20px 0; font-family: "Schibsted"; }
+.cpop__head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font: 500 11.5px/1 "JBMono"; color: var(--muted); }
+.refchip { padding: 5px 8px; border-radius: 6px; border: 1px solid rgb(42 127 255 / 0.6); background: rgb(42 127 255 / 0.14); color: var(--ref-text); font: 700 11px/1 "JBMono"; letter-spacing: 0.06em; }
+.cpop__field { min-height: 70px; padding: 10px 12px; border-radius: 9px; background: var(--ink); border: 1px solid rgb(42 127 255 / 0.65); box-shadow: 0 0 0 3px rgb(42 127 255 / 0.15);
+  font-size: 14.5px; line-height: 21px; white-space: pre-wrap; }
+.cpop__field .tag { color: var(--ref-text); }
+.cpop__field .caret { background: var(--paper); }
+.recbtn { display: inline-flex; align-items: center; gap: 9px; margin-top: 10px; padding: 7px 13px 7px 9px; border-radius: 999px; background: rgb(244 241 232 / 0.06);
+  border: 1px solid rgb(244 241 232 / 0.14); font-size: 13.5px; font-weight: 500; }
+.recbtn .rd { position: relative; width: 16px; height: 16px; border-radius: 50%; background: #ff5d73; box-shadow: 0 0 0 3px rgb(255 93 115 / 0.25); }
+.cpop__foot { display: flex; align-items: center; gap: 7px; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+.cpop__foot .sp { flex: 1; }
+.film { display: flex; gap: 6px; padding: 7px; border-radius: 12px; background: var(--panel); border: 1px solid rgb(244 241 232 / 0.12); box-shadow: 0 20px 40px -20px rgb(0 0 0 / 0.7); }
+.ff { position: relative; width: 64px; height: 46px; border-radius: 6px; overflow: hidden; }
+.ff .n { position: absolute; left: 3px; bottom: 2px; font: 700 8px/1 "JBMono"; color: #6b6780; }
+.flyref { width: 158px; height: 86px; border-radius: 8px; overflow: hidden; border: 2px solid var(--ref); box-shadow: 0 20px 40px -14px rgb(42 127 255 / 0.6); z-index: 60; }
+
+/* ---------- Claude Code in a terminal ---------- */
+.term { position: absolute; left: 0; top: 0; width: 660px; height: 416px; border-radius: 12px; overflow: hidden; background: #0f1115;
+  box-shadow: 0 0 0 1px rgb(244 241 232 / 0.13), 0 50px 110px -30px rgb(0 0 0 / 0.95), 0 12px 30px -10px rgb(0 0 0 / 0.6); }
+.term__bar { position: relative; height: 34px; display: flex; align-items: center; gap: 7px; padding: 0 13px; background: #1a1d22; }
+.term__bar .tl { width: 11px; height: 11px; }
+.term__title { position: absolute; left: 0; right: 0; text-align: center; font: 500 12px/34px "JBMono"; color: #8b887f; }
+.term__body { padding: 10px 18px; font: 400 14px/22px "JBMono"; color: #e9e6dd; white-space: pre; }
+.tline { height: 22px; }
+.t-dim { color: #8b887f; } .t-lime { color: var(--lime); } .t-or { color: var(--orange); } .t-claude { color: #e2896a; }
+.t-user { display: inline-block; padding: 0 8px; margin-left: -8px; border-radius: 4px; background: rgb(244 241 232 / 0.07); }
+.t-del { display: inline-block; padding: 0 6px; border-radius: 3px; background: rgb(255 93 115 / 0.16); color: #ff9aa8; }
+.t-add { display: inline-block; padding: 0 6px; border-radius: 3px; background: rgb(217 255 99 / 0.13); color: var(--lime); }
+.term__status { position: absolute; left: 18px; bottom: 12px; font: 400 14px/23px "JBMono"; }
+
+/* ---------- the grid of gestures ---------- */
+.tile { position: absolute; left: 0; top: 0; width: 872px; height: 476px; border-radius: 16px; overflow: hidden; background: #f8fafc;
+  box-shadow: 0 0 0 1px rgb(244 241 232 / 0.13), 0 30px 80px -30px rgb(0 0 0 / 0.9); transform-origin: 50% 50%; }
+.tile .cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.tlabel { position: absolute; left: 18px; bottom: 18px; display: flex; align-items: center; gap: 9px; padding: 8px 18px 8px 9px; border-radius: 999px;
+  background: rgb(12 14 17 / 0.84); border: 1px solid rgb(244 241 232 / 0.14); color: var(--paper); font: 600 21px/1 "Schibsted"; white-space: nowrap;
+  box-shadow: 0 12px 30px -12px rgb(0 0 0 / 0.7); }
+.tlabel .plus { color: var(--muted); font-weight: 500; }
+.tlabel em { font-style: normal; color: var(--lime); }
+
+/* ---------- captions ---------- */
+.capt { position: absolute; left: 960px; bottom: 54px; display: flex; align-items: center; gap: 14px; padding: 13px 30px 13px 30px; border-radius: 999px;
+  background: rgb(12 14 17 / 0.8); backdrop-filter: blur(18px) saturate(1.3); border: 1px solid rgb(244 241 232 / 0.15); box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.85);
+  color: var(--paper); font: 600 31px/1 "Schibsted"; letter-spacing: -0.01em; white-space: nowrap; transform-origin: 50% 100%; }
+.capt.keys { padding-left: 13px; }
+.capt em { font-style: normal; color: var(--lime); }
+.k { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 46px; height: 46px; padding: 0 12px; border-radius: 10px;
+  background: #1f2329; border: 1px solid rgb(244 241 232 / 0.22); box-shadow: 0 4px 0 #050607, inset 0 1px 0 rgb(255 255 255 / 0.08);
+  font: 600 22px/1 "JBMono"; color: var(--paper); }
+.tlabel .k { min-width: 34px; height: 34px; padding: 0 9px; border-radius: 8px; font-size: 16px; box-shadow: 0 3px 0 #050607, inset 0 1px 0 rgb(255 255 255 / 0.08); }
+.k.down { background: var(--lime); color: var(--ink); border-color: var(--lime); }
+
+/* ---------- the end ---------- */
+#s6 { position: absolute; inset: 0; }
+.o-h { position: absolute; left: 0; right: 0; top: 250px; text-align: center; font: 800 92px/1.05 "Syne"; letter-spacing: -0.04em; color: var(--paper); white-space: nowrap; }
+.o-h .w { display: inline-block; }
+.o-h .w.lime { color: var(--lime); }
+.o-sub { position: absolute; left: 0; right: 0; top: 380px; text-align: center; font: 500 30px/1 "Schibsted"; color: var(--muted); }
+.o-sub b { color: var(--paper); font-weight: 600; }
+.node { position: absolute; top: 560px; width: 290px; height: 124px; margin-left: -145px; border-radius: 18px; background: var(--panel); border: 1px solid rgb(244 241 232 / 0.13);
+  box-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.9); display: flex; align-items: center; gap: 18px; padding: 0 24px; transform-origin: 50% 50%; }
+.node .ic { flex: none; width: 58px; height: 58px; border-radius: 14px; display: flex; align-items: center; justify-content: center; background: rgb(244 241 232 / 0.06); color: var(--paper); }
+.node .ic svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.node .ic.limebg { background: var(--lime); color: var(--ink); }
+.node b { display: block; font: 700 24px/1.1 "Schibsted"; color: var(--paper); }
+.node small { display: block; margin-top: 7px; font: 500 15px/1 "JBMono"; color: var(--muted); }
+.wire { position: absolute; top: 621px; height: 2px; background-image: linear-gradient(90deg, rgb(244 241 232 / 0.35) 50%, transparent 50%); background-size: 10px 2px; transform-origin: 0 50%; }
+.opulse { position: absolute; top: 616px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 18px 4px rgb(217 255 99 / 0.55); }
+.lock { position: absolute; left: 0; right: 0; top: 0; height: 1080px; }
+.lk-row { position: absolute; left: 50%; top: 330px; height: 170px; display: flex; align-items: center; }
+.lk-icon { position: relative; width: 170px; height: 170px; flex: none; }
+.lk-icon svg { width: 170px; height: 170px; display: block; overflow: visible; }
+.lk-word { margin-left: 44px; font: 800 168px/1 "Syne"; letter-spacing: 0.02em; color: var(--paper); overflow: hidden; height: 190px; display: flex; align-items: center; }
+.lk-word span { display: inline-block; }
+.lk-tag { position: absolute; left: 0; right: 0; top: 590px; text-align: center; font: 700 64px/1.1 "Syne"; letter-spacing: -0.03em; color: var(--paper); white-space: nowrap; }
+.lk-tag .w { display: inline-block; }
+.lk-tag .w.lime { color: var(--lime); }
+.lk-url { position: absolute; left: 0; right: 0; top: 712px; text-align: center; font: 500 26px/1 "JBMono"; color: var(--muted); }
+.lk-meta { position: absolute; left: 0; right: 0; top: 790px; display: flex; justify-content: center; gap: 12px; }
+.lk-meta span { padding: 9px 16px; border-radius: 999px; border: 1px solid rgb(244 241 232 / 0.16); font: 500 18px/1 "Schibsted"; color: var(--paper); background: rgb(244 241 232 / 0.04); }
+.shine-sweep { position: absolute; inset: 0; border-radius: 38px; overflow: hidden; }
+.shine-sweep i { position: absolute; top: -20%; bottom: -20%; width: 60px; background: linear-gradient(90deg, rgb(255 255 255 / 0), rgb(255 255 255 / 0.7), rgb(255 255 255 / 0)); transform: skewX(-20deg); }
+</style>
+</head>
+<body>
+<div id="frame">
+  <div id="bg"><div class="blob b1"></div><div class="blob b2"></div><div class="dotgrid"></div></div>
+
+  <section id="s1">
+    <div class="s1-who">~/kaffebaren · claude</div>
+    <div class="s1-prompt"><span class="s1-gt">&gt;</span><span class="s1-tx"><span id="s1-text"></span><span class="s1-strike" id="s1-strike"></span></span><span class="s1-caret" id="s1-caret"></span></div>
+    <div class="s1-head" id="s1-head"></div>
+  </section>
+
+  <div class="layer" id="L1"><div class="world" id="world1"></div></div>
+  <div class="layer" id="L4"></div>
+  <div class="layer" id="L5"><div class="world" id="world5"></div></div>
+  <section id="s6"></section>
+  <div id="caps"></div>
+  <div id="vig"></div>
+  <div id="fade"></div>
+</div>
+
+<template id="tpl-kaffe">
+  <div class="kaffe">
+    <header class="k-head"><div class="k-in"><span class="k-logo">Kaffebaren</span>
+      <nav class="k-nav"><span>Hjem</span><span>Priser</span><span class="k-cta" data-k="cta">Kom i gang</span></nav></div></header>
+    <main class="k-main">
+      <section class="k-hero" data-k="hero">
+        <h1 data-k="h1"><span class="w" data-k="h1w">Ferskbrent</span><i class="h1caret" data-k="h1caret"></i> kaffe, levert på døra</h1>
+        <p>Velg bønner, maling og hvor ofte du vil ha dem. Vi brenner hver tirsdag.</p>
+        <div class="k-btns"><span class="k-btn-w" data-k="order">Bestill nå</span><span class="k-btn-o">Se utvalget</span></div>
+      </section>
+      <h2 class="k-h2">Ukas bønner</h2>
+      <ul class="k-cards" data-k="cards">
+        <li class="k-card"><h3>Etiopia Yirgacheffe</h3><p>Blomster, sitrus, te</p><div class="k-row"><b>189 kr</b><span class="k-buy" data-k="b1">Legg i kurv<i class="shine"></i></span></div></li>
+        <li class="k-card" data-k="card2"><h3>Colombia Huila</h3><p>Karamell, <span class="s" data-k="sel">rødt eple</span></p><div class="k-row"><b>169 kr</b><span class="k-buy" data-k="b2">Legg i kurv<i class="shine"></i></span></div></li>
+        <li class="k-card"><h3>Kenya Nyeri</h3><p>Solbær, grapefrukt</p><div class="k-row"><b>199 kr</b><span class="k-buy" data-k="b3">Legg i kurv<i class="shine"></i></span></div></li>
+      </ul>
+    </main>
+    <footer class="k-foot">Laget for å teste <b>Pek</b>. Ingen ekte kaffe ble skadet.</footer>
+  </div>
+</template>
+
+<template id="tpl-kvist">
+  <div class="kvist">
+    <header class="kv-head"><span class="kv-logo"><i class="kv-leaf"></i>kvist</span>
+      <nav class="kv-nav"><span>Produkt</span><span>Kunder</span><span>Priser</span><span class="kv-login">Logg inn</span></nav></header>
+    <div class="kv-hero">
+      <span class="kv-eyebrow">Nyhet · Kvist 2.0 er her</span>
+      <h1>Design som puster.</h1>
+      <p>Rolige verktøy for team som vil ha arbeidsro. Færre varsler, mer flyt.</p>
+      <div class="kv-ctas"><span class="kv-cta" data-k="cta">Prøv gratis <i data-k="arrow">→</i></span><span class="kv-ghost">Se demo</span></div>
+    </div>
+    <div class="kv-cards">
+      <div class="kv-card"><i class="kv-ic a"></i><b>Fokus</b><p>Ett sted for alt arbeidet, uten faner som krangler.</p></div>
+      <div class="kv-card"><i class="kv-ic b"></i><b>Flyt</b><p>Automatikk som jobber stille i bakgrunnen.</p></div>
+      <div class="kv-card"><i class="kv-ic c"></i><b>Ro</b><p>Varsler bare når det faktisk betyr noe.</p></div>
+    </div>
+  </div>
+</template>
+
+<script>
+"use strict";
+// Fonts first: everything below measures text.
+(async () => {
+await Promise.all(["800 40px Syne", "700 40px Syne", "600 20px Schibsted", "500 20px Schibsted", "700 20px Schibsted", "500 20px JBMono", "700 20px JBMono", "400 20px JBMono", "600 20px Inter", "700 20px Inter", "800 20px Inter"].map((f) => document.fonts.load(f)));
+await document.fonts.ready;
+// =====================================================================================================
+// Time, easing and helpers. Every frame is render(t): no state survives from one frame to the next.
+// =====================================================================================================
+const W = 1920, H = 1080, DUR = 30;
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const mix = (a, b, p) => a + (b - a) * p;
+const E = {
+  lin: (x) => x,
+  io: (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2),
+  io5: (x) => (x < 0.5 ? 16 * x ** 5 : 1 - Math.pow(-2 * x + 2, 5) / 2),
+  out: (x) => 1 - Math.pow(1 - x, 3),
+  out5: (x) => 1 - Math.pow(1 - x, 5),
+  expo: (x) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x)),
+  in: (x) => x * x * x,
+  in2: (x) => x * x,
+  back: (x) => { const c1 = 1.55, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); },
+};
+const P = (t, a, b, e = E.io) => e(clamp((t - a) / (b - a)));
+const env = (t, a, b, fi = 0.2, fo = 0.2, ei = E.out, eo = E.in2) => Math.min(P(t, a, a + fi, ei), 1 - P(t, b - fo, b, eo));
+const bump = (t, t0, d) => { const p = (t - t0) / d; return p < 0 || p > 1 ? 0 : Math.sin(Math.PI * p); };
+const hash = (n) => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+const lerpv = (a, b, p) => (Array.isArray(a) ? a.map((v, i) => mix(v, b[i], p)) : mix(a, b, p));
+function kf(t, frames) {
+  if (t <= frames[0][0]) return frames[0][1];
+  for (let i = 1; i < frames.length; i++) {
+    const f = frames[i];
+    if (t <= f[0]) {
+      const a = frames[i - 1];
+      return lerpv(a[1], f[1], (f[2] || E.io)(clamp((t - a[0]) / (f[0] - a[0]))));
+    }
+  }
+  return frames[frames.length - 1][1];
+}
+/** A value that jumps to each step's value with a short eased move (the sight snapping from element to element). */
+function steps(t, list, dur = 0.3, ease = E.expo) {
+  let i = 0;
+  while (i + 1 < list.length && t >= list[i + 1][0]) i++;
+  if (i === 0) return list[0][1];
+  return lerpv(list[i - 1][1], list[i][1], ease(clamp((t - list[i][0]) / dur)));
+}
+/** Camera keyframes [t, [cx, cy, zoom], ease]; zoom moves in log space so it feels even. */
+function camera(frames) {
+  const logf = frames.map((f) => [f[0], [f[1][0], f[1][1], Math.log(f[1][2])], f[2]]);
+  return (t) => { const v = kf(t, logf); return [v[0], v[1], Math.exp(v[2])]; };
+}
+const camCss = ([cx, cy, z], extra = "") => `translate(${W / 2}px,${H / 2}px) ${extra} scale(${z}) translate(${-cx}px,${-cy}px)`;
+/** Cursor path [t, x, y, ease]: eased between points, with a slight arc like a hand. */
+function pathAt(t, pts) {
+  if (t <= pts[0][0]) return [pts[0][1], pts[0][2]];
+  for (let i = 1; i < pts.length; i++) {
+    const b = pts[i];
+    if (t <= b[0]) {
+      const a = pts[i - 1];
+      const p = (b[3] || E.io)(clamp((t - a[0]) / (b[0] - a[0])));
+      let x = mix(a[1], b[1], p), y = mix(a[2], b[2], p);
+      const dx = b[1] - a[1], dy = b[2] - a[2], d = Math.hypot(dx, dy);
+      if (d > 1 && !b[4]) { const k = Math.sin(Math.PI * p) * Math.min(46, d * 0.1); x += (-dy / d) * k; y += (dx / d) * k; }
+      return [x, y];
+    }
+  }
+  const l = pts[pts.length - 1];
+  return [l[1], l[2]];
+}
+// display, not visibility: a hidden parent must hide everything in it, whatever its children say
+const show = (el, op, tr) => {
+  const v = op > 0.002;
+  const d = v ? "" : "none";
+  if (el.style.display !== d) el.style.display = d;
+  if (!v) return false;
+  el.style.opacity = op >= 0.999 ? "1" : op.toFixed(4);
+  if (tr !== undefined) el.style.transform = tr;
+  return true;
+};
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const mk = (cls, parent, html = "", tag = "div") => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html) e.innerHTML = html;
+  if (parent) parent.appendChild(e);
+  return e;
+};
+/** Position of an element inside root, from the layout (transforms do not count). */
+function rectOf(el, root) {
+  let x = 0, y = 0, e = el;
+  while (e && e !== root) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent; }
+  return [x, y, el.offsetWidth, el.offsetHeight];
+}
+const pad = (r, p) => [r[0] - p, r[1] - p, r[2] + 2 * p, r[3] + 2 * p];
+
+// ---------- sound cues: render.mjs reads these and audio.py turns them into the soundtrack ----------
+const SFX = [];
+const sfx = (t, type, gain = 1) => SFX.push({ t: +t.toFixed(3), type, gain });
+function typer(text, t0, dt, gain = 0.55) {
+  const times = [];
+  for (let i = 0; i < text.length; i++) {
+    const tt = t0 + i * dt + (hash(i + t0 * 31) - 0.5) * dt * 0.55;
+    times.push(tt);
+    if (text[i] !== " ") sfx(tt, "type", gain);
+  }
+  return { text, times, end: times[times.length - 1] ?? t0 };
+}
+const typedAt = (ty, t) => { let n = 0; while (n < ty.times.length && ty.times[n] <= t) n++; return ty.text.slice(0, n); };
+const caretOn = (t, ty) => (t >= ty.times[0] - 0.05 && t <= ty.end + 0.1) || Math.floor(t * 2.4) % 2 === 0;
+
+// =====================================================================================================
+// Building blocks: windows, pages and Pek's overlay pieces.
+// =====================================================================================================
+const ICON = {
+  lock: '<svg viewBox="0 0 12 12"><rect x="2" y="5.5" width="8" height="5.5" rx="1.2" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>',
+  pointer: '<svg viewBox="0 0 20 20"><path d="M5 3.5l10.5 5.2-4.6 1.4-1.6 4.6z"/><path d="M11 10.2l3.6 3.6"/></svg>',
+  list: '<svg viewBox="0 0 20 20"><path d="M8 5.5h8M8 10h8M8 14.5h8"/><circle cx="4.5" cy="5.5" r="1"/><circle cx="4.5" cy="10" r="1"/><circle cx="4.5" cy="14.5" r="1"/></svg>',
+  page: '<svg viewBox="0 0 20 20"><path d="M5 3h7l3 3v11H5z"/><path d="M8 9h5M8 12h3M13 14v4M11 16h4"/></svg>',
+  grid: '<svg viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="5" height="5" rx="1"/><rect x="11.5" y="3.5" width="5" height="5" rx="1"/><rect x="3.5" y="11.5" width="5" height="5" rx="1"/><rect x="11.5" y="11.5" width="5" height="5" rx="1"/></svg>',
+  check: '<svg viewBox="0 0 20 20"><path d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>',
+  cursor: '<svg viewBox="0 0 24 34"><path d="M1.5 1.5 L1.5 25.5 L7.6 19.6 L11.6 29.3 L16 27.4 L12 18 L20.6 18 Z" fill="#0c0e11" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>',
+  send: '<svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M17 3L8.5 11.5M17 3l-5 14-3.5-5.5L3 8z"/></svg>',
+  trash: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"/></svg>',
+  pencil: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 16l1-4 8-8 3 3-8 8z"/></svg>',
+  search: '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/></svg>',
+};
+const SIGHT_SVG = (id) => `<svg viewBox="0 0 128 128">
+  <rect id="${id}-sq" width="128" height="128" rx="28" fill="#d9ff63"/>
+  <circle id="${id}-ring" cx="64" cy="64" r="25" fill="none" stroke="#0c0e11" stroke-width="9" stroke-dasharray="157.1" stroke-dashoffset="0" transform="rotate(-90 64 64)"/>
+  <circle id="${id}-dot" cx="64" cy="64" r="7.5" fill="#0c0e11"/>
+  <path id="${id}-ticks" d="M64 16 V31 M64 97 V112 M16 64 H31 M97 64 H112" stroke="#0c0e11" stroke-width="9" stroke-linecap="round"/>
+</svg>`;
+
+function makeView(parent, pages) {
+  const view = mk("view", parent);
+  const pg = {};
+  for (const name of pages) {
+    const tpl = document.getElementById(`tpl-${name}`);
+    view.appendChild(tpl.content.cloneNode(true));
+    pg[name] = view.lastElementChild;
+  }
+  const ov = mk("ov", view);
+  const k = (key, page = pages[0]) => pg[page].querySelector(`[data-k="${key}"]`);
+  return { view, ov, pg, k, rect: (el) => rectOf(el, view) };
+}
+function makeWin(parent, url, pages) {
+  const win = mk("win", parent);
+  const bar = mk("win__bar", win, '<span class="tl r"></span><span class="tl y"></span><span class="tl g"></span>');
+  const u = mk("win__url", bar, `${ICON.lock}<span class="u">${url}</span><i class="win__load"></i>`);
+  return { win, urlText: u.querySelector(".u"), load: u.querySelector(".win__load"), ...makeView(win, pages) };
+}
+function makeSight(ov, ref = false) {
+  const s = mk(`sight${ref ? " ref" : ""}`, ov, '<div class="sight__fill"></div><i class="c c1"></i><i class="c c2"></i><i class="c c3"></i><i class="c c4"></i>');
+  const l = mk(`slabel${ref ? " ref" : ""}`, ov);
+  return { s, l };
+}
+function setSight(S, r, op, label, lockT = -9, t = 0) {
+  const [x, y, w, h] = r;
+  const sc = 1 + 0.07 * bump(t, lockT, 0.28);
+  if (show(S.s, op, `translate(${x}px,${y}px) scale(${sc})`)) { S.s.style.width = `${w}px`; S.s.style.height = `${h}px`; }
+  if (label != null) {
+    if (S.l.textContent !== label) S.l.textContent = label;
+    const above = y > 34;
+    show(S.l, op, `translate(${x - 5}px,${above ? y - 31 : y + h + 9}px)`);
+  } else show(S.l, 0);
+}
+function makeCursor(ov) {
+  const c = mk("cur", ov, ICON.cursor);
+  return { c, rips: [mk("rip", ov), mk("rip", ov)] };
+}
+function setCursor(C, t, pts, clicks, op) {
+  const [x, y] = pathAt(t, pts);
+  let s = 1;
+  for (const tc of clicks) s -= 0.17 * bump(t, tc - 0.03, 0.17);
+  show(C.c, op, `translate(${x}px,${y}px) scale(${s})`);
+  const recent = clicks.filter((tc) => t >= tc && t < tc + 0.55).slice(-2);
+  C.rips.forEach((r, i) => {
+    const tc = recent[i];
+    if (tc == null) return show(r, 0);
+    const p = clamp((t - tc) / 0.55);
+    const [cx, cy] = pathAt(tc, pts);
+    show(r, (1 - p) * 0.95 * op, `translate(${cx + 2 - 22}px,${cy + 2 - 22}px) scale(${0.25 + E.out(p) * 1.15})`);
+  });
+}
+function makeDot(ov, n) {
+  return mk("dot", ov, `<i class="arc"></i><i class="ring"></i><i class="pulse"></i><span>${n}</span>`);
+}
+/** list: [[t, status], ...]; the dot pops when it changes. */
+function setDot(d, t, x, y, list, inT, outT = 99) {
+  let i = -1;
+  while (i + 1 < list.length && t >= list[i + 1][0]) i++;
+  const app = P(t, inT, inT + 0.32, E.back), gone = P(t, outT, outT + 0.25, E.in);
+  if (i < 0 || !show(d, clamp(P(t, inT, inT + 0.12)) * (1 - gone))) return show(d, 0);
+  const [tc, st] = list[i];
+  if (d.dataset.s !== st) d.dataset.s = st;
+  const sc = (0.2 + 0.8 * app) * (1 + 0.32 * bump(t, tc, 0.34)) * (1 - 0.5 * gone);
+  d.style.transform = `translate(${x - 11}px,${y - 11}px) scale(${sc})`;
+  const [arc, ring, pulse] = d.children;
+  if (st === "working") arc.style.transform = `rotate(${t * 330}deg)`;
+  if (st === "waiting") ring.style.transform = `scale(${1 + 0.16 * Math.sin(t * 4)})`;
+  if (st === "open") { const p = (t * 0.9) % 1; pulse.style.opacity = ((1 - p) * 0.8).toFixed(3); pulse.style.transform = `scale(${1 + p * 0.9})`; }
+  else pulse.style.opacity = "0";
+}
+function makePop(ov, head, extraBelow = "") {
+  const p = mk("pop", ov, `<div class="pop__head">${head}</div><div class="pop__field"><span class="ph">Hva vil du endre?</span><span class="txt"></span><i class="caret"></i></div>${extraBelow}
+    <div class="pop__foot"><span class="kbd">⏎</span>kø<span class="gap"></span><span class="kbd">⌘⏎</span>send til økt<span class="sp"></span><span class="kbd">esc</span></div>`);
+  return { p, txt: p.querySelector(".txt"), caret: p.querySelector(".caret"), ph: p.querySelector(".ph") };
+}
+function setPop(Q, t, x, y, inT, outT, ty, scale = 1) {
+  const a = P(t, inT, inT + 0.34, E.back), o = P(t, outT, outT + 0.2, E.in);
+  if (!show(Q.p, clamp(P(t, inT, inT + 0.14)) * (1 - o), `translate(${x}px,${y}px) scale(${scale * (0.9 + 0.1 * a) * (1 - 0.05 * o)}) translateY(${(1 - a) * -6}px)`)) return;
+  const s = typedAt(ty, t);
+  if (Q.txt.textContent !== s) Q.txt.textContent = s;
+  Q.ph.style.display = s ? "none" : "";
+  Q.caret.style.opacity = caretOn(t, ty) ? "1" : "0";
+}
+function setKeys(el, t, downs) {
+  const down = downs.some(([a, b]) => t >= a && t <= b);
+  el.classList.toggle("down", down);
+  el.style.transform = down ? "translateY(3px)" : "";
+  el.style.boxShadow = down ? "0 1px 0 #050607" : "";
+}
+function makeRail(ov, mode = "lime") {
+  const r = mk("rail", ov, `
+    <div class="rbtn" data-r="mode"><i class="on ${mode === "blue" ? "blue" : ""}"></i>${ICON.pointer}</div>
+    <div class="rbtn" data-r="list"><i class="on"></i>${ICON.list}<span class="rbadge" data-r="lb">1</span></div>
+    <div class="rbtn pg">${ICON.page}</div>
+    <div class="rbtn rlib" data-r="lib"><i class="on blue"></i>${ICON.grid}</div>
+    <div class="rbtn" data-r="fix">${ICON.check}<span class="rbadge" data-r="fb">1</span></div>
+    <div class="rgrip"></div>`);
+  const q = (k) => r.querySelector(`[data-r="${k}"]`);
+  return { r, mode: q("mode").firstElementChild, list: q("list"), listOn: q("list").firstElementChild, lb: q("lb"), fix: q("fix"), fb: q("fb"), libOn: q("lib").firstElementChild };
+}
+const RAIL_X = 1280 - 44 - 10, RAIL_Y = 262;
+function setBadge(b, t, n, tc) {
+  if (!show(b, n > 0 ? 1 : 0, `scale(${1 + 0.45 * bump(t, tc, 0.3)})`)) return;
+  if (b.textContent !== String(n)) b.textContent = String(n);
+}
+const countAt = (t, times) => times.filter((x) => t >= x).length;
+const lastAt = (t, times) => times.filter((x) => t >= x).pop() ?? -9;
+
+// mini renders of references, for thumbnails
+const MINI = {
+  cta: (h = 0) => `<span class="mini-cta" style="transform:translateY(${-3 * h}px);box-shadow:0 ${12 + 10 * h}px ${30 + 20 * h}px -10px rgb(124 92 255 / ${0.65 + 0.3 * h})">Prøv gratis <i style="transform:translateX(${5 * h}px)">→</i></span>`,
+  card: () => `<div class="mini-card">Pro<p>Ubegrenset, si opp når du vil.</p><div class="bar"></div></div>`,
+  type: () => `<div class="mini-type">Aa<small>74/80</small></div>`,
+  nav: () => `<div class="mini-nav"><span class="on">Oversikt</span><span>Team</span><span>Innstillinger</span></div>`,
+  toggle: () => `<div class="mini-toggle"><i></i>Årlig −20 %</div>`,
+  av: () => `<div class="mini-av"><i style="background:#ffb38a"></i><i style="background:#9ad8ff"></i><i style="background:#c7f59a"></i><i style="background:#d9c2ff"></i></div>`,
+};
+const thumb = (kind, scale, extraStyle = "") => `<div class="mini" style="transform:translate(-50%,-50%) scale(${scale});${extraStyle}">${MINI[kind]()}</div>`;
+
+// =====================================================================================================
+// Scene 1 (0–3 s): describing an element in words is clumsy. «Bare pek.»
+// =====================================================================================================
+const S1 = { root: document.getElementById("s1"), text: document.getElementById("s1-text"), strike: document.getElementById("s1-strike"),
+  caret: document.getElementById("s1-caret"), head: document.getElementById("s1-head"), prompt: document.querySelector(".s1-prompt"), who: document.querySelector(".s1-who") };
+const S1_TYPE = typer("endre knappen oppe til høyre på prissiden … nei, den andre", 0.32, 0.019, 0.4);
+{
+  const words = [["Bare", false], [" ", false], ["pek", true], [".", false]];
+  let html = "";
+  for (const [w, isPek] of words) {
+    const chars = [...w].map((c) => `<span class="ch${c === "." ? " pt" : ""}">${c === " " ? "&nbsp;" : c}</span>`).join("");
+    html += isPek ? `<span class="s1-pek" id="s1-pek">${chars}<i class="s1-c c1"></i><i class="s1-c c2"></i><i class="s1-c c3"></i><i class="s1-c c4"></i><span class="s1-lab" id="s1-lab">⌥ + klikk</span></span>` : chars;
+  }
+  S1.head.innerHTML = html;
+  S1.chars = [...S1.head.querySelectorAll(".ch")];
+  S1.corners = [...S1.head.querySelectorAll(".s1-c")];
+  S1.lab = document.getElementById("s1-lab");
+  sfx(1.52, "swish", 0.5);
+  sfx(2.0, "impact", 1);
+  sfx(2.38, "lock", 0.9);
+}
+function scene1(t) {
+  if (!show(S1.root, t < 3.45 ? 1 : 0)) return;
+  const pin = P(t, 0.05, 0.5, E.out5);
+  const strike = P(t, 1.5, 1.78, E.io);
+  const collapse = P(t, 1.84, 2.12, E.in);
+  show(S1.prompt, pin * (1 - collapse), `translateY(${(1 - pin) * 26 - collapse * 40}px) scale(${1 - collapse * 0.08})`);
+  S1.prompt.style.filter = collapse > 0 ? `blur(${collapse * 12}px)` : "";
+  show(S1.who, pin * 0.9 * (1 - collapse));
+  const s = typedAt(S1_TYPE, t);
+  if (S1.text.textContent !== s) S1.text.textContent = s;
+  S1.caret.style.opacity = t < 1.5 ? (caretOn(t, S1_TYPE) ? "1" : "0") : "0";
+  S1.strike.style.transform = `scaleX(${strike})`;
+  S1.text.style.opacity = String(1 - strike * 0.6);
+
+  const out = P(t, 2.86, 3.4, E.in);
+  show(S1.head, 1 - out, `scale(${1 + out * 0.55})`);
+  S1.head.style.filter = out > 0 ? `blur(${out * 10}px)` : "";
+  S1.chars.forEach((c, i) => {
+    const p = P(t, 1.96 + i * 0.04, 2.42 + i * 0.04, E.out5);
+    c.style.opacity = p.toFixed(3);
+    c.style.transform = `translateY(${(1 - p) * 70}px) scale(${0.9 + 0.1 * p})`;
+    c.style.filter = p < 1 ? `blur(${(1 - p) * 16}px)` : "";
+  });
+  const lock = P(t, 2.3, 2.62, E.expo);
+  const dirs = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+  S1.corners.forEach((c, i) => {
+    const d = (1 - lock) * 70;
+    c.style.opacity = P(t, 2.3, 2.42).toFixed(3);
+    c.style.transform = `translate(${dirs[i][0] * d}px,${dirs[i][1] * d}px)`;
+  });
+  const lab = P(t, 2.46, 2.72, E.back);
+  show(S1.lab, P(t, 2.46, 2.56), `scale(${0.6 + 0.4 * lab})`);
+}
+
+// =====================================================================================================
+// Layer 1 (3–12 s, 21–23.5 s): localhost. Aim, write, send, watch the agent fix it.
+// =====================================================================================================
+const L1 = { layer: document.getElementById("L1"), world: document.getElementById("world1") };
+const M = makeWin(L1.world, "localhost:3000", ["kaffe"]);
+{
+  const k = M.k;
+  M.r = { hero: M.rect(k("hero")), h1: M.rect(k("h1")), cta: M.rect(k("cta")), b1: M.rect(k("b1")), b2: M.rect(k("b2")), b3: M.rect(k("b3")),
+    order: M.rect(k("order")), sel: M.rect(k("sel")), cards: M.rect(k("cards")) };
+  M.btns = [k("b1"), k("b2"), k("b3")];
+  M.rail = makeRail(M.ov);
+  M.sight = makeSight(M.ov);
+  M.dot = makeDot(M.ov, 1);
+  M.dots = [makeDot(M.ov, 2), makeDot(M.ov, 3), makeDot(M.ov, 4)];
+  M.hl = mk("hl", M.ov);
+  M.pop = makePop(M.ov, 'ProductCard · [data-testid="product-colombia"] button');
+  M.picker = mk("picker", M.ov, `<div class="picker__title">SEND #1 TIL</div><div class="picker__sel"></div>
+    <div class="prow"><b>Rydder i forsiden</b><span class="chip-lime">FORSLAG</span><div class="q">«gjør knappene litt større»</div><div class="m">terminal · ledig · aktiv nå · kaffe-4f</div></div>
+    <div class="prow"><b>Prisside i mørk modus</b><div class="q">«fiks kontrasten på prisene»</div><div class="m">terminal · jobber · aktiv nå · kaffe-a2</div></div>
+    <div class="prow"><span class="pterm">›_</span><b>Ny økt i Terminal</b><div class="m" style="margin-top:7px">tillatelser <em>auto</em> · <span class="kbd d">tab</span> bytter</div></div>
+    <div class="picker__foot"><span class="kbd d">↑↓</span><span class="kbd d">⏎</span>send<span class="sp"></span><span class="kbd d">esc</span>behold i køen</div>`);
+  M.pickSel = M.picker.querySelector(".picker__sel");
+  M.pickRows = [...M.picker.querySelectorAll(".prow")].map((r) => rectOf(r, M.picker));
+  M.pickH = M.picker.offsetHeight;
+  M.cardH = 0;
+  M.card = mk("card", M.ov, `<div class="card__head">#1 <span class="schip wait"><i></i>VENTER PÅ DEG</span><span class="card__x">×</span></div>
+    <div class="card__c">Samme farge som hovedknappen</div>
+    <div class="card__q"><span class="ic">✳</span><span>Mener du bare denne, eller alle tre?</span></div>
+    <div class="card__r"><span><span class="ph">Svar agenten …</span><span class="txt"></span><i class="caret"></i></span><span class="kbd">⏎</span></div>`);
+  M.cardTxt = M.card.querySelector(".txt"); M.cardPh = M.card.querySelector(".ph"); M.cardCaret = M.card.querySelector(".caret");
+  M.cardReply = rectOf(M.card.querySelector(".card__r"), M.card);
+  M.cardH = M.card.offsetHeight;
+  M.toast = mk("toast", M.ov, '<span class="ok">✓</span><span>Pin #1 er fikset: alle tre knappene bruker hovedfargen</span><span class="vis">Vis</span>');
+  M.toastW = M.toast.offsetWidth;
+  M.pop2 = makePop(M.ov, "Hero › OrderButton · a.bg-white", `
+    <div class="pop__refs"><span class="lbl">som denne</span>
+      <div class="rthumb check" data-t="0">${thumb("cta", 0.34)}<i class="ring"></i></div>
+      <div class="rthumb check">${thumb("card", 0.16)}</div>
+      <div class="rthumb check">${thumb("type", 0.3)}</div>
+      <span class="all">alle</span></div>
+    <div class="attach-wrap" style="height:0;overflow:hidden"><span class="attach"><i class="check" style="position:relative">${thumb("cta", 0.13)}</i>liker radiusen #knapp</span></div>`);
+  M.pop2Thumb = M.pop2.p.querySelector('[data-t="0"]');
+  M.pop2ThumbR = rectOf(M.pop2Thumb, M.pop2.p);
+  M.pop2Ring = M.pop2Thumb.querySelector(".ring");
+  M.pop2Attach = M.pop2.p.querySelector(".attach-wrap");
+  M.cursor = makeCursor(M.ov);
+
+  M.term = mk("term", L1.world, `<div class="term__bar"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span><div class="term__title">Pek #1 — claude — ~/kaffebaren</div></div><div class="term__body"></div><div class="term__status"></div>`);
+  M.termBody = M.term.querySelector(".term__body");
+  M.termStatus = M.term.querySelector(".term__status");
+}
+// what Claude Code prints, line by line
+const TERM = [
+  [0, '<span class="t-claude">✻</span> <span class="t-dim">Claude Code · Pek #1 · auto</span>'],
+  [0, ""],
+  [8.62, '<span class="t-user"><span class="t-dim">&gt;</span> Fiks Pek-pinen #1 som brukeren sendte hit fra nettleseren.</span>'],
+  [8.88, '<span class="t-lime">⏺</span> pek · get_pin <span class="t-dim">#1</span>'],
+  [8.98, '<span class="t-dim">  ⎿</span>  «Samme farge som hovedknappen»'],
+  [9.06, '<span class="t-dim">     ProductCard › button → </span>components/ProductCard.tsx'],
+  [9.3, '<span class="t-lime">⏺</span> pek · ask <span class="t-dim">#1</span>'],
+  [9.4, '<span class="t-dim">  ⎿</span>  <span class="t-or">Mener du bare denne, eller alle tre?</span>'],
+  [10.32, '<span class="t-lime">⏺</span> pek · get_replies <span class="t-dim">#1</span>'],
+  [10.42, '<span class="t-dim">  ⎿</span>  «Alle tre»'],
+  [10.6, '<span class="t-lime">⏺</span> Update(components/ProductCard.tsx)'],
+  [10.7, '<span class="t-dim">  ⎿</span>  <span class="t-del">- bg-slate-900 hover:bg-slate-700</span>'],
+  [10.8, '<span class="t-dim">     </span><span class="t-add">+ bg-indigo-600 hover:bg-indigo-500</span>'],
+  [11.16, '<span class="t-lime">⏺</span> pek · set_status <span class="t-dim">#1 fixed</span>'],
+  [11.26, '<span class="t-dim">  ⎿</span>  «Alle tre knappene bruker hovedfargen»'],
+];
+M.termLines = TERM.map(([tt, html]) => [tt, mk("tline", M.termBody, html || "&nbsp;")]);
+for (const [tt] of TERM) if (tt > 8.7) sfx(tt, "tick", 0.35);
+
+const M_TYPE = typer("Samme farge som hovedknappen", 5.66, 0.033);
+const M_REPLY = typer("Alle tre", 9.86, 0.048);
+const M_TYPE2 = typer("Gjør den som denne", 22.2, 0.028);
+const M_DOT1 = [[8.0, "open"], [8.62, "picked"], [8.9, "working"], [9.4, "waiting"], [10.32, "working"], [11.2, "fixed"]];
+const M_BTN_T = [10.95, 11.03, 11.11];
+[[5.3, "click"], [6.95, "key"], [7.45, "key"], [7.65, "key"], [7.9, "key"], [7.98, "pop"], [8.62, "pop", 0.6], [9.4, "notify"], [9.72, "click"], [10.32, "key"],
+ [10.95, "sparkle"], [11.2, "success"], [11.38, "pop", 0.5], [3.8, "key", 0.8], [3.98, "snap", 0.35], [4.46, "snap", 0.35], [5.02, "snap", 0.35],
+ [21.95, "click"], [22.92, "click"], [23.18, "key"], [21.7, "key", 0.6], [21.8, "snap", 0.35]].forEach(([tt, ty, g]) => sfx(tt, ty, g ?? 1));
+sfx(2.86, "whoosh", 0.8); sfx(8.1, "whoosh", 0.5); sfx(12.32, "whoosh", 0.9);
+
+const camL1 = camera([
+  [2.8, [640, 422, 1.08]], [4.8, [640, 422, 1.08]],
+  [5.65, [770, 650, 1.78]], [6.9, [775, 655, 1.82]],
+  [7.4, [790, 470, 1.62]], [7.95, [792, 474, 1.64]],
+  [8.75, [700, 400, 1.2]], [9.3, [705, 402, 1.2]],
+  [9.75, [765, 400, 1.36]], [10.45, [768, 404, 1.38]],
+  [10.95, [705, 500, 1.22]], [12.3, [705, 500, 1.25]],
+  [21.0, [560, 440, 1.5]], [23.4, [545, 445, 1.6]],
+]);
+const curL1 = [
+  [3.62, 760, 740], [4.05, 330, 210], [4.2, 345, 205], [4.6, 1062, 40], [4.75, 1066, 42], [5.2, 736, 585], [5.3, 737, 586],
+  [6.0, 738, 588], [7.0, 830, 622], [9.42, 830, 622], [9.7, 0, 0], [10.4, 0, 0], [10.9, 980, 700], [12.4, 990, 705],
+  [21.0, 720, 470], [21.85, 246, 300], [22.5, 248, 302], [22.88, 0, 0], [23.4, 0, 0],
+];
+const curL1Clicks = [5.3, 9.72, 21.95, 22.92];
+
+function layer1(t) {
+  // visibility and the layer's own move: entrance, shrink into the grid, swipe back in, out to the end
+  const vis = (t >= 2.8 && t < 12.98) || (t >= 21.0 && t < 23.9);
+  if (!show(L1.layer, vis ? 1 : 0)) return;
+  let ltr = "", lop = 1, extra = "";
+  if (t < 4) {
+    const p = P(t, 2.86, 3.78, E.out5);
+    extra = `perspective(2200px) translateY(${(1 - p) * 520}px) rotateX(${(1 - p) * 32}deg) scale(${0.84 + 0.16 * p})`;
+    lop = P(t, 2.86, 3.2);
+  } else if (t < 13) {
+    const p = P(t, 12.3, 12.86, E.io5);
+    ltr = `translate(${(508 - 960) * p}px,${(286 - 540) * p}px) scale(${1 - (1 - 0.4542) * p})`;
+    lop = 1 - P(t, 12.84, 12.97);
+  } else if (t < 23.3) {
+    const p = P(t, 21.05, 21.62, E.io5);
+    ltr = `translateX(${(1 - p) * 1920}px)`;
+  } else {
+    const p = P(t, 23.32, 23.85, E.in);
+    ltr = `scale(${1 - 0.1 * p})`;
+    lop = 1 - p;
+    L1.layer.style.filter = p > 0 ? `blur(${p * 10}px)` : "";
+  }
+  if (t < 23.3) L1.layer.style.filter = "";
+  L1.layer.style.zIndex = t < 13.2 ? "3" : "";
+  show(L1.layer, lop, ltr);
+  const cam = camL1(t);
+  L1.world.style.transform = camCss(cam, extra);
+
+  const r = M.r, late = t > 20;
+  // buttons: slate → indigo, one after the other, with a shine
+  M.btns.forEach((b, i) => {
+    const p = late ? 1 : P(t, M_BTN_T[i], M_BTN_T[i] + 0.3, E.io);
+    b.style.background = `rgb(${mix(15, 79, p)},${mix(23, 70, p)},${mix(42, 229, p)})`;
+    b.style.transform = `scale(${1 + 0.1 * bump(t, M_BTN_T[i], 0.3)})`;
+    b.firstElementChild.style.transform = `translateX(${late ? -80 : mix(-80, 130, P(t, M_BTN_T[i], M_BTN_T[i] + 0.45, E.io))}px) skewX(-18deg)`;
+  });
+  // the rail
+  show(M.rail.r, 1, `translate(${RAIL_X}px,${RAIL_Y}px)`);
+  M.rail.mode.style.opacity = "0";
+  M.rail.listOn.style.opacity = "0";
+  M.rail.libOn.style.opacity = "0";
+  const nActive = late ? 3 : countAt(t, [8.0]) - countAt(t, [11.2]);
+  setBadge(M.rail.lb, t, nActive, late ? -9 : lastAt(t, [8.0, 11.2]));
+  setBadge(M.rail.fb, t, countAt(t, [11.2]), 11.2);
+
+  // the sight: hero → h1 → nav button → the card's button, then locked while the popover and picker are open
+  const sightR = steps(t, [[0, pad(r.hero, 0)], [3.98, pad(r.h1, 2)], [4.46, pad(r.cta, 2)], [5.02, pad(r.b2, 2)]], 0.3);
+  const sightL = t < 3.98 ? "Hero · section.rounded-2xl" : t < 4.46 ? "Hero · h1.text-4xl" : t < 5.02 ? "NavMenu › NavButton · a.bg-indigo-600" : 'ProductCard · [data-testid="product-colombia"] button';
+  const sOp = env(t, 3.8, 8.1, 0.15, 0.18);
+  const s2 = env(t, 21.7, 23.35, 0.15, 0.18);
+  if (s2 > 0) setSight(M.sight, pad(r.order, 2), s2, "Hero › OrderButton · a.bg-white", 21.95, t);
+  else setSight(M.sight, sightR, sOp, t < 5.3 ? sightL : null, 5.3, t);
+
+  // the popover, then the session picker in its place
+  const popX = r.b2[0] - 6, popY = r.b2[1] + r.b2[3] + 12;
+  setPop(M.pop, t, popX, popY, 5.36, 6.95, M_TYPE);
+  const pk = P(t, 7.04, 7.36, E.back), pko = P(t, 8.0, 8.2, E.in);
+  const pickY = r.b2[1] - 12 - M.pickH;
+  if (show(M.picker, clamp(P(t, 7.04, 7.16)) * (1 - pko), `translate(${popX}px,${pickY}px) scale(${(0.9 + 0.1 * pk) * (1 - 0.05 * pko)})`)) {
+    const row = steps(t, [[0, 0], [7.45, 1], [7.65, 2]], 0.2);
+    const y = mix(M.pickRows[0][1], M.pickRows[2][1], row / 2);
+    M.pickSel.style.transform = `translateY(${y}px)`;
+    const flash = bump(t, 7.9, 0.25);
+    M.pickSel.style.background = `rgb(217 255 99 / ${0.05 + 0.22 * flash})`;
+  }
+  // the dot on the button, and the others that the grid made (shown when we come back)
+  const dx = r.b2[0] + r.b2[2] - 2, dy = r.b2[1] + 1;
+  setDot(M.dot, t, dx, dy, M_DOT1, 7.98, 12.6);
+  const others = [[1012, 472], [r.h1[0] + r.h1[2] + 6, r.h1[1] + 6], [r.sel[0] + r.sel[2] + 4, r.sel[1] + 2]];
+  M.dots.forEach((d, i) => setDot(d, t, others[i][0], others[i][1], [[0, "open"]], late ? 21.0 : 99));
+  if (show(M.hl, late ? 1 : 0, `translate(${r.sel[0] - 1}px,${r.sel[1]}px)`)) { M.hl.style.width = `${r.sel[2] + 2}px`; M.hl.style.height = `${r.sel[3]}px`; M.hl.style.opacity = "0.45"; }
+
+  // the card: the agent asks, you answer on the page
+  if (!M.cardH) M.cardH = 236;
+  const cx = dx - 282, cy = dy - 16 - M.cardH;
+  const ca = P(t, 9.46, 9.78, E.back), co = P(t, 10.36, 10.56, E.in);
+  if (show(M.card, clamp(P(t, 9.46, 9.6)) * (1 - co), `translate(${cx}px,${cy}px) scale(${(0.88 + 0.12 * ca) * (1 - 0.05 * co)})`)) {
+    const s = typedAt(M_REPLY, t);
+    if (M.cardTxt.textContent !== s) M.cardTxt.textContent = s;
+    M.cardPh.style.display = s ? "none" : "";
+    M.cardCaret.style.opacity = t > 9.72 && caretOn(t, M_REPLY) ? "1" : "0";
+  }
+  // the toast
+  const ta = P(t, 11.36, 11.7, E.back);
+  show(M.toast, clamp(P(t, 11.36, 11.5)) * (1 - P(t, 12.5, 12.7)), `translate(${640 - M.toastW / 2}px,${716 + (1 - ta) * 34}px)`);
+
+  // back from the references: a new pin, and a reference from the bank laid on it
+  const p2x = r.order[0] - 6, p2y = r.order[1] + r.order[3] + 12;
+  setPop(M.pop2, t, p2x, p2y, 22.0, 23.22, M_TYPE2);
+  const att = P(t, 22.95, 23.2, E.out);
+  M.pop2Ring.style.opacity = P(t, 22.92, 23.02).toFixed(3);
+  M.pop2Attach.style.height = `${att * 34}px`;
+  M.pop2Thumb.style.transform = `scale(${1 + 0.18 * bump(t, 22.92, 0.3)})`;
+
+  // the cursor: the reply field and the reference thumbnail are found where they are drawn
+  const thumbR = M.pop2ThumbR;
+  const pts = curL1.map((p) => [...p]);
+  pts[10][1] = cx + M.cardReply[0] + 120; pts[10][2] = cy + M.cardReply[1] + 22;
+  pts[11][1] = pts[10][1]; pts[11][2] = pts[10][2];
+  pts[17][1] = p2x + thumbR[0] + 30; pts[17][2] = p2y + thumbR[1] + 22;
+  pts[18][1] = pts[17][1]; pts[18][2] = pts[17][2];
+  const curOp = env(t, 3.62, 12.3, 0.2, 0.3) + env(t, 21.2, 23.35, 0.2, 0.2);
+  setCursor(M.cursor, t, pts, curL1Clicks, curOp);
+
+  // Claude Code
+  const ta2 = P(t, 8.12, 8.66, E.out5);
+  if (show(M.term, clamp(P(t, 8.12, 8.3)) * (1 - P(t, 12.4, 12.7)), `translate(${790 + (1 - ta2) * 240}px,${100 + (1 - ta2) * 18}px) scale(${0.95 + 0.05 * ta2})`)) {
+    for (const [tt, el] of M.termLines) {
+      const p = P(t, tt, tt + 0.16, E.out);
+      el.style.opacity = p.toFixed(3);
+      el.style.transform = `translateX(${(1 - p) * -10}px)`;
+    }
+    const waiting = t >= 9.4 && t < 10.32, working = (t >= 8.9 && t < 9.4) || (t >= 10.32 && t < 11.2), done = t >= 11.2;
+    const spin = "·✢✳✶✻✽"[Math.floor(t * 9) % 6];
+    const status = waiting ? `<span class="t-or">◆ Venter på svar i nettleseren …</span>`
+      : working ? `<span class="t-claude">${spin}</span> <span class="t-dim">Jobber … (${t < 9.4 ? "leser ProductCard.tsx" : "endrer ProductCard.tsx"})</span>`
+      : done ? `<span class="t-lime">✓</span> <span class="t-dim">Ferdig. Pin #1 er fikset.</span>` : "";
+    if (M.termStatus.innerHTML !== status) M.termStatus.innerHTML = status;
+  }
+}
+
+// =====================================================================================================
+// Layer 4 (12.4–16.4 s): four gestures at once, then Pek-modus grows into the next scene.
+// =====================================================================================================
+const L4 = { layer: document.getElementById("L4") };
+const TILE_POS = [[72, 48], [976, 48], [72, 556], [976, 556]];
+function makeTile(i, label) {
+  const tile = mk("tile", L4.layer);
+  const cam = mk("cam", tile);
+  const v = makeView(cam, ["kaffe"]);
+  v.pg.kaffe.classList.add("fixed");
+  const lab = mk("tlabel", tile, label);
+  return { tile, cam, lab, keys: [...lab.querySelectorAll(".k")], ...v };
+}
+const T = [
+  makeTile(0, '<span class="k">⌥</span><span class="plus">+</span> dra: <em>et område</em>'),
+  makeTile(1, '<span class="k">⌥</span><span class="plus">+</span> dobbeltklikk: <em>endre tekst</em>'),
+  makeTile(2, 'Marker ord, så <span class="k">⌥</span><span class="plus">+</span> klikk'),
+  makeTile(3, '<span class="k">⌥</span><span class="k">⇧</span><span class="k">P</span> Pek-modus <span class="plus">og</span> <em>pin-listen</em>'),
+];
+for (const v of T) {
+  v.r = { hero: v.rect(v.k("hero")), h1: v.rect(v.k("h1")), h1w: v.rect(v.k("h1w")), cta: v.rect(v.k("cta")), b2: v.rect(v.k("b2")), sel: v.rect(v.k("sel")), cards: v.rect(v.k("cards")) };
+  v.cursor = makeCursor(v.ov);
+}
+// tile 1: an area
+const A = T[0];
+A.area = mk("area", A.ov); A.alabel = mk("slabel", A.ov); A.dot = makeDot(A.ov, 2);
+A.pop = makePop(A.ov, "Område 760×176 · ProductList");
+const A_TYPE = typer("Mer luft her", 13.92, 0.036, 0.3);
+// tile 2: edit a text
+const B = T[1];
+B.edit = mk("edit", B.ov); B.label = mk("slabel", B.ov); B.dot = makeDot(B.ov, 3);
+B.h1w = B.k("h1w"); B.caret = B.k("h1caret");
+const B_TYPE = typer("Nybrent", 13.78, 0.045, 0.3);
+// tile 3: selected words
+const C = T[2];
+C.hl = mk("hl native", C.ov); C.dot = makeDot(C.ov, 4);
+C.pop = makePop(C.ov, "«rødt eple» · ProductCard");
+const C_TYPE = typer("bytt til «grønt eple»", 14.06, 0.028, 0.3);
+// tile 4: Pek-modus and the pin list
+const D = T[3];
+function makePekModeOverlay(v, withList) {
+  const o = { frame: mk("frame", v.ov), rail: makeRail(v.ov), dots: [makeDot(v.ov, 2), makeDot(v.ov, 3), makeDot(v.ov, 4)], hl: mk("hl", v.ov) };
+  v.ov.insertBefore(o.hl, v.ov.firstChild);
+  if (withList) {
+    o.list = mk("plist", v.ov, `<div class="plist__head">Pins<span class="x">×</span></div>
+      <div class="plist__chips"><span class="fchip on">Aktive<small class="n">0</small></span><span class="fchip">Venter på deg<small>0</small></span><span class="fchip">Fikset<small>1</small></span></div>
+      <div class="plist__sec">DENNE SIDEN</div><div class="plist__body"><div class="plist__empty">Ingen aktive pins her ennå.</div></div>`);
+    o.listN = o.list.querySelector(".n");
+    o.listEmpty = o.list.querySelector(".plist__empty");
+    const body = o.list.querySelector(".plist__body");
+    o.rows = [
+      ["#2", "Mer luft her", "Område · ProductList"],
+      ["#3", "Nybrent kaffe, levert på døra", "Hero · Hero.tsx:5"],
+      ["#4", "tekst: rødt eple", "«rødt eple» i ProductCard"],
+    ].map(([n, title, meta]) => mk("prow2", body, `<span class="n">${n}</span><div class="t">${title}</div><div class="m">${meta}<span class="schip open"><i></i>ÅPEN</span></div>`));
+  }
+  return o;
+}
+D.pm = makePekModeOverlay(D, true);
+const PIN_T = [14.45, 14.75, 15.05]; // #2, #3, #4 are saved (one per tile)
+function pekModeState(v, o, t, frameOn, listT) {
+  const r = v.r;
+  show(o.frame, frameOn, `scale(${1 + 0.015 * (1 - frameOn)})`);
+  show(o.rail.r, 1, `translate(${RAIL_X}px,${RAIL_Y}px)`);
+  o.rail.mode.style.opacity = frameOn.toFixed(3);
+  o.rail.listOn.style.opacity = P(t, listT, listT + 0.15).toFixed(3);
+  o.rail.libOn.style.opacity = "0";
+  const n = countAt(t, PIN_T);
+  setBadge(o.rail.lb, t, n, lastAt(t, PIN_T));
+  setBadge(o.rail.fb, t, 1, -9);
+  const pos = [[1012, 472], [r.h1[0] + r.h1[2] + 6, r.h1[1] + 6], [r.sel[0] + r.sel[2] + 4, r.sel[1] + 2]];
+  o.dots.forEach((d, i) => setDot(d, t, pos[i][0], pos[i][1], [[PIN_T[i], "open"]], PIN_T[i]));
+  if (show(o.hl, P(t, PIN_T[2], PIN_T[2] + 0.2) * 0.45, `translate(${r.sel[0] - 1}px,${r.sel[1]}px)`)) { o.hl.style.width = `${r.sel[2] + 2}px`; o.hl.style.height = `${r.sel[3]}px`; }
+  if (o.list) {
+    const la = P(t, listT, listT + 0.32, E.back);
+    if (show(o.list, clamp(P(t, listT, listT + 0.12)), `translate(${RAIL_X - 352}px,${150}px) scale(${0.9 + 0.1 * la})`)) {
+      if (o.listN.textContent !== String(n)) o.listN.textContent = String(n);
+      show(o.listEmpty, 1 - P(t, PIN_T[0], PIN_T[0] + 0.15));
+      // newest first: a new row slides in at the top and pushes the others down
+      o.rows.forEach((row, i) => {
+        const a = P(t, PIN_T[i], PIN_T[i] + 0.35, E.out5);
+        let y = 0;
+        for (let j = i + 1; j < 3; j++) y += 66 * P(t, PIN_T[j], PIN_T[j] + 0.35, E.out5);
+        show(row, a, `translate(${(1 - a) * 30}px,${y}px)`);
+        row.style.background = `rgb(217 255 99 / ${0.35 * bump(t, PIN_T[i], 0.8)})`;
+      });
+    }
+  }
+}
+[[13.12, "click", 0.5], [13.33, "click", 0.4], [13.45, "click", 0.4], [13.86, "click", 0.4], [12.98, "key", 0.7], [13.58, "click", 0.4], [14.04, "click", 0.3],
+ [14.45, "pop", 0.6], [14.75, "pop", 0.6], [15.05, "pop", 0.6], [15.5, "whoosh", 0.8], [12.5, "tile", 0.5], [12.6, "tile", 0.5], [12.7, "tile", 0.5], [12.8, "tile", 0.5]]
+  .forEach(([tt, ty, g]) => sfx(tt, ty, g));
+
+function tileCam(v, cx, cy, z, w = 872, h = 476) {
+  v.cam.style.transform = `translate(${w / 2 - cx * z}px,${h / 2 - cy * z}px) scale(${z})`;
+}
+// where tile 4 ends: exactly the page area of the window in layer 5 at its first camera
+const L5_START = [640, 422, 1.08];
+const L5_VIEW = [W / 2 - 640 * 1.08, H / 2 + (44 - 422) * 1.08, 1280 * 1.08, 800 * 1.08];
+
+function layer4(t) {
+  if (!show(L4.layer, t >= 12.4 && t < 16.5 ? 1 : 0)) return;
+  // tiles come in one by one; at the end the others step back and Pek-modus fills the screen
+  const ex = P(t, 15.5, 16.28, E.io5);
+  T.forEach((v, i) => {
+    const a = P(t, 12.5 + i * 0.09, 13.02 + i * 0.09, E.out5);
+    const [x, y] = TILE_POS[i];
+    const dir = [[-1, -1], [1, -1], [-1, 1], [1, 1]][i];
+    if (i === 3) {
+      const rx = mix(x, L5_VIEW[0], ex), ry = mix(y, L5_VIEW[1], ex), rw = mix(872, L5_VIEW[2], ex), rh = mix(476, L5_VIEW[3], ex);
+      show(v.tile, i === 0 ? 1 : a, `translate(${rx + (1 - a) * dir[0] * 60}px,${ry + (1 - a) * dir[1] * 40}px) scale(${0.92 + 0.08 * a})`);
+      v.tile.style.width = `${rw}px`; v.tile.style.height = `${rh}px`;
+      v.tile.style.borderRadius = `${mix(16, 6, ex)}px`;
+      v.tile.style.zIndex = "5";
+    } else {
+      const o = P(t, 15.45, 15.85, E.in);
+      const a0 = i === 0 ? 1 : a;
+      show(v.tile, (i === 0 ? clamp(P(t, 12.7, 12.8)) : a) * (1 - o), `translate(${x + (1 - a0) * dir[0] * 60}px,${y + (1 - a0) * dir[1] * 40}px) scale(${(0.92 + 0.08 * a0) * (1 - 0.06 * o)})`);
+    }
+    show(v.lab, P(t, 12.7 + i * 0.09, 13.0 + i * 0.09) * (1 - P(t, 15.35, 15.6)));
+  });
+
+  // 1 · an area: ⌥ + drag over the three cards
+  {
+    const settle = P(t, 12.95, 13.45, E.io);
+    const zA = Math.exp(mix(Math.log(1.25 * 0.4542), Math.log(mix(0.84, 0.88, P(t, 12.4, 15.5))), settle));
+    tileCam(A, mix(705, 640, settle), mix(456, 470, settle), zA);
+    setKeys(A.keys[0], t, [[13.0, 14.08]]);
+    const start = [258, 470], end = [1018, 646];
+    const pts = [[12.6, 330, 700], [13.05, start[0], start[1]], [13.12, start[0], start[1]], [13.8, end[0], end[1], E.io, true], [14.6, end[0], end[1]], [15.2, 900, 720]];
+    setCursor(A.cursor, t, pts, [13.12], env(t, 12.6, 16, 0.2, 0.2));
+    const [cx2, cy2] = pathAt(t, pts);
+    const drag = t >= 13.12, done = t >= 13.82;
+    const ax = start[0], ay = start[1], aw = Math.max(0, (done ? end[0] : cx2) - ax), ah = Math.max(0, (done ? end[1] : cy2) - ay);
+    if (show(A.area, drag ? 1 - P(t, 14.45, 14.7) * 0.0 : 0, `translate(${ax}px,${ay}px)`)) { A.area.style.width = `${aw}px`; A.area.style.height = `${ah}px`; }
+    const lbl = done ? "Område 760×176 · ProductList" : `Område ${Math.round(aw)}×${Math.round(ah)}`;
+    if (show(A.alabel, drag && !(t > 13.85 && t < 14.5) ? 1 : 0, `translate(${ax - 2}px,${ay - 31}px)`)) { if (A.alabel.textContent !== lbl) A.alabel.textContent = lbl; }
+    setPop(A.pop, t, ax, 282, 13.86, 14.45, A_TYPE);
+    setDot(A.dot, t, 1012, 472, [[14.45, "open"]], 14.45);
+  }
+  // 2 · ⌥ + double click on the heading, write a new word
+  {
+    tileCam(B, 640, 262, mix(0.86, 0.9, P(t, 12.4, 15.5)));
+    setKeys(B.keys[0], t, [[13.28, 13.55]]);
+    const w = B.r.h1w;
+    const pts = [[12.6, 760, 420], [13.25, w[0] + 70, w[1] + 22], [14.4, w[0] + 70, w[1] + 22], [15.0, 520, 400]];
+    setCursor(B.cursor, t, pts, [13.33, 13.45], env(t, 12.6, 16, 0.2, 0.2));
+    const editing = env(t, 13.5, 14.78, 0.14, 0.2);
+    const h1 = B.r.h1;
+    if (show(B.edit, editing, `translate(${h1[0] - 10}px,${h1[1] - 8}px)`)) { B.edit.style.width = `${B.h1w.parentElement.offsetWidth + 20}px`; B.edit.style.height = `${h1[3] + 16}px`; }
+    const typed = typedAt(B_TYPE, t);
+    const word = t < B_TYPE.times[0] ? "Ferskbrent" : typed;
+    if (B.h1w.textContent !== word) B.h1w.textContent = word;
+    B.h1w.classList.toggle("sel", t >= 13.58 && t < B_TYPE.times[0]);
+    B.caret.style.opacity = t >= 13.5 && t < 14.75 && caretOn(t, B_TYPE) ? "1" : "0";
+    const saved = t >= 14.75;
+    const lbl = saved ? "pin #3 · components/Hero.tsx:5" : "Endre tekst · Hero › h1";
+    if (show(B.label, Math.max(editing, saved ? 1 : 0) * (1 - P(t, 15.3, 15.5)), `translate(${h1[0] - 11}px,${h1[1] - 40}px)`)) { if (B.label.textContent !== lbl) B.label.textContent = lbl; }
+    setDot(B.dot, t, h1[0] + B.h1w.parentElement.offsetWidth + 8, h1[1] + 6, [[14.75, "open"]], 14.75);
+  }
+  // 3 · select two words, then ⌥ + click in the selection
+  {
+    tileCam(C, 655, 585, mix(1.46, 1.52, P(t, 12.4, 15.5)));
+    setKeys(C.keys[0], t, [[13.82, 13.98]]);
+    const s = C.r.sel;
+    const pts = [[12.6, 720, 690], [13.12, s[0] - 1, s[1] + 12], [13.16, s[0] - 1, s[1] + 12], [13.66, s[0] + s[2] + 1, s[1] + 12, E.io, true], [13.74, s[0] + s[2] - 20, s[1] + 12], [14.7, s[0] + s[2] - 20, s[1] + 12], [15.2, 760, 690]];
+    setCursor(C.cursor, t, pts, [13.16, 13.86], env(t, 12.6, 16, 0.2, 0.2));
+    const [cx2] = pathAt(t, pts);
+    const wsel = t < 13.68 ? clamp(cx2 - s[0], 0, s[2]) : s[2];
+    const lime = t >= 13.86;
+    C.hl.classList.toggle("native", !lime);
+    if (show(C.hl, t >= 13.16 ? (lime ? mix(1, 0.6, P(t, 15.05, 15.3)) : 1) : 0, `translate(${s[0] - 1}px,${s[1]}px)`)) { C.hl.style.width = `${wsel + 2}px`; C.hl.style.height = `${s[3]}px`; }
+    setPop(C.pop, t, s[0] - 8, s[1] + s[3] + 12, 13.9, 15.05, C_TYPE);
+    setDot(C.dot, t, s[0] + s[2] + 4, s[1] + 2, [[15.05, "open"]], 15.05);
+  }
+  // 4 · ⌥⇧P: Pek-modus, the rail and the pin list filling up as the other tiles save
+  {
+    const z0 = 476 / 800 * 0.995;
+    const zEnd = 1.08;
+    const z = mix(mix(z0, z0 * 1.02, P(t, 12.4, 15.5)), zEnd, ex);
+    tileCam(D, 640, 400, z, mix(872, L5_VIEW[2], ex), mix(476, L5_VIEW[3], ex));
+    D.keys.forEach((k) => setKeys(k, t, [[12.98, 13.14]]));
+    pekModeState(D, D.pm, t, P(t, 13.0, 13.3, E.out), 13.62);
+    const pts = [[12.6, 900, 620], [13.5, RAIL_X + 22, RAIL_Y + 58], [16.5, RAIL_X + 22, RAIL_Y + 58]];
+    setCursor(D.cursor, t, pts, [13.58], env(t, 12.6, 16.6, 0.2, 0.01));
+  }
+}
+
+// =====================================================================================================
+// Layer 5 (16.3–21.6 s): someone else's site. Capture a reference, with motion, into the bank.
+// =====================================================================================================
+const L5 = { layer: document.getElementById("L5"), world: document.getElementById("world5") };
+const R = makeWin(L5.world, "localhost:3000", ["kaffe", "kvist"]);
+R.pg.kaffe.classList.add("fixed");
+R.r = { hero: R.rect(R.k("hero")), h1: R.rect(R.k("h1")), h1w: R.rect(R.k("h1w")), cta: R.rect(R.k("cta")), b2: R.rect(R.k("b2")), sel: R.rect(R.k("sel")), cards: R.rect(R.k("cards")) };
+R.kcta = R.k("cta", "kvist");
+R.karrow = R.k("arrow", "kvist");
+R.kr = R.rect(R.kcta);
+R.pm = makePekModeOverlay(R, true);
+R.blueFrame = mk("frame blue", R.ov);
+R.blueMode = makeRail(R.ov, "blue");
+R.blueMode.list.style.display = "none";
+R.blueMode.fix.style.display = "none";
+R.sight = makeSight(R.ov, true);
+R.cpop = mk("cpop", R.ov, `<div class="cpop__head"><span class="refchip">REFERANSE</span>button.cta</div>
+  <div class="cpop__field"><span class="txt"></span><i class="caret"></i></div>
+  <span class="recbtn"><span class="rd"></span><span class="rl">Ta opp bevegelse</span></span>
+  <div class="cpop__foot"><span class="kbd d">⏎</span>lagre i banken<span class="sp"></span><span class="kbd d">esc</span></div>`);
+R.cpopTxt = R.cpop.querySelector(".txt"); R.cpopCaret = R.cpop.querySelector(".caret");
+R.rec = R.cpop.querySelector(".recbtn"); R.recDot = R.cpop.querySelector(".rd"); R.recLabel = R.cpop.querySelector(".rl");
+R.recR = rectOf(R.rec, R.cpop);
+const FILM_T = [...Array(8)].map((_, i) => 19.02 + i * 0.112);
+const hoverAt = (t) => clamp(P(t, 19.12, 19.42, E.io) - 0.75 * P(t, 19.66, 19.95, E.io));
+R.film = mk("film", R.ov, FILM_T.map((ft, i) => `<div class="ff check">${thumb("cta", 0.36)}<span class="n">${i + 1}</span></div>`).join(""));
+R.filmFrames = [...R.film.children];
+R.filmFrames.forEach((f, i) => { f.innerHTML = `<div class="mini" style="transform:translate(-50%,-50%) scale(0.36)">${MINI.cta(hoverAt(FILM_T[i]))}</div><span class="n">${i + 1}</span>`; });
+const LIB_ITEMS = [
+  ["cta", 0.55, "kvist.example", "liker radiusen", "#knapp"],
+  ["card", 0.45, "foreign.example", "rolig kort", "#kort"],
+  ["type", 0.62, "type.example", "stor og stram", "#typografi"],
+  ["nav", 0.5, "app.example", "pillen i menyen", "#nav"],
+  ["toggle", 0.62, "pris.example", "bryter for årlig", "#pris"],
+  ["av", 0.6, "team.example", "overlappende", "#avatar"],
+];
+R.lib = mk("lib", R.ov, `<div class="lib__head"><span class="g"></span>Bibliotek<span class="x">– ×</span></div>
+  <div class="lib__search">${ICON.search}Søk i notater, beskrivelser, tagger og sider</div>
+  <div class="lib__tags"><span>#knapp</span><span>#kort</span><span>#typografi</span><span>#pris</span></div>
+  <div class="lib__grid"></div><div class="lib__foot">6 referanser · ryddes etter 60 dager uten bruk</div>`);
+R.libGrid = R.lib.querySelector(".lib__grid");
+R.libItems = LIB_ITEMS.map(([kind, sc, site, note, tag], i) => mk("litem", R.libGrid, `<div class="th check">${thumb(kind, sc)}</div><i class="glow"></i>
+  <div class="mt">${site} · ${i === 0 ? "nå" : `${i + 1} d`}</div><div class="nt">${note}</div><div class="tg">${tag}</div>`));
+const slot = (i) => [16 + (i % 2) * 170, Math.floor(i / 2) * 148];
+R.fly = mk("flyref check", R.ov, thumb("cta", 0.6));
+R.cursor = makeCursor(R.ov);
+const R_TYPE = typer("liker radiusen #knapp", 17.86, 0.031);
+const LIB_X = 892, LIB_Y = 92;
+[[16.98, "key"], [17.5, "click"], [17.33, "snap", 0.35], [18.9, "click"], [18.95, "rec", 0.7], [20.06, "key"], [20.1, "whoosh", 0.6], [20.66, "drop"], [21.02, "whoosh", 1],
+ ...FILM_T.map((ft) => [ft, "shutter", 0.45])].forEach(([tt, ty, g]) => sfx(tt, ty, g ?? 1));
+
+const camL5 = camera([
+  [16.2, L5_START], [17.0, L5_START], [17.7, [705, 540, 1.6]], [19.9, [712, 548, 1.63]], [20.45, [790, 452, 1.3]], [21.1, [795, 452, 1.3]],
+]);
+const curL5 = [
+  [16.2, RAIL_X + 22, RAIL_Y + 58], [16.95, RAIL_X + 22, RAIL_Y + 58], [17.38, 0, 0], [17.5, 0, 0], [18.55, 0, 0], [18.86, 0, 0], [19.0, 0, 0],
+  [19.36, 0, 0], [19.62, 0, 0], [19.86, 0, 0], [20.6, 0, 0],
+];
+
+function layer5(t) {
+  if (!show(L5.layer, t >= 16.08 && t < 21.7 ? 1 : 0)) return;
+  const sw = P(t, 21.05, 21.62, E.io5);
+  show(L5.layer, clamp(P(t, 16.1, 16.3)), `translateX(${-sw * 1920}px)`);
+  const cam = camL5(t);
+  L5.world.style.transform = camCss(cam);
+
+  // the navigation: localhost in Pek-modus → kvist.example
+  const nav = P(t, 16.62, 16.95, E.io);
+  const u = t < 16.62 ? "localhost:3000" : "kvist.example";
+  if (R.urlText.textContent !== u) R.urlText.textContent = u;
+  R.load.style.transform = `scaleX(${P(t, 16.62, 16.98, E.out)})`;
+  R.load.style.opacity = String(1 - P(t, 17.0, 17.15));
+  show(R.pg.kaffe, 1 - nav);
+  show(R.pg.kvist, nav, `translateY(${(1 - nav) * 14}px)`);
+  const lime = 1 - P(t, 16.62, 16.8);
+  pekModeState(R, R.pm, Math.min(t, 15.6), 1, 13.62);
+  show(R.pm.frame, lime); show(R.pm.rail.r, lime, `translate(${RAIL_X}px,${RAIL_Y}px)`); show(R.pm.list, lime, `translate(${RAIL_X - 352}px,150px)`);
+  R.pm.dots.forEach((d) => { if (lime < 1) show(d, lime * 1); });
+  show(R.pm.hl, 0.45 * lime);
+
+  // ⌥⇧P again on the new site: the blue frame
+  const blue = P(t, 17.0, 17.28, E.out);
+  show(R.blueFrame, blue * (1 - P(t, 21.0, 21.1) * 0), `scale(${1 + 0.015 * (1 - blue)})`);
+  show(R.blueMode.r, blue, `translate(${RAIL_X}px,${RAIL_Y}px)`);
+  R.blueMode.mode.style.opacity = "1"; R.blueMode.listOn.style.opacity = "0"; R.blueMode.libOn.style.opacity = P(t, 19.98, 20.1).toFixed(3);
+
+
+  // hover on the button (also while recording)
+  const h = hoverAt(t);
+  R.kcta.style.transform = `translateY(${-3 * h}px)`;
+  R.kcta.style.boxShadow = `0 ${12 + 10 * h}px ${30 + 20 * h}px -10px rgb(124 92 255 / ${0.65 + 0.3 * h}), inset 0 1px 0 rgb(255 255 255 / 0.25)`;
+  R.karrow.style.transform = `translateX(${5 * h}px)`;
+  const kr = R.kr;
+  setSight(R.sight, pad([kr[0], kr[1] - 3 * h, kr[2], kr[3]], 3), env(t, 17.3, 20.15, 0.15, 0.2), "button.cta", 17.5, t);
+
+  // the capture popover, the recording and the filmstrip
+  const px = kr[0] - 6, py = kr[1] + kr[3] + 14;
+  const ca = P(t, 17.55, 17.88, E.back), co = P(t, 20.06, 20.26, E.in);
+  if (show(R.cpop, clamp(P(t, 17.55, 17.68)) * (1 - co), `translate(${px}px,${py}px) scale(${(0.9 + 0.1 * ca) * (1 - 0.3 * co)})`)) {
+    const s = typedAt(R_TYPE, t);
+    const html = esc(s).replace(/(#\S*)/g, '<span class="tag">$1</span>');
+    if (R.cpopTxt.innerHTML !== html) R.cpopTxt.innerHTML = html;
+    R.cpopCaret.style.opacity = caretOn(t, R_TYPE) && t < 18.9 ? "1" : "0";
+    const recording = t >= 18.92 && t < 19.95;
+    const lbl = recording ? `Tar opp … ${Math.min(8, countAt(t, FILM_T))}/8` : t >= 19.95 ? "Bevegelse lagt ved · 8 bilder" : "Ta opp bevegelse";
+    if (R.recLabel.textContent !== lbl) R.recLabel.textContent = lbl;
+    R.recDot.style.transform = `scale(${recording ? 1 + 0.25 * Math.sin(t * 14) : 1})`;
+    R.rec.style.borderColor = recording ? "rgb(255 93 115 / 0.7)" : "";
+  }
+  const fa = P(t, 18.98, 19.2, E.out5);
+  if (show(R.film, fa * (1 - co), `translate(${px}px,${py + 212 + (1 - fa) * 10}px) scale(${1 - 0.3 * co})`)) {
+    R.filmFrames.forEach((f, i) => { const p = P(t, FILM_T[i], FILM_T[i] + 0.12, E.out); f.style.opacity = (0.15 + 0.85 * p).toFixed(3); f.style.transform = `scale(${0.85 + 0.15 * p})`; });
+  }
+
+  // the bank: slides in, the others make room, the new reference flies into the first place
+  const la = P(t, 19.98, 20.38, E.out5);
+  if (show(R.lib, la, `translate(${LIB_X + (1 - la) * 60}px,${LIB_Y}px)`)) {
+    R.libItems.forEach((it, i) => {
+      if (i === 0) { show(it, P(t, 20.62, 20.66), `translate(${slot(0)[0]}px,${slot(0)[1]}px)`); it.querySelector(".glow").style.opacity = (1 - P(t, 20.7, 21.3)).toFixed(3); return; }
+      const m = P(t, 20.3, 20.6, E.io);
+      const a = slot(i - 1), b = slot(i);
+      show(it, i === 5 ? m : 1, `translate(${mix(a[0], b[0], m)}px,${mix(a[1], b[1], m)}px)`);
+    });
+  }
+  const fl = P(t, 20.12, 20.66, E.io5);
+  if (show(R.fly, t >= 20.1 && t < 20.66 ? 1 : 0)) {
+    const s0 = [px + 86, py + 20, 158, 104], s1 = [LIB_X + slot(0)[0], LIB_Y + 150 + slot(0)[1], 158, 86];
+    const x = mix(s0[0], s1[0], fl), y = mix(s0[1], s1[1], fl) - Math.sin(Math.PI * fl) * 90;
+    R.fly.style.transform = `translate(${x}px,${y}px) rotate(${Math.sin(Math.PI * fl) * -6}deg) scale(${1 + 0.12 * Math.sin(Math.PI * fl)})`;
+  }
+
+  // the cursor
+  const pts = curL5.map((p) => [...p]);
+  const cta = [kr[0] + kr[2] * 0.42, kr[1] + kr[3] * 0.55];
+  pts[2][1] = cta[0]; pts[2][2] = cta[1]; pts[3][1] = cta[0]; pts[3][2] = cta[1]; pts[4][1] = cta[0]; pts[4][2] = cta[1];
+  const rec = [px + R.recR[0] + 40, py + R.recR[1] + 16];
+  pts[5][1] = rec[0]; pts[5][2] = rec[1]; pts[6][1] = rec[0]; pts[6][2] = rec[1];
+  pts[7][1] = kr[0] + 40; pts[7][2] = kr[1] + 30; pts[8][1] = kr[0] + kr[2] - 30; pts[8][2] = kr[1] + 22; pts[9][1] = kr[0] + 70; pts[9][2] = kr[1] + 34;
+  pts[10][1] = kr[0] + 140; pts[10][2] = kr[1] + 120;
+  setCursor(R.cursor, t, pts, [17.5, 18.9], env(t, 16.1, 21.6, 0.01, 0.2));
+}
+
+// =====================================================================================================
+// Scene 6 (23.5–30 s): it stays on your machine; the lockup.
+// =====================================================================================================
+const S6 = document.getElementById("s6");
+S6.innerHTML = `
+  <div class="o-h" id="o-h">${"Alt blir på maskinen din.".split(" ").map((w) => `<span class="w${w === "maskinen" ? " lime" : ""}">${w}</span>`).join(" ")}</div>
+  <div class="o-sub" id="o-sub">Ingen sky. Ingen telemetri. Bare <b>127.0.0.1</b>.</div>
+  <div id="nodes"></div>
+  <div class="lock" id="lock">
+    <div class="lk-row" id="lk-row"><div class="lk-icon" id="lk-icon">${SIGHT_SVG("lk")}<div class="shine-sweep"><i id="lk-shine"></i></div></div><div class="lk-word" id="lk-word"><span>P</span><span>E</span><span>K</span></div></div>
+    <div class="lk-tag" id="lk-tag">${"Vis agenten din hva du mener.".split(" ").map((w) => `<span class="w${w === "mener." ? " lime" : ""}">${w}</span>`).join(" ")}</div>
+    <div class="lk-url" id="lk-url">github.com/egeiran/pek</div>
+    <div class="lk-meta" id="lk-meta"><span>Chrome</span><span>Claude Code</span><span>React</span><span>Lokalt</span></div>
+  </div>`;
+const NODES = [
+  ["Chrome", "extension", '<svg viewBox="0 0 30 30"><rect x="3" y="5" width="24" height="20" rx="3"/><path d="M3 11h24"/><circle cx="7" cy="8" r=".6"/><circle cx="10" cy="8" r=".6"/></svg>', false],
+  ["pek", "127.0.0.1:4747", "", true],
+  [".pek/", "pins som filer", '<svg viewBox="0 0 30 30"><path d="M4 8a2 2 0 0 1 2-2h6l3 3h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>', false],
+  ["Claude Code", "MCP + hook", '<svg viewBox="0 0 30 30"><rect x="3" y="5" width="24" height="20" rx="3"/><path d="M8 12l4 3-4 3M14 19h7"/></svg>', false],
+];
+const NODE_X = [330, 750, 1170, 1590];
+const nodesEl = document.getElementById("nodes");
+const nodeEls = NODES.map(([b, s, ic, lime], i) => {
+  const n = mk("node", nodesEl, `<span class="ic${lime ? " limebg" : ""}">${lime ? `<svg viewBox="0 0 128 128" style="width:40px;height:40px"><circle cx="64" cy="64" r="25" fill="none" stroke="#0c0e11" stroke-width="11"/><circle cx="64" cy="64" r="8" fill="#0c0e11"/><path d="M64 14 V31 M64 97 V114 M14 64 H31 M97 64 H114" stroke="#0c0e11" stroke-width="11" stroke-linecap="round"/></svg>` : ic}</span><span><b>${b}</b><small>${s}</small></span>`);
+  n.style.left = `${NODE_X[i]}px`;
+  return n;
+});
+const wires = [0, 1, 2].map((i) => { const w = mk("wire", nodesEl); w.style.left = `${NODE_X[i] + 145}px`; w.style.width = `${NODE_X[i + 1] - NODE_X[i] - 290}px`; return w; });
+const pulses = [...Array(6)].map(() => mk("opulse", nodesEl));
+nodeEls.forEach((n) => nodesEl.appendChild(n));
+const OH = { h: document.getElementById("o-h"), sub: document.getElementById("o-sub"), words: [...document.querySelectorAll("#o-h .w")] };
+const LK = { lock: document.getElementById("lock"), row: document.getElementById("lk-row"), icon: document.getElementById("lk-icon"), word: document.getElementById("lk-word"),
+  letters: [...document.querySelectorAll("#lk-word span")], tag: [...document.querySelectorAll("#lk-tag .w")], url: document.getElementById("lk-url"), meta: [...document.querySelectorAll("#lk-meta span")],
+  sq: document.getElementById("lk-sq"), ring: document.getElementById("lk-ring"), dot: document.getElementById("lk-dot"), ticks: document.getElementById("lk-ticks"), shine: document.getElementById("lk-shine") };
+LK.rowW = LK.row.offsetWidth;
+[[23.95, "pop", 0.5], [24.1, "pop", 0.5], [24.25, "pop", 0.5], [24.4, "pop", 0.5], [26.05, "impact", 1], [26.4, "lock", 0.7], [27.0, "chime", 0.8]].forEach(([tt, ty, g]) => sfx(tt, ty, g));
+sfx(23.3, "whoosh", 0.7);
+
+function scene6(t) {
+  if (!show(S6, t >= 23.5 ? 1 : 0)) return;
+  const out1 = P(t, 25.75, 26.1, E.in);
+  OH.words.forEach((w, i) => {
+    const p = P(t, 23.62 + i * 0.07, 24.08 + i * 0.07, E.out5);
+    w.style.opacity = p.toFixed(3);
+    w.style.transform = `translateY(${(1 - p) * 50}px)`;
+    w.style.filter = p < 1 ? `blur(${(1 - p) * 12}px)` : "";
+  });
+  show(OH.h, 1 - out1, `translateY(${-out1 * 30}px)`);
+  const sp = P(t, 24.0, 24.4, E.out);
+  show(OH.sub, sp * (1 - out1), `translateY(${(1 - sp) * 16 - out1 * 30}px)`);
+  nodeEls.forEach((n, i) => {
+    const p = P(t, 23.95 + i * 0.15, 24.35 + i * 0.15, E.back);
+    show(n, clamp(P(t, 23.95 + i * 0.15, 24.1 + i * 0.15)) * (1 - out1), `scale(${(0.7 + 0.3 * p) * (1 - 0.1 * out1)})`);
+  });
+  wires.forEach((w, i) => show(w, 1 - out1, `scaleX(${P(t, 24.3 + i * 0.15, 24.6 + i * 0.15, E.io)})`));
+  pulses.forEach((p, i) => {
+    const t0 = 24.55 + i * 0.22, u = (t - t0) / 1.2;
+    if (u < 0 || u > 1) return show(p, 0);
+    const x = mix(NODE_X[0] + 145, NODE_X[3] - 145, E.io(u));
+    show(p, Math.min(1, u * 6, (1 - u) * 6) * (1 - out1), `translateX(${x}px)`);
+    p.style.left = "0";
+  });
+
+  // the lockup: the sight draws itself, the word slides out from behind it
+  const a = P(t, 26.0, 26.45, E.back);
+  const slide = P(t, 26.5, 27.05, E.io5);
+  const wordW = LK.rowW - 170;
+  const rowX = mix(-85, -LK.rowW / 2, slide);
+  show(LK.lock, t >= 25.95 ? 1 : 0);
+  LK.row.style.transform = `translateX(${rowX}px)`;
+  LK.icon.style.transform = `scale(${0.3 + 0.7 * a}) rotate(${(1 - a) * -60}deg)`;
+  LK.icon.style.opacity = P(t, 26.0, 26.12).toFixed(3);
+  LK.ring.setAttribute("stroke-dashoffset", (157.1 * (1 - P(t, 26.15, 26.55, E.io))).toFixed(2));
+  LK.dot.setAttribute("r", (7.5 * P(t, 26.4, 26.6, E.back)).toFixed(2));
+  LK.ticks.style.opacity = P(t, 26.3, 26.5).toFixed(3);
+  LK.word.style.clipPath = `inset(0 ${(1 - slide) * 100}% 0 0)`;
+  LK.letters.forEach((l, i) => { const p = P(t, 26.55 + i * 0.07, 27.0 + i * 0.07, E.out5); l.style.transform = `translateX(${(1 - p) * -60}px)`; l.style.opacity = p.toFixed(3); });
+  LK.word.style.width = `${wordW}px`;
+  LK.tag.forEach((w, i) => {
+    const p = P(t, 27.05 + i * 0.06, 27.55 + i * 0.06, E.out5);
+    w.style.opacity = p.toFixed(3);
+    w.style.transform = `translateY(${(1 - p) * 40}px)`;
+    w.style.filter = p < 1 ? `blur(${(1 - p) * 10}px)` : "";
+  });
+  const up = P(t, 27.55, 27.95, E.out);
+  show(LK.url, up, `translateY(${(1 - up) * 14}px)`);
+  LK.meta.forEach((m, i) => { const p = P(t, 27.75 + i * 0.07, 28.1 + i * 0.07, E.out); show(m, p, `translateY(${(1 - p) * 12}px)`); });
+  LK.shine.style.transform = `translateX(${mix(-100, 260, P(t, 28.3, 28.9, E.io))}px) skewX(-20deg)`;
+}
+
+// =====================================================================================================
+// Captions
+// =====================================================================================================
+const CAPS = [
+  { a: 3.55, b: 5.3, keys: [["⌥", [[3.8, 5.3]]]], html: "Hold <em>⌥</em> og sikt" },
+  { a: 5.36, b: 6.86, html: "Klikk. Skriv hva du vil ha." },
+  { a: 6.9, b: 8.05, keys: [["⌘", [[6.95, 7.12]]], ["⏎", [[6.95, 7.12], [7.9, 8.0]]]], html: "Rett til <em>Claude Code</em>" },
+  { a: 8.1, b: 9.32, html: "Agenten får komponent, fil og utsnitt" },
+  { a: 9.38, b: 10.86, html: "Den spør. Du svarer <em>på siden</em>." },
+  { a: 10.9, b: 12.32, html: "Fikset, mens du ser på." },
+  { a: 16.55, b: 18.72, keys: [["⌥", [[16.98, 17.12]]], ["⇧", [[16.98, 17.12]]], ["P", [[16.98, 17.12]]]], html: "Fang det du liker. <em>Overalt.</em>" },
+  { a: 18.76, b: 19.96, html: "Med bevegelse." },
+  { a: 20.0, b: 21.3, html: "Rett i <em>banken</em> din." },
+  { a: 21.4, b: 23.3, keys: [["⌥", [[21.7, 21.98]]]], html: "«Gjør som dette.»" },
+];
+const capsEl = document.getElementById("caps");
+CAPS.forEach((c) => {
+  c.el = mk(`capt${c.keys ? " keys" : ""}`, capsEl, (c.keys || []).map(([k]) => `<span class="k">${k}</span>`).join("") + `<span>${c.html}</span>`);
+  c.keyEls = [...c.el.querySelectorAll(".k")];
+  c.w = c.el.offsetWidth;
+});
+function captions(t) {
+  for (const c of CAPS) {
+    const i = P(t, c.a, c.a + 0.32, E.out5), o = P(t, c.b - 0.22, c.b, E.in2);
+    const op = Math.min(i, 1 - o);
+    if (!show(c.el, op, `translateX(${-c.w / 2}px) translateY(${(1 - i) * 22 + o * 10}px) scale(${0.94 + 0.06 * i})`)) continue;
+    c.el.style.filter = op < 1 ? `blur(${(1 - op) * 8}px)` : "";
+    (c.keys || []).forEach(([, downs], j) => setKeys(c.keyEls[j], t, downs));
+  }
+}
+
+// =====================================================================================================
+// The frame
+// =====================================================================================================
+const BG = { b1: document.querySelector(".b1"), b2: document.querySelector(".b2"), grid: document.querySelector(".dotgrid"), root: document.getElementById("bg"), fade: document.getElementById("fade") };
+function background(t) {
+  show(BG.root, P(t, 0, 0.6, E.out));
+  BG.b1.style.transform = `translate(${Math.sin(t * 0.21) * 90}px,${Math.cos(t * 0.17) * 70}px) scale(${1 + 0.25 * env(t, 25.9, 31, 0.8, 0.1)})`;
+  const refMood = env(t, 16.3, 21.4, 0.6, 0.6);
+  BG.b2.style.transform = `translate(${Math.cos(t * 0.19) * 100}px,${Math.sin(t * 0.23) * 80}px)`;
+  BG.b2.style.opacity = (0.55 + 0.45 * refMood - 0.3 * P(t, 25.8, 26.5)).toFixed(3);
+  BG.grid.style.transform = `translate(${(t * 6) % 36}px,${(t * 3) % 36}px)`;
+  BG.fade.style.opacity = P(t, 29.72, 30.0, E.in2).toFixed(3);
+}
+function render(t) {
+  background(t);
+  scene1(t);
+  layer1(t);
+  layer4(t);
+  layer5(t);
+  scene6(t);
+  captions(t);
+}
+
+window.__DUR = DUR;
+window.__SFX = SFX.sort((a, b) => a.t - b.t);
+window.__seek = (t) => render(t);
+window.__ready = true;
+const where = location.hash.slice(1);
+if (where === "play") {
+  const t0 = performance.now();
+  const loop = () => { render(((performance.now() - t0) / 1000) % DUR); requestAnimationFrame(loop); };
+  loop();
+} else render(Number((where.match(/t=([\d.]+)/) || [])[1] || 0));
+})().catch((e) => { window.__error = String(e && e.stack || e); console.error(e); });
+</script>
+</body>
+</html>

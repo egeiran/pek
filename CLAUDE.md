@@ -11,6 +11,7 @@ packages/daemon      # pek start | pek mcp | pek hook – HTTP API, MCP-shim, ho
 packages/extension   # WXT + React Chrome-extension (overlay i Shadow DOM)
 examples/playground  # Next.js-app å teste mot
 docs/                # statisk landingsside (GitHub Pages fra /docs), ingen bygg, ett lite skript (demo.js)
+promo/               # 30 s promovideo: HTML-animasjon rendret til mp4 (promo/README.md), ikke en del av produktet
 spikes/              # kast-scripts fra M0, ikke importer herfra
 ```
 

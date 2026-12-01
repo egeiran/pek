@@ -7,3 +7,5 @@ coverage/
 .next/
 .wxt/
 .output/
+promo/out/
+__pycache__/

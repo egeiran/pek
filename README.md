@@ -8,7 +8,7 @@ skjermbilde. Agenten får presis kontekst og finner koden selv.
 
 Alt kjører på din maskin. Ingen sky, ingen telemetri, ingen nettverkskall ut av maskinen.
 
-En kort presentasjon med bilder ligger i [`docs/`](docs/index.html) (landingssiden).
+En kort presentasjon med bilder ligger i [`docs/`](docs/index.html) (landingssiden). En 30 sekunders promovideo lages fra [`promo/`](promo/README.md).
 
 ## Hva den gjør
 
