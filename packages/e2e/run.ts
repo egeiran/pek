@@ -1609,7 +1609,9 @@ async function main(): Promise<void> {
     await waitFor("pin saved", () => pinsOnDisk().length === before + 1);
     textPin = pinsOnDisk().at(-1);
     assert(textPin && textPin.target.kind === "text", "a text pin");
-    assertEqual({ exact: textPin.target.exact, prefix: textPin.target.prefix, suffix: textPin.target.suffix }, { exact: "rødt", prefix: "Karamell, ", suffix: " eple" }, "the quote");
+    assertEqual(textPin.target.exact, "rødt", "the words");
+    // The context is read from the page around the card, not just the paragraph (review 1.12).
+    assert(textPin.target.prefix.endsWith("Colombia Huila Karamell, ") && textPin.target.suffix.startsWith(" eple 169 kr Legg i kurv"), `the context: ${JSON.stringify(textPin.target)}`);
     assertEqual(textPin.target.componentChain.at(-1), "ProductCard", "innermost component");
     assert(textPin.lazy.hasScreenshot, "picture");
     const lime = await limePixels(app, readFileSync(join(repo, ".pek", "shots", `${textPin.id}.png`)));

@@ -14,7 +14,11 @@ export interface TextQuote {
 export const QUOTE_CONTEXT = 32;
 
 const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "TEXTAREA", "SELECT", "OPTION"]);
-/** Their edges separate words even without whitespace in the markup: `<p>a</p><p>b</p>` reads «a b». */
+/**
+ * Their edges separate words even without whitespace in the markup: `<p>a</p><p>b</p>` reads «a b». So does
+ * any element the page lays out as a block (a flex or grid item is blockified: a price and a button side by
+ * side), read from its computed display; the tags are for when there is none.
+ */
 const BLOCKS = new Set([
   "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BR", "DD", "DIV", "DL", "DT", "FIELDSET", "FIGCAPTION", "FIGURE",
   "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE",
@@ -40,9 +44,15 @@ const isSpace = (char: string) => /\s/.test(char);
  * checkVisibility(): that is false for `display: contents` too (no box of its own), and its children are shown
  * (Astro islands, Tailwind's `contents`, `<slot>`; review 1.12).
  */
-function notRendered(el: Element): boolean {
+function notRendered(el: Element, display: string | undefined): boolean {
   if ((el as HTMLElement).hidden === true) return true; // Chrome's UA style; asked directly, so it holds everywhere
-  return el.ownerDocument.defaultView?.getComputedStyle(el).display === "none";
+  return display === "none";
+}
+
+/** A box of its own on a line of its own: not inline (text, inline-block) and not `contents` (no box). */
+function blockLike(name: string, display: string | undefined): boolean {
+  if (BLOCKS.has(name)) return true;
+  return !!display && !display.startsWith("inline") && display !== "contents";
 }
 
 /** Rendered but invisible. Inherited, so the text's own parent says it, under `display: contents` too. */
@@ -99,8 +109,9 @@ export function textIndex(root: Node): TextIndex {
     }
     if (current.nodeType !== 1 && current.nodeType !== 11 && current.nodeType !== 9) return;
     const name = (current as Element).tagName;
-    if (name && (SKIP.has(name) || notRendered(current as Element))) return;
-    const block = name ? BLOCKS.has(name) : false;
+    const display = name ? (current as Element).ownerDocument.defaultView?.getComputedStyle(current as Element).display : undefined;
+    if (name && (SKIP.has(name) || notRendered(current as Element, display))) return;
+    const block = name ? blockLike(name, display) : false;
     if (block) pendingBlock = true;
     for (let child = current.firstChild; child; child = child.nextSibling) visit(child);
     if (block) pendingBlock = true;

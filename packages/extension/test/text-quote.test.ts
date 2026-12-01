@@ -30,6 +30,11 @@ describe("textIndex: one whitespace model", () => {
     expect(index.text).toBe("Vi brenner hver tirsdag.");
   });
 
+  it("a flex item is a block (blockified): a price and a button side by side read as two words", () => {
+    expect(textIndex(html('<div><span style="display:block">169 kr</span><button style="display:block">Legg i kurv</button></div>')).text).toBe("169 kr Legg i kurv");
+    expect(textIndex(html('<p>Klikk <button style="display:inline-block">Kjøp</button>!</p>')).text).toBe("Klikk Kjøp!");
+  });
+
   it("keeps text under display: contents (no box of its own, but its children show)", () => {
     expect(textIndex(html('<p>A <span style="display:contents">B tekst</span> C</p>')).text).toBe("A B tekst C");
   });

@@ -562,7 +562,8 @@ holde en tast. Besluttet 1.12 etter spørsmålene i issuen. Spike: `spikes/s11-t
   bare elementet (en pris i et listepunkt eller en hel lenke hadde ellers ingen kontekst), og elementet som rommer hele
   markeringen (selector, `tagName`, komponentkjede). Bare synlig tekst teller: `display: none`, `hidden` og
   `visibility: hidden` er utelatt, så siden ikke kan smugle inn ord du aldri så markert (gjennomgangen 1.12). Går markeringen over flere elementer, er det nærmeste felles
-  forelder; kanten mellom to blokkelementer leses som et mellomrom. Skjermbildet er markeringens boks med marg, og
+  forelder; kanten mellom to blokker leses som et mellomrom (avgjort av beregnet `display`, så en pris og en knapp side
+  om side i en flex-rad blir to ord). Skjermbildet er markeringens boks med marg, og
   merkepennen tegnes inn i bildet av background (overlayet er skjult mens fanen fotograferes).
 - **Visning:** en svak lime merkepenn på ordene (`--highlight` i `lib/ui/tokens.css`) og prikken ved slutten av siste
   linje. Merkepennen tegnes fra tekstnodenes egne rektangler, ikke `Range.getClientRects()`, som også gir boksen til
