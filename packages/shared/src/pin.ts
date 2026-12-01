@@ -356,11 +356,12 @@ export type SendRequest = z.infer<typeof SendRequest>;
  * Med `to: "terminal"` åpnes én ny økt for alle. Alle må være aktive og i samme repo.
  */
 export const SendManyRequest = z.object({
+  // Like id-er telles én gang, før grensen.
   ids: z
     .array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/))
-    .min(1)
-    .max(LIMITS.sendMany)
-    .transform((ids) => [...new Set(ids)]),
+    .max(LIMITS.sendMany * 2)
+    .transform((ids) => [...new Set(ids)])
+    .pipe(z.array(z.string()).min(1).max(LIMITS.sendMany)),
   send: SendRequest,
 });
 export type SendManyRequest = z.infer<typeof SendManyRequest>;

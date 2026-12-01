@@ -377,21 +377,28 @@ export function createPekServer(options: ServerOptions): Server {
         throw new HttpError(409, "not_active", `${inactive.map((pin) => `#${pin.number}`).join(", ")} er ikke aktive; bare åpne pins kan sendes`);
       }
       const numbers = before.map((pin) => `#${pin.number}`).join(" ");
-      if (request.to === "session") {
-        const sent: Pin[] = [];
-        for (const pin of before) sent.push(await store.sendTo(pin.id, request.sessionId));
-        log(`pins ${numbers} sendt til økt ${request.sessionId.slice(0, 8)}`);
-        return send(res, 200, { pins: sent, delivery: { kind: "session", sessionId: request.sessionId } });
-      }
-      if (!launcher) throw new HttpError(503, "no_claude", "fant ikke `claude` på PATH da daemonen startet");
+      if (request.to === "terminal" && !launcher) throw new HttpError(503, "no_claude", "fant ikke `claude` på PATH da daemonen startet");
       // One new session for all of them: its own hook delivers them together on its first prompt.
-      const sessionId = randomUUID();
+      const sessionId = request.to === "session" ? request.sessionId : randomUUID();
+      // Whole or not at all: a pin that cannot be marked puts back the ones marked before it.
+      const restore = async () => {
+        for (const pin of before) await store.restoreDelivery(pin.id, sessionId, pin).catch(() => {});
+      };
       const sent: Pin[] = [];
       try {
         for (const pin of before) sent.push(await store.sendTo(pin.id, sessionId));
-        await launcher.terminal({ repo, sessionId, pins: sent, permissionMode: request.permissionMode });
       } catch (error) {
-        for (const pin of before) await store.restoreDelivery(pin.id, sessionId, pin).catch(() => {});
+        await restore();
+        throw error;
+      }
+      if (request.to === "session") {
+        log(`pins ${numbers} sendt til økt ${sessionId.slice(0, 8)}`);
+        return send(res, 200, { pins: sent, delivery: { kind: "session", sessionId } });
+      }
+      try {
+        await launcher!.terminal({ repo, sessionId, pins: sent, permissionMode: request.permissionMode });
+      } catch (error) {
+        await restore();
         throw new HttpError(500, "launch_failed", `klarte ikke å åpne Terminal: ${error instanceof Error ? error.message : String(error)}`);
       }
       log(`pins ${numbers}: ny økt i Terminal (${sessionId.slice(0, 8)}, ${request.permissionMode})`);

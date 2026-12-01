@@ -4,7 +4,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { BANK, hostOf, LIMITS, noteIsUsers, oneLine, PinStatus, REFERENCE_DATA_NOTE, referenceKindLabel, summarizeReference, summarizePin, type BankReference, type Pick, type Pin, type PinReference } from "@pek/shared";
+import { BANK, hostOf, LIMITS, noteIsUsers, oneLine, PinStatus, REFERENCE_DATA_NOTE, referenceKindLabel, SuggestionPoster, summarizeReference, summarizePin, type BankReference, type Pick, type Pin, type PinReference } from "@pek/shared";
 import { z } from "zod";
 import { DaemonClient, DaemonError } from "./client.js";
 import { findRepoRoot, repoFamily } from "./repo-root.js";
@@ -384,13 +384,14 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
     ({ url, selector, why, title, palette, font }) =>
       guarded(async () => {
         if (!/^https?:\/\//i.test(url)) throw new ToolFailure("Bare http(s)-adresser.");
-        // The colours go in a style on the card: #rrggbb or nothing (the daemon checks again).
-        if (palette?.some((color) => !/^#[0-9a-f]{6}$/i.test(color))) throw new ToolFailure("Fargene må være #rrggbb.");
-        const poster = {
-          ...(title?.trim() ? { title: title.trim() } : {}),
+        // With the shared schema: the colours go in a style on the card, #rrggbb or nothing (the daemon checks again).
+        const parsed = SuggestionPoster.safeParse({
+          ...(title?.trim() ? { title } : {}),
           ...(palette?.length ? { palette } : {}),
-          ...(font?.trim() ? { font: font.trim() } : {}),
-        };
+          ...(font?.trim() ? { font } : {}),
+        });
+        if (!parsed.success) throw new ToolFailure("Plakaten: en kort tittel, 1–5 farger som #rrggbb, og navnet på fonten.");
+        const poster = parsed.data;
         const ref = await client.suggestRef({ url, why, ...(selector ? { selector } : {}), ...poster });
         return text(`Foreslått (${ref.id}). Brukeren ser det i biblioteket og fanger det selv hvis hen vil ha det.`);
       }),

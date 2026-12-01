@@ -435,6 +435,9 @@ describe("references and the bank (plan §7.11)", () => {
     expect(SendManyRequest.safeParse({ ids: [], send }).success).toBe(false);
     expect(SendManyRequest.safeParse({ ids: ["../x"], send }).success).toBe(false);
     expect(SendManyRequest.safeParse({ ids: Array.from({ length: LIMITS.sendMany + 1 }, (_, i) => `p${i}`), send }).success).toBe(false);
+    // The same id twice counts once, before the limit.
+    const twenty = Array.from({ length: LIMITS.sendMany }, (_, i) => `p${i}`);
+    expect(SendManyRequest.parse({ ids: [...twenty, "p0"], send }).ids).toHaveLength(LIMITS.sendMany);
   });
 
   it("expiry: 60 days without use, never with keep, 14 days for a suggestion", () => {

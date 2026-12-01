@@ -318,10 +318,15 @@ function Library() {
     const ids = chosen;
     if (!ids.length) return;
     const result = await send("bulkReferences", { ids, ...change });
-    if (!result.ok) return say(ERROR_TEXT[result.error]);
-    say(done(result.data.done) + (result.data.skipped ? ` ${result.data.skipped} hadde allerede ${LIMITS.refTags} tagger.` : ""));
-    if (change.remove) setPicked([]);
+    // Whatever happened, show the bank as it is now.
     void load();
+    if (!result.ok) return say(ERROR_TEXT[result.error]);
+    say(
+      done(result.data.done) +
+        (result.data.skipped ? ` ${result.data.skipped} hadde allerede ${LIMITS.refTags} tagger.` : "") +
+        (result.data.failed ? ` ${result.data.failed} fantes ikke lenger.` : ""),
+    );
+    if (change.remove) setPicked([]);
   };
 
   const addTag = async () => {
@@ -585,9 +590,11 @@ function Library() {
                 type="button"
                 className="pek-button pek-button--ref pek-button--sm"
                 data-testid="library-bulk-attach"
-                disabled={!target && !devTab}
+                disabled={(!target && !devTab) || chosen.length > LIMITS.references}
                 title={
-                  target
+                  chosen.length > LIMITS.references
+                    ? `En pin tar maks ${LIMITS.references} referanser: velg færre`
+                    : target
                     ? target.kind === "pins"
                       ? `Legg dem ved ${pinsLabel(target.numbers)}`
                       : "Legg dem ved utkastet (maks 10)"

@@ -161,7 +161,8 @@ export interface RequestMap {
   /** The library's picked cards (#31): keep, a tag on or off, or delete. `skipped`: cards that had 8 tags already. */
   bulkReferences: {
     request: { ids: string[]; keep?: boolean; addTag?: string; removeTag?: string; remove?: true };
-    response: { done: number; skipped: number };
+    /** `failed`: cards that could not be changed (gone already); the rest are done anyway. */
+    response: { done: number; skipped: number; failed: number };
   };
   librarySuggestions: { request: Record<string, never>; response: SuggestionItem[] };
   /** «Velg referanser»: open picks (the overlay asks for its repo's; the library for all). */

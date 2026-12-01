@@ -1171,14 +1171,17 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           return;
         }
         const ids = attachToRef.current ?? [];
-        const chosen = pinsRef.current.filter((pin) => ids.includes(pin.id) && ACTIVE_STATUSES.includes(pin.status));
+        const chosen = pinsRef.current
+          .filter((pin) => ids.includes(pin.id) && ACTIVE_STATUSES.includes(pin.status))
+          .sort((a, b) => a.number - b.number)
+          .slice(0, LIMITS.sendMany);
         if (!chosen.length) {
           sendResponse(null);
           return;
         }
         const onAll = (bankId: string) => chosen.every((pin) => pin.references.some((ref) => ref.bankId === bankId));
         const bankIds = [...new Set(chosen.flatMap((pin) => pin.references.flatMap((ref) => (ref.bankId ? [ref.bankId] : []))))];
-        sendResponse({ kind: "pins", ids: chosen.map((pin) => pin.id), numbers: chosen.map((pin) => pin.number).sort((a, b) => a - b), attached: bankIds.filter(onAll) });
+        sendResponse({ kind: "pins", ids: chosen.map((pin) => pin.id), numbers: chosen.map((pin) => pin.number), attached: bankIds.filter(onAll) });
         return;
       }
       // Background put references on pins of this repo (#31): show them.
@@ -1189,7 +1192,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       }
       // «Ny pin med disse» in the library (#31): a pin for the whole page, with the picked references on it.
       if (data?.type === "pek:new-pin-with" && Array.isArray(data.chips)) {
-        if (draftRef.current?.mode === "comment") {
+        // Not over a draft: an open pin draft takes the references itself, and an edit with changes is not thrown away.
+        if (draftRef.current?.mode === "comment" || hasInput(draftRef.current)) {
           sendResponse(false);
           return;
         }
@@ -2045,7 +2049,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             className="pek-button pek-button--sm pek-button--icon"
             data-testid="bulk-attach"
             aria-label="Legg ved en referanse fra biblioteket"
-            title="Legg ved en referanse fra biblioteket på alle de valgte"
+            disabled={tooMany}
+            title={tooMany ? `Maks ${LIMITS.sendMany} om gangen` : "Legg ved en referanse fra biblioteket på alle de valgte"}
             tabIndex={-1}
             onClick={(event) => {
               if (!realPointerClick(event)) return;

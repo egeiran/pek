@@ -174,7 +174,8 @@ async function ownTarget(tabId: number, origin: string): Promise<TabTarget | nul
   const data = (await Promise.race([answer, timeout])) as { kind?: unknown; refs?: unknown; ids?: unknown; numbers?: unknown; attached?: unknown } | null;
   if (data?.kind === "draft" && strings(data.refs)) return { kind: "draft", tabId, origin, attached: data.refs };
   if (data?.kind === "pins" && strings(data.ids) && strings(data.attached) && Array.isArray(data.numbers) && data.numbers.every((n) => Number.isInteger(n))) {
-    return { kind: "pins", tabId, origin, ids: data.ids.slice(0, LIMITS.sendMany), numbers: data.numbers as number[], attached: data.attached };
+    // Ids and numbers belong together, in the same order: cut alike.
+    return { kind: "pins", tabId, origin, ids: data.ids.slice(0, LIMITS.sendMany), numbers: (data.numbers as number[]).slice(0, LIMITS.sendMany), attached: data.attached };
   }
   return null;
 }
@@ -761,30 +762,39 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   bulkReferences: async ({ ids, keep, addTag, removeTag, remove }) => {
     let done = 0;
     let skipped = 0;
+    let failed = 0;
+    // Each card on its own: one that is gone already (swept, deleted elsewhere) does not stop the rest.
     for (const id of [...new Set(ids)].slice(0, 200)) {
       const path = `/refs/${encodeURIComponent(id)}`;
-      if (remove) {
-        await daemon(path, { method: "DELETE" });
-        done++;
-        continue;
-      }
-      const patch: { keep?: boolean; tags?: string[] } = {};
-      if (keep !== undefined) patch.keep = keep;
-      if (addTag || removeTag) {
-        const ref = await daemon<BankReference>(path);
-        let tags = ref.tags.filter((t) => t !== removeTag);
-        if (addTag && !tags.includes(addTag)) {
-          if (tags.length >= LIMITS.refTags) skipped++;
-          else tags = [...tags, addTag];
+      try {
+        if (remove) {
+          await daemon(path, { method: "DELETE" });
+          done++;
+          continue;
         }
-        if (tags.length !== ref.tags.length || tags.some((t, i) => t !== ref.tags[i])) patch.tags = tags;
-      }
-      if (Object.keys(patch).length) {
-        await daemon(path, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
-        done++;
+        const patch: { keep?: boolean; tags?: string[]; agentTags?: string[] } = {};
+        if (keep !== undefined) patch.keep = keep;
+        if (addTag || removeTag) {
+          const ref = await daemon<BankReference>(path);
+          let tags = ref.tags.filter((t) => t !== removeTag);
+          if (addTag && !tags.includes(addTag)) {
+            if (tags.length >= LIMITS.refTags) skipped++;
+            else tags = [...tags, addTag];
+          }
+          if (tags.length !== ref.tags.length || tags.some((t, i) => t !== ref.tags[i])) patch.tags = tags;
+          // The library shows the agent's tags with yours: taken off, it goes from both.
+          if (removeTag && ref.agentTags.includes(removeTag)) patch.agentTags = ref.agentTags.filter((t) => t !== removeTag);
+        }
+        if (Object.keys(patch).length) {
+          await daemon(path, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
+          done++;
+        }
+      } catch (error) {
+        if (error instanceof PekError && ["daemon_down", "no_token", "bad_token"].includes(error.code)) throw error;
+        failed++;
       }
     }
-    return { done, skipped };
+    return { done, skipped, failed };
   },
 };
 
