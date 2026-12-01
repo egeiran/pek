@@ -6,7 +6,7 @@ export default defineConfig({
   manifest: ({ mode }) => ({
     name: "Pek",
     description: "Pek på et element på localhost, skriv hva du vil, og la kodeagenten fikse det. Lagre referanser fra andre sider.",
-    // activeTab: the wake key (⌥⇧P) lets Pek capture a reference on the current tab only (plan §7.11).
+    // activeTab: the wake key (⌥⇧P, Pek-modus) lets Pek capture a reference on the current tab only (plan §7.11, §7.12).
     // tabCapture + offscreen: a reference's filmstrip (motion), recorded only after the wake key or the toolbar icon.
     permissions: ["storage", "scripting", "activeTab", "tabCapture", "offscreen"],
     // Local dev pages (overlay) and the daemon on 127.0.0.1 (S5: lets background skip CORS).
@@ -21,7 +21,7 @@ export default defineConfig({
     commands: {
       "wake-capture": {
         suggested_key: { default: "Alt+Shift+P" },
-        description: "Fang en referanse fra denne siden",
+        description: "Pek-modus: pek og fang uten å holde en tast",
       },
     },
   }),

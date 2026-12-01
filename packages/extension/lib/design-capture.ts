@@ -2,7 +2,7 @@
 // (design styles, a token summary over the subtree, the CSS variables in use) and the address
 // (url, selector, text), plus cleaned HTML. Everything here comes from someone else's page: it is
 // capped and cleaned here, capped again by the daemon, and fenced for the agent.
-import type { BankReferenceCreate, DesignTokens } from "@pek/shared";
+import type { BankReferenceCreate, DesignTokens, Typography } from "@pek/shared";
 import { LIMITS } from "@pek/shared/limits";
 import type { Rect } from "./crop";
 import { selectorFor } from "./selector";
@@ -241,5 +241,48 @@ export function captureArea(container: Element, inside: readonly Element[], area
     ...(styled ? { computedStyles: referenceStyles(win.getComputedStyle(styled)) } : {}),
     tokens,
     ...(html ? { outerHTML: html.slice(0, LIMITS.refHtml) } : {}),
+  };
+}
+
+const TYPOGRAPHY: readonly [keyof Typography, string][] = [
+  ["fontFamily", "font-family"],
+  ["fontSize", "font-size"],
+  ["fontWeight", "font-weight"],
+  ["fontStyle", "font-style"],
+  ["lineHeight", "line-height"],
+  ["letterSpacing", "letter-spacing"],
+  ["textTransform", "text-transform"],
+  ["color", "color"],
+];
+
+/**
+ * The type the selected words are set in (plan §7.12). Every value, `normal` included: «typografi som dette»
+ * needs the whole set, and `normal` line height or letter spacing is an answer too (the design styles leave
+ * defaults out to stay small).
+ */
+export function typographyOf(el: Element, win: Window = window): Typography {
+  const styles = win.getComputedStyle(el);
+  const out: Typography = {};
+  for (const [key, property] of TYPOGRAPHY) {
+    const value = styles.getPropertyValue(property).trim();
+    if (value) out[key] = value.slice(0, key === "fontFamily" ? LIMITS.label : LIMITS.shortText);
+  }
+  return out;
+}
+
+/**
+ * A reference to selected text: the words (cut), their typography, and where they are. `styled` is the element
+ * the words sit in (the first word's parent), `holder` the element around all of them (for the selector).
+ */
+export function captureText(exact: string, holder: Element, styled: Element, box: Rect, win: Window = window): ReferenceCapture {
+  const text = exact.replace(/\s+/g, " ").trim().slice(0, LIMITS.shortText);
+  return {
+    kind: "text",
+    ...pageAddress(win),
+    selector: selectorFor(holder).slice(0, LIMITS.selector),
+    ...(text ? { text } : {}),
+    size: { width: Math.round(box.width), height: Math.round(box.height) },
+    typography: typographyOf(styled, win),
+    computedStyles: referenceStyles(win.getComputedStyle(styled)),
   };
 }

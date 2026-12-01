@@ -34,7 +34,9 @@ import { EditError, type TextEdits } from "./text-edit.js";
  * Bumped when the API changes in a way the hook or the extension depends on. `pek doctor` compares
  * it with its own, so a daemon started before an update says «start pek start på nytt».
  */
-export const PROTOCOL = 5; // 5: the reference bank (/refs) and references on pins (plan §7.11)
+// 5: the reference bank (/refs) and references on pins (plan §7.11).
+// 6: selected text: `target.kind: "text"` on pins, and text references with typography (plan §7.12).
+export const PROTOCOL = 6;
 
 /** Starts new Claude sessions for «Send til → ny økt». Absent when `claude` is not on PATH. */
 export interface Launcher {

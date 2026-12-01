@@ -1,6 +1,6 @@
 // Messages between content script / options page and the background script.
 // All daemon traffic goes through background (CLAUDE.md): content scripts never fetch it.
-import type { BankReference, Pick, Pin, PinCreate, PinStatus, SendRequest, SessionInfo, TextEditRequest, TextEditResult } from "@pek/shared";
+import type { BankReference, Pick, Pin, PinCreate, PinStatus, SendRequest, SessionInfo, TextEditRequest, TextEditResult, Typography } from "@pek/shared";
 import type { Rect } from "./crop";
 import type { ReferenceCapture } from "./design-capture";
 
@@ -35,9 +35,11 @@ export interface ReferenceChip {
 /** A reference as the library shows it (plan §7.11). */
 export interface LibraryItem {
   id: string;
-  kind: "element" | "area";
+  kind: "element" | "area" | "text";
   host: string;
   url: string;
+  /** A text reference's typography (plan §7.12), for the line on its card. */
+  typography?: Typography;
   note?: string;
   description?: string;
   tags: string[];
@@ -72,8 +74,11 @@ export interface RequestMap {
   resolve: { request: { origin: string }; response: { repo: string | null } };
   listPins: { request: { repo: string }; response: Pin[] };
   createPin: {
-    /** `maxWidth`: scale the shot down to at most this many device pixels wide (whole-page pins). */
-    request: { draft: PinDraft; crop: { rect: Rect; viewport: { width: number; height: number }; maxWidth?: number } | null };
+    /**
+     * `maxWidth`: scale the shot down to at most this many device pixels wide (whole-page pins).
+     * `marks`: the boxes of selected text (viewport px), painted into the picture as the highlighter (plan §7.12).
+     */
+    request: { draft: PinDraft; crop: { rect: Rect; viewport: { width: number; height: number }; maxWidth?: number; marks?: Rect[] } | null };
     response: Pin;
   };
   listSessions: { request: { repo: string }; response: SessionInfo[] };
@@ -90,7 +95,7 @@ export interface RequestMap {
   /** Save a capture in the bank; background takes the screenshot. `attach`: also put it on the open draft. */
   saveReference: {
     /** `filmstrip`: include the motion this tab just recorded (recordFilmstrip). */
-    request: { capture: ReferenceCapture; note: string; tags: string[]; crop: { rect: Rect; viewport: { width: number; height: number } }; attach: boolean; filmstrip?: boolean };
+    request: { capture: ReferenceCapture; note: string; tags: string[]; crop: { rect: Rect; viewport: { width: number; height: number }; marks?: Rect[] }; attach: boolean; filmstrip?: boolean };
     /** `filmstripLost`: motion was asked for but is gone (the service worker slept and the session store was full). */
     response: { ref: BankReference; attachedTo: string | null; filmstripLost?: boolean };
   };

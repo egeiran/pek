@@ -628,6 +628,55 @@ async function main(): Promise<void> {
   });
 
   // ---- the hook's budget (< 200 ms, CLAUDE.md) ----
+  // ---- selected text (plan §7.12): four text pins beside the four element pins, and what they add ----
+  // (A daemon from before protocol 6 rejects them: on such a build this part fails and is noted, nothing else.)
+  await part("text pins", async () => {
+    const words: [string, string][] = [["etiopia", "sitrus"], ["colombia", "rødt eple"], ["kenya", "Solbær"], ["kenya", "grapefrukt"]];
+    for (const [product, exact] of words) {
+      await api("POST", "/pins", {
+        comment: `tekst: ${exact}`,
+        target: { kind: "text", exact, prefix: "", suffix: "", selector: `[data-testid="product-${product}"] p`, tagName: "p", componentChain: ["ProductCard"], rect: { x: 0, y: 0, width: 1, height: 1 } },
+        page: { url: `${APP}/`, origin: APP, route: "/", viewport: { width: 1280, height: 800, dpr: 2 } },
+      });
+    }
+    await page.reload({ waitUntil: "networkidle" });
+    await page.locator("pek-overlay").waitFor({ state: "attached" });
+    await waitFor("highlighters", async () => (await page.locator("pek-overlay .pek-highlight").count()) >= 4, 10_000);
+    await page.mouse.move(5, 790);
+    await page.waitForTimeout(1500);
+    await shot(page, "21-text-pins", page.locator("#produkter"));
+    metrics.idleFourPinsFourText = await cost(cdp, IDLE_MS);
+    metrics.scrollFourPinsFourText = await cost(cdp, 3000, async () => {
+      for (let i = 0; i < 30; i++) {
+        await page.mouse.wheel(0, i < 15 ? 40 : -40);
+        await page.waitForTimeout(50);
+      }
+    });
+  });
+
+  // The same on a page whose DOM keeps changing (the rotating word on /pricing, every 2 s): each change re-indexes
+  // the page's text for the text pins. Idle cost without, then with, one text pin there.
+  await part("text pin on a changing page", async () => {
+    await page.goto(`${APP}/pricing`, { waitUntil: "networkidle" });
+    await page.locator("pek-overlay").waitFor({ state: "attached" });
+    await page.mouse.move(5, 790);
+    await page.waitForTimeout(1500);
+    metrics.idleChangingNoText = await cost(cdp, IDLE_MS);
+    await api("POST", "/pins", {
+      comment: "tekst på en side som endrer seg",
+      target: { kind: "text", exact: "Send oss en linje", prefix: "", suffix: "", selector: "#kontakt p", tagName: "p", componentChain: ["PricingPage"], rect: { x: 0, y: 0, width: 1, height: 1 } },
+      page: { url: `${APP}/pricing`, origin: APP, route: "/pricing", viewport: { width: 1280, height: 800, dpr: 2 } },
+    });
+    await page.reload({ waitUntil: "networkidle" });
+    await page.locator("pek-overlay").waitFor({ state: "attached" });
+    await waitFor("its highlighter", async () => (await page.locator("pek-overlay .pek-highlight").count()) >= 1, 10_000);
+    await page.mouse.move(5, 790);
+    await page.waitForTimeout(1500);
+    metrics.idleChangingOneText = await cost(cdp, IDLE_MS);
+    await page.goto(`${APP}/`, { waitUntil: "networkidle" });
+    await page.locator("pek-overlay").waitFor({ state: "attached" });
+  });
+
   await part("hook timing", async () => {
     const prompt: number[] = [];
     const stop: number[] = [];

@@ -277,6 +277,7 @@ export class RefStore {
         ...(used.selector ? { selector: used.selector } : {}),
         ...(used.text ? { text: used.text } : {}),
         ...(used.size ? { size: used.size } : {}),
+        ...(used.typography ? { typography: used.typography } : {}),
         ...(used.computedStyles ? { computedStyles: used.computedStyles } : {}),
         ...(used.tokens ? { tokens: used.tokens } : {}),
         ...(used.outerHTML ? { outerHTML: used.outerHTML } : {}),

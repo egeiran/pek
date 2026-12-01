@@ -58,6 +58,12 @@
   --lime-rgb: 217 255 99;
   --orange: #ff8f5a;
   --orange-rgb: 255 143 90;
+  /* The highlighter on selected text (plan §7.12): lime for a pin, blue for a reference. Faint on a saved pin,
+     stronger while you select or its card is open. The same on every page: it is drawn over the page's own text. */
+  --highlight: rgb(217 255 99 / 0.45);
+  --highlight-strong: rgb(217 255 99 / 0.6);
+  --highlight-ref: rgb(42 127 255 / 0.2);
+  --highlight-ref-strong: rgb(42 127 255 / 0.34);
 
   /* ---- colours on ink ---- */
   --accent: #d9ff63; /* a fill, always with --on-accent on it */

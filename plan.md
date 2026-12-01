@@ -126,9 +126,9 @@ limes inn én gang i extensionens innstillinger).
 
 | Metode | Path | Beskrivelse |
 |---|---|---|
-| GET | `/health` | `{ ok: true, version, protocol }`. `protocol` (nå 5: banken og referanser på pins) økes når hooken eller extensionen avhenger av en API-endring; `pek doctor` sier fra om en daemon som må startes på nytt. |
+| GET | `/health` | `{ ok: true, version, protocol }`. `protocol` (nå 6: markert tekst på pins og tekstreferanser med typografi, §7.12; 5 var banken) økes når hooken eller extensionen avhenger av en API-endring; `pek doctor` sier fra om en daemon som må startes på nytt. |
 | GET | `/resolve?origin=http://localhost:3000` | `{ repo: "/abs/path" \| null }` |
-| POST | `/pins` | Body: `PinCreate` (+ valgfri `screenshotPngBase64`). Felter som eies av daemonen (`id`, `number`, `repo`, `status`, `delivered`, `deliverTo`, `deliveredTo`, tidsstempler) fjernes ved validering. `deliverTo`/`deliveredTo` (valgfrie UUID-er, M2) sier hvilken Claude-økt pinen er sendt og levert til; ikke et brudd, så `PIN_SCHEMA_VERSION` er fortsatt 1. Returnerer `Pin`. Grensene i skjemaet håndheves her (`LIMITS` i `shared/src/limits.ts`): kommentar 4000 tegn, tekst 200, selector 1000, komponentkjede maks 6 navn à 100 tegn, maks 40 klasser, tittel og aria-label 500, maks 60 computed styles, outerHTML 2 kB, 10 console-feil. Mye av dette styres av siden og havner i agentens kontekst. Extensionen kutter før den sender, så en rar side ikke stopper lagringen. |
+| POST | `/pins` | Body: `PinCreate` (+ valgfri `screenshotPngBase64`). Felter som eies av daemonen (`id`, `number`, `repo`, `status`, `delivered`, `deliverTo`, `deliveredTo`, tidsstempler) fjernes ved validering. `deliverTo`/`deliveredTo` (valgfrie UUID-er, M2) sier hvilken Claude-økt pinen er sendt og levert til; ikke et brudd, så `PIN_SCHEMA_VERSION` er fortsatt 1. Returnerer `Pin`. Grensene i skjemaet håndheves her (`LIMITS` i `shared/src/limits.ts`): kommentar 4000 tegn, tekst 200, selector 1000, komponentkjede maks 6 navn à 100 tegn, maks 40 klasser, tittel og aria-label 500, maks 60 computed styles, outerHTML 2 kB, 10 console-feil. Mye av dette styres av siden og havner i agentens kontekst. Extensionen kutter før den sender, så en rar side ikke stopper lagringen. **Markert tekst** (§7.12) er `target.kind: "text"`: `exact` (maks 1000 tegn), `prefix`/`suffix` (maks 64 hver), og `selector`, `tagName`, `componentChain` og `rect` for elementet som rommer hele markeringen. Bare en utvidelse av unionen, så `PIN_SCHEMA_VERSION` er fortsatt 1 (en økning ville avvist alle lagrede pins); en eldre daemon avviser en tekstpin med 400, så extensionen sjekker protokoll 6 først. |
 | GET | `/pins?repo=…&status=open,needs_input` | Liste av `Pin`, sortert på nummer. `repo` må være en absolutt git-root. |
 | GET | `/pins/:id` | `Pin` |
 | PATCH | `/pins/:id` | `PinUpdate` (status, `statusNote` maks 280 tegn) |
@@ -140,7 +140,7 @@ limes inn én gang i extensionens innstillinger).
 | POST | `/text-edits/:id/undo` | Setter den gamle teksten tilbake hvis den nye fortsatt står der (også om linjer over er flyttet). Ukjent id → 404; endret etterpå → 409 `changed`. Daemonen husker endringene til den startes på nytt. |
 | GET | `/sessions?repo=…` | `SessionInfo[]`: Claude-økter i repoet (også undermapper og worktrees), beste først. Kilder: `claude agents --json` og øktene hooken har sett de siste 2 timene (dekker f.eks. VS Code). Tittel (`title`), siste prompt (`lastPrompt`, én linje, maks 80 tegn) og sist aktiv (`lastActiveAt`) leses fra slutten av øktens transkripsjon i `~/.claude/projects/` (§7.6). |
 | GET | `/refs?q=&tag=&state=&repo=&limit=` | Banken (§7.11): `BankReference[]`, sist brukt først, de som er brukt i `repo` aller først. `q` = ord som alle må finnes i notat, beskrivelse, tagger, side eller tittel. Utløpte referanser slettes på veien. |
-| POST | `/refs` | `BankReferenceCreate` fra extensionen (adresse, stiler, designverdier, renset HTML, notat, tagger, `imagePngBase64`/`thumbPngBase64`/`filmstripPngBase64`, og `capturedOn`: `"dev"` eller `"other"`, satt av background ut fra hvor fangsten kom fra, §7.11). Bare http(s)-adresser. Fullt (500 referanser eller 1 GB): de eldste ubrukte uten «behold» går først; er alt merket «behold», 409 `bank_full`. |
+| POST | `/refs` | `BankReferenceCreate` fra extensionen (adresse, stiler, designverdier, renset HTML, `kind` (`element`, `area` eller `text`) og for tekst `typography` (font, størrelse, vekt, stil, linjehøyde, sperring, `text-transform`, farge; også `normal`), notat, tagger, `imagePngBase64`/`thumbPngBase64`/`filmstripPngBase64`, og `capturedOn`: `"dev"` eller `"other"`, satt av background ut fra hvor fangsten kom fra, §7.11). Bare http(s)-adresser. Fullt (500 referanser eller 1 GB): de eldste ubrukte uten «behold» går først; er alt merket «behold», 409 `bank_full`. |
 | POST | `/refs/suggestions` | `ReferenceSuggestion` `{ url, selector?, why }` fra agenten: bare en adresse og hvorfor (maks 20, utløper etter 14 dager). |
 | GET/PATCH/DELETE | `/refs/:id` | Én referanse. PATCH (`BankReferenceUpdate`): notat, tagger, `keep`, `state: "saved"` (godta et forslag), agentens `description`/`agentTags`, `used: true`. Endring og `used` setter «sist brukt». |
 | GET | `/refs/:id/image?variant=image\|thumb\|filmstrip` | PNG. Ingen symlinker. |
@@ -162,14 +162,14 @@ limes inn én gang i extensionens innstillinger).
 
 | Verktøy | Input | Output |
 |---|---|---|
-| `list_pins` | `{ status?: PinStatus[] }` (default: open, needs_input) | Kort liste: id, nummer, kommentar, komponentkjede, selector, url. Én linje per pin (`summarizePin`; et område beskrives som «område 396×176 i ProductList (HomePage) – «teksten i området»», en sidepin som «hele siden»): linjeskift og kontrolltegn blir mellomrom, og lange felt kuttes, så verken en kommentar eller et komponentnavn fra siden kan lage egne linjer. |
-| `get_pin` | `{ id }` | Hele pinen (uten bilde) inkl. tråd og ev. lazy-data |
+| `list_pins` | `{ status?: PinStatus[] }` (default: open, needs_input) | Kort liste: id, nummer, kommentar, komponentkjede, selector, url. Én linje per pin (`summarizePin`; et område beskrives som «område 396×176 i ProductList (HomePage) – «teksten i området»», markert tekst som «tekst «Vi brenner hver tirsdag.» i Hero (HomePage) – p.mt-3», en sidepin som «hele siden»): linjeskift og kontrolltegn blir mellomrom, og lange felt kuttes, så verken en kommentar eller et komponentnavn fra siden kan lage egne linjer. |
+| `get_pin` | `{ id }` | Hele pinen (uten bilde) inkl. tråd og ev. lazy-data. En tekstpin har `exact`, `prefix` og `suffix` i `target`. |
 | `get_screenshot` | `{ id }` | MCP image content (PNG) |
 | `set_status` | `{ id, status, note? }` | Oppdatert pin. `note` vises i overlayet. Beskrivelsen ber om `in_progress` med en kort note om hva agenten gjør på lengre oppgaver, «en eller to ganger» (#25; hvert kall kan be brukeren om lov). |
 | `ask` | `{ id, question }` | Setter status `needs_input` og legger spørsmålet i tråden; det vises på pinen i nettleseren |
 | `get_replies` | `{ id, wait_seconds? }` | Brukerens svar siden agentens siste spørsmål. `wait_seconds` (maks 45) venter på et svar som ikke har kommet ennå. Et avbrutt kall slutter å spørre (ellers tok det et svar som kom senere, og hooken leverte det aldri) |
 | `list_references` | `{ query?, tag?, limit? }` | Banken, én linje per referanse (`summarizeReference`): id, side (bare host), ditt notat, agentens beskrivelse og tagger, «utløper om N d». Aldri sidens tekst eller tittel. |
-| `get_reference` | `{ id, filmstrip? }` | Notat og beskrivelse, sidens data (adresse, tittel, tekst, stiler, designverdier, renset HTML) i en `<untrusted source="host">`-blokk, og bildet. Teller som bruk. |
+| `get_reference` | `{ id, filmstrip? }` | Notat og beskrivelse, sidens data (adresse, tittel, tekst, typografi for en tekstreferanse, stiler, designverdier, renset HTML) i en `<untrusted source="host">`-blokk, og bildet. Teller som bruk. |
 | `describe_reference` | `{ id, description, tags? }` | Agentens beskrivelse (1–2 setninger) og tagger, så banken kan søkes i. |
 | `pick_references` | `{ candidates?, question?, pin_id?, pick_id?, wait_seconds? }` | Starter et valg og venter (maks 45 s, som `get_replies`); uten svar ennå: kall igjen med `pick_id`. Svarer «Brukeren valgte: … Ikke disse: …». |
 | `taste` | `{ markdown? }` | Leser smaksprofilen (merket som data), eller skriver den på nytt. |
@@ -235,6 +235,18 @@ Ved innlasting: for hver åpen pin, prøv `selector`; hvis treff har annen tekst
 hvis ingenting, vis pinen i listen bak lenke-ikonet på skinnen til høyre (pins uten element) i stedet for å plassere den feil.
 Det samme gjelder et element som finnes, men ikke vises (`display:none`, et lukket fanepanel): boksen er 0×0 i 0,0, og
 et område ble da tegnet på et fast sted på skjermen (gjennomgangen 29.11).
+- **Tekst som endrer seg** ([#8](https://github.com/egeiran/pek/issues/8), 1.12): en *stabil* selector gjelder selv om
+  teksten er en annen, siden den navngir elementet: elementets *egen* `#id` eller `[data-testid=…]` i siste ledd, uten
+  `:nth-of-type`. Ikke en som bare er avgrenset av en forelder (`[data-testid="kort"] button.rounded-lg` treffer på tag
+  og klasse, og en ny knapp foran ville tatt pinen), og ikke en posisjon (forsvinner en lenke, glir neste inn på
+  plassen). I tillegg holder en pin som er satt i denne sidevisningen seg til sitt eget element (en `WeakRef`) når
+  re-ankringen ellers ikke finner det, så lenge elementet finnes og har samme selector: et ord som roterer mens siden er
+  åpen, sender ikke pinen til listen, men en node React har gjenbrukt et annet sted, får ikke pinen (gjennomgangen 1.12).
+- **Markert tekst** (§7.12) finnes igjen ved å søke etter ordene (`exact`) på hele siden; den forekomsten der `prefix`
+  og `suffix` passer best, vinner, og ved likt den i elementet som holdt dem. Er ordene borte, går pinen i listen, og
+  den ser etter dem igjen annethvert sekund: tekst som vises med en inline-stil (et panel som åpnes), endrer ingenting
+  DOM-observatøren ser (den ser `class`, `id`, `data-testid`, `hidden` og `open`, ikke `style`, som animasjoner skriver
+  til hele tiden).
 
 ### 7.5 Status-oppdatering
 Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ved fokus (push med SSE er lagt bort 28.11, [#4](https://github.com/egeiran/pek/issues/4)). Prikker vises for aktive pins på samme path (open, in_progress, needs_input). `fixed` skjules (28.11): når agenten fikser en pin mens siden er åpen, kommer toasten «Pin #3 er fikset: <note>» med «Vis», og hake-knappen på skinnen til høyre viser dem til siden lastes på nytt. `verified` og `wontfix` vises aldri.
@@ -441,8 +453,9 @@ etterpå. Spikes: `spikes/s10-references/`.
   (egen Shadow DOM-host, så tastene deres aldri blandes; overlayet viker for ⇧⌥ og når fangingen er åpen).
 - **Hvor den kjører:**
   - **Hurtigtasten ⌥⇧P** (`commands`, kan endres på `chrome://extensions/shortcuts`) er hovedveien. Den gir
-    `activeTab`, så fangingen lastes i bare den fanen, og skjermbildet virker uten `<all_urls>` (S6). Fangemodus: klikk
-    uten modifikator, Esc avslutter, og den slutter av seg selv etter én lagring.
+    `activeTab`, så fangingen lastes i bare den fanen, og skjermbildet virker uten `<all_urls>` (S6). Den slår på
+    Pek-modus (§7.12): klikk uten modifikator, dra over tekst eller et område, til Esc eller ⌥⇧P igjen. (Før 1.12
+    sluttet fangemodusen etter én lagring.) På en dev-side gir ⌥⇧P pins, ikke referanser.
   - **«Fang på alle sider»** er av som standard. Slått på (krever `<all_urls>`, samme tillatelse som skjermbilder)
     registrerer background en liten lytter (`scripting.registerContentScripts`, `document_start`) på alle sider unntatt
     dev-sidene og «aldri her». Den våkner bare av et ekte ⇧⌥-*trykk* med musa, aldri av taster (⇧⌥ er skriving på mange
@@ -520,6 +533,46 @@ etterpå. Spikes: `spikes/s10-references/`.
   krever at du har påkalt Pek i fanen (S10a), så knappen virker etter ⌥⇧P eller Pek-ikonet, ellers sier den det.
   Opptaket venter i `storage.session` (overlever at service workeren sovner mens du skriver notatet); er det borte
   likevel, sier toasten det. Nye tillatelser: `tabCapture`, `offscreen`.
+
+### 7.12 Pek-modus og markert tekst (M3, 1.12, [#29](https://github.com/egeiran/pek/issues/29))
+Forbildet er kommenteringen på Claudes artifacts: en modus der et vanlig klikk og en vanlig markering peker, uten å
+holde en tast. Besluttet 1.12 etter spørsmålene i issuen. Spike: `spikes/s11-text-selection/`.
+
+- **Pek-modus:** ⌥⇧P slår den på i fanen: på en dev-side for pins (overlayet), på andre sider for referanser
+  (fangingen, §7.11). Knappen øverst på skinnen gjør det samme på localhost. Den varer til **Esc** eller ⌥⇧P igjen,
+  også etter en lagring, og en pille øverst sier «Pek-modus». ⌥-gestene utenfor modusen er uendret.
+  - Hover viser siktet uten tast, et klikk åpner popoveren. Et drag som **starter på en bokstav**, markerer tekst; et
+    drag fra noe annet tegner et område, og ⌥-dra (⇧⌥-dra for en referanse) gir alltid et område.
+  - Siden får ingen trykk, klikk, kontekstmeny eller drag mens modusen er på; scroll virker. Esc stoppes, så en modal
+    på siden ikke lukkes av den samme Esc-en (testet i e2e).
+  - Bare background (hurtigtasten) eller et ekte klikk på skinnen slår modusen på, aldri siden. Dobbeltklikk har ingen
+    egen betydning i modusen; med ⌥ er det som utenfor modusen: ⌥ + dobbeltklikk redigerer teksten (§7.7).
+  - I linjen hooken og `list_pins` gir agenten, byttes « og » i sidens tekst (ordene, komponentnavn, selector) ut med
+    ‹ og ›: siden kan ikke lukke brukerens «kommentar» og lage noe som ser ut som en pin til (gjennomgangen 1.12).
+- **Pek bygger markeringen selv:** fra der en ekte peker gikk ned og kom opp (`caretPositionFromPoint`, reserve
+  `caretRangeFromPoint`), aldri fra `getSelection()`, som siden kan sette. I modusen er trykket kansellert, så det finnes
+  ingen vanlig markering: Pek tegner sin egen merkepenn mens du drar. «Starter på en bokstav» betyr at punktet ligger
+  inne i tegnets rektangel (Chrome gir en caret også til høyre for en linje) og at teksten ikke er `user-select: none`
+  (der gir Chrome også en caret, S11).
+- **Utenfor modusen:** marker tekst som vanlig med musa, og ⌥-klikk inne i markeringen. Pek husker sitt eget range fra
+  ditt siste ekte drag uten tast; en markering siden lager selv, gir en vanlig elementpin (e2e). Dobbelt- og
+  trippelklikk (ord og avsnitt) teller ikke i denne omgang.
+- **Hva en tekstpin husker** (`target.kind: "text"`, §5): ordene slik de står (`exact`, mellomrom slått sammen, maks 1000
+  tegn), 32 tegn før og etter (`prefix`/`suffix`, som W3C Web Annotation sin TextQuoteSelector) lest fra hele siden, ikke
+  bare elementet (en pris i et listepunkt eller en hel lenke hadde ellers ingen kontekst), og elementet som rommer hele
+  markeringen (selector, `tagName`, komponentkjede). Bare synlig tekst teller: `display: none`, `hidden` og
+  `visibility: hidden` er utelatt, så siden ikke kan smugle inn ord du aldri så markert (gjennomgangen 1.12). Går markeringen over flere elementer, er det nærmeste felles
+  forelder; kanten mellom to blokker leses som et mellomrom (avgjort av beregnet `display`, så en pris og en knapp side
+  om side i en flex-rad blir to ord). Skjermbildet er markeringens boks med marg, og
+  merkepennen tegnes inn i bildet av background (overlayet er skjult mens fanen fotograferes).
+- **Visning:** en svak lime merkepenn på ordene (`--highlight` i `lib/ui/tokens.css`) og prikken ved slutten av siste
+  linje. Merkepennen tegnes fra tekstnodenes egne rektangler, ikke `Range.getClientRects()`, som også gir boksen til
+  hvert element som er helt markert. Sterkere mens du markerer og mens kortet er åpent.
+- **Tekstreferanse** (på andres sider, i blått): ordene (kuttet til 200 tegn), og typografien de står i: font, størrelse,
+  vekt, stil, linjehøyde, sperring, `text-transform` og farge, også `normal`-verdier. Alt er sidens data og vises agenten
+  inne i `<untrusted>`-blokken. Biblioteket viser «tekst» og typografien på kortet.
+- **Protokoll 6:** en eldre daemon avviser `kind: "text"` med 400, så extensionen sjekker `/health` før den lagrer en
+  tekstpin eller en tekstreferanse og sier «Daemonen er eldre enn extensionen». `PIN_SCHEMA_VERSION` er fortsatt 1.
 
 ## 8. Hooken (`pek hook`)
 
@@ -629,8 +682,25 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   - [x] Biblioteket: flytende panel (dras, fester seg, pille, huskes), søk, tagger, behold, slett, legg ved; Pek-ikonet åpner det på alle sider. Testet: enhetstester (plassering, utløp), e2e (40 steg, inkl. at siden ikke kan lese biblioteket).
   - [x] Valg (`pick_references` → toast → biblioteket → svar til agenten og pinen), smaksprofil (`taste`), forslag (`suggest_reference`), Referanser-fanen i innstillingene, skills (`pek install`/`uninstall`/`doctor`), filmstripe. Testet: enhetstester (daemon 241, extension 74), MCP mot bygget shim, e2e 43/43 (inkl. et ekte opptak etter verktøylinjeikonet).
   - [ ] Manuell test i en ekte økt: `/pek-inspire`, og en agent som bruker en referanse på en pin.
-- [ ] Kommenteringsmodus på ⌥⇧P (som kommenteringen på Claudes artifacts: hover, klikk og markering uten tast) og
-  pin/referanse på markert tekst, med merkepenn og prikk ([#29](https://github.com/egeiran/pek/issues/29)).
+- [x] Pek-modus på ⌥⇧P (som kommenteringen på Claudes artifacts: hover, klikk og markering uten tast) og
+  pin/referanse på markert tekst, med merkepenn og prikk ([#29](https://github.com/egeiran/pek/issues/29), 1.12, §7.12).
+  Med [#8](https://github.com/egeiran/pek/issues/8): stabile selectorer og pinens eget element (§7.4). Testet:
+  enhetstester (tekstankring, re-ankring, merkepenn i bildet, typografi, skjema, MCP), e2e (modusen på localhost og
+  andre sider, tekstpin med sitat og merkepenn i bildet, på tvers av elementer, etter reload, ⌥-klikk i egen markering
+  og ikke i sidens, syntetiske trykk, Esc og sidens modal, roterende ord), og spike S11.
+- [ ] Skinnen overalt i Pek-modus ([#30](https://github.com/egeiran/pek/issues/30)). Besluttet 1.12: skinnen er alltid
+  der i modusen, også på andres sider (modus av/på, biblioteket, «Fanget her», hele siden som referanse). Den dras og
+  fester seg midt på en kant (venstre, høyre, topp, bunn), med én plass for alle sider. På localhost får den en liste
+  over alle pins (siden først, så resten av repoet) og biblioteket. Pillen øverst fjernes: modusknappen lyser, og en tynn
+  ramme går rundt vinduet (lime for pins, blå for referanser). Ikonet i verktøylinjen slår på modusen i stedet for å
+  åpne biblioteket.
+- [ ] Bulk i Pek-modus ([#31](https://github.com/egeiran/pek/issues/31)). Besluttet 1.12: alle fire variantene. Pins fra
+  modusen lagres i køen med en gang og sendes samlet med «Send N til økt» (én ny Terminal-økt for alle, krever en ny
+  sendemåte for flere pins). I tillegg avkrysning i pin-listen, flere elementer i én pin (ny `target`, endring i
+  dataformatet) og bulk for referanser i biblioteket. Tagger bare på referanser (§12).
+- [ ] «Fang» på Generelt og agentens forslag som plakater ([#32](https://github.com/egeiran/pek/issues/32)). Besluttet
+  1.12: hele «Fang» flyttes fra Referanser til Generelt i innstillingene. Forslag fra agenten står i rutenettet som
+  plakater: `suggest_reference` får valgfri tittel, palett og font, siden Pek ikke kan hente et bilde (§12).
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på
@@ -689,8 +759,24 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - **Hook og MCP kan se ulike repoer:** hooken bruker `cwd` fra Claude Code (stdin), mens MCP-shimen bruker sin egen cwd ved oppstart. I et nøstet repo eller en submodul kan de være forskjellige, og da avviser `get_pin` en pin hooken nettopp leverte. Ikke observert. (Lenkede worktrees er håndtert: begge ser hovedrepoet.) Lagt bort 28.11. ([#10](https://github.com/egeiran/pek/issues/10))
 - ~~Valgfri `<all_urls>` for skjermbilder~~: godkjenningsdialogen er testet manuelt 27.11 og virker; skjermbildene blir skarpe i 2×.
 - `~/.pek/config.json` med `origins` (M2) finnes allerede i daemonen, fordi e2e-testen bruker den for å skrive pins til et midlertidig repo.
-- **Pins på tekst som endrer seg** (en hero som bytter ord) finnes ikke igjen etter reload og havner i listen uten element:
-  re-ankringen stoler bevisst ikke på en selector når teksten er endret (§7.4). ([#8](https://github.com/egeiran/pek/issues/8))
+- ~~**Pins på tekst som endrer seg**~~ (løst 1.12, §7.4): en stabil selector (id eller `data-testid`, uten posisjon) gjelder
+  selv om teksten er endret, og en pin holder seg til sitt eget element mens siden er åpen. Et element uten id eller
+  `data-testid` med tekst som roterer, havner fortsatt i listen etter en reload. ([#8](https://github.com/egeiran/pek/issues/8))
+- **Eldre `pek mcp` og tekstpins** (§7.12): en Claude-økt som startet før oppdateringen, kjører den gamle shimen, og dens
+  `summarizePin` kjenner ikke `kind: "text"` (den tror det er et område og kaster), så `list_pins` feiler for hele repoet
+  til økten startes på nytt. Daemonen selv er sjekket med protokoll 6. Står i TESTING.
+- **Fil og linje for markert tekst** ([#29](https://github.com/egeiran/pek/issues/29) nevner det): en tekstpin har, som en
+  elementpin, ingen kildefil og linje (§7.3); agenten finner ordene med søk. Oppslaget fra tekstredigeringen (§7.7,
+  `text-source.ts`) kunne gitt «står trolig i fil:linje» for en markering inne i én JSX-tekst. Ikke gjort 1.12.
+- **Markering Pek ikke ser** (§7.12): tekst i sidens egne shadow roots (web components) og i iframes gir ingen caret
+  fra dokumentet, så et drag der blir et område. Dobbelt- og trippelklikk (ord, avsnitt) gir ikke en tekstpin.
+- **Tekstpins og skjult tekst:** sitatet utelater tekst som ikke vises (`display: none`, `hidden`,
+  `visibility: hidden`), men tar med tekst som bare er klippet bort (`sr-only`), slik `innerText` gjør for en elementpin.
+- **Hva tekstpins koster** (målt 1.12 på `c2d5858`, én kjøring, headless, `shots.ts`): fire tekstpins i tillegg til fire
+  elementpins gir tomgang 9,5 ms/s mot 9,9 uten dem (skriptdelen 6,3 mot 3,0) og scroll 15,9 mot 16,7: innenfor støyen.
+  Det som koster, er en side som endrer DOM-en hele tiden: med det roterende ordet på `/pricing` (hvert 2. sekund) gir
+  én tekstpin 8,5 ms/s mot 3,2 uten, ca. 10 ms per endring, fordi sidens tekst indekseres på nytt (med beregnet stil
+  per element). Mulig forbedring: indekser bare på nytt der endringen skjedde.
 - **En sides egen widget kan legge seg over Pek** (sett på en ekte app, årsak ikke funnet; top layer?). Knappene er flyttet
   til skinnen midt på høyre kant. Lagt bort 28.11; åpnes igjen hvis det skjer på nytt. ([#9](https://github.com/egeiran/pek/issues/9))
 - ~~**Vekke en ledig økt** med Claude Codes kanaler~~: lagt bort 28.11, se §7.6. ([#11](https://github.com/egeiran/pek/issues/11))
@@ -737,6 +823,11 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - **Skills og `CLAUDE_CONFIG_DIR`** (§7.11): `pek install` skriver skillsene ved siden av `settings.json`, altså i
   `$CLAUDE_CONFIG_DIR/skills` når den er satt. Dokumentasjonen til Claude Code sier ikke om personlige skills følger
   `CLAUDE_CONFIG_DIR`; med standardmappen (`~/.claude/skills`) er det bekreftet. ([#16](https://github.com/egeiran/pek/issues/16))
+- ~~**Tagger på pins?**~~ Besluttet 1.12: nei, bare referanser har tagger, og bulk-tagging gjelder biblioteket. Pins får
+  ingen tagger, så dataformatet for pins endres ikke for det. ([#31](https://github.com/egeiran/pek/issues/31))
+- ~~**Bilde på agentens forslag?**~~ Besluttet 1.12: agenten gir en kort tittel, 3–5 farger og fonten den så, og kortet
+  blir en plakat. Et ekte bilde ville krevd et nettverkskall: sidens `og:image`, eller at Pek åpner en adresse agenten
+  valgte, med dine cookies. ([#32](https://github.com/egeiran/pek/issues/32))
 - **Valg lever i daemonens minne** (en time). Startes daemonen på nytt mens agenten venter, sier `pick_references` at
   valget er borte, og agenten må spørre igjen. ([#16](https://github.com/egeiran/pek/issues/16))
 - **Overlayet på localhost viser bank-data i en åpen shadow root** (§7.11): «som denne» i en pin-popover har bildene og

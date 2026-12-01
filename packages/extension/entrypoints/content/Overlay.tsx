@@ -1,11 +1,12 @@
-// The overlay: ⌥-hover outline + label, ⌥-click popover, numbered pin dots, status polling.
+// The overlay: ⌥-hover outline + label, ⌥-click popover, numbered pin dots, status polling, and Pek-modus
+// (⌥⇧P: the same without holding a key, plus selected text, plan §7.12).
 // Lives in a Shadow DOM host; never touches the page's DOM outside that host.
 import type { PermissionMode, Pin, SendRequest, SessionInfo } from "@pek/shared";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import { LIMITS } from "@pek/shared/limits";
 import { containerFor, describeArea, dragged, fromOffset, locateArea, MIN_AREA, normalizeRect, offsetIn } from "@/lib/area";
 import { describePage, describeTarget, lazyDetails, toRect } from "@/lib/capture";
-import { dotPosition } from "@/lib/dot";
+import { afterText, dotPosition } from "@/lib/dot";
 import type { Rect } from "@/lib/crop";
 import { hoverLabel, toComponentChain } from "@/lib/component-chain";
 import { ERROR_TEXT, type PekErrorCode, type PinDraft, type ReferenceChip } from "@/lib/messages";
@@ -14,19 +15,24 @@ import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { editableText, fallbackComment, fallbackReason, sameText } from "@/lib/text-edit";
 import { deliveryLabel, nextPermission, PERMISSION_LABEL, pickerOptions, sessionMeta, sessionPrompt, sessionTitle, type PickerOption } from "@/lib/picker";
 import { requestChainEntries } from "@/lib/probe-client";
+import { onModeToggle } from "@/lib/mode";
 import { reanchor } from "@/lib/reanchor";
 import { selectorFor } from "@/lib/selector";
+import { textIndex, type TextIndex, type TextQuote } from "@/lib/text-quote";
+import { caretAt, describeText, holderOf, locateText, pointInRects, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { send, whileHidden } from "@/lib/send";
 import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
 import { plainText, Rich } from "@/lib/ui/rich";
 import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
 import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
-import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PageIcon, PagePlusIcon, PenIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "@/lib/ui/icons";
+import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PageIcon, PagePlusIcon, PenIcon, PointerIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "@/lib/ui/icons";
 
 const POLL_MS = 2000;
 /** How often a dev page asks whether an agent wants you to pick references. */
 const PICK_POLL_MS = 3000;
 const SESSION_POLL_MS = 5000; // what the session of an open, sent pin's card does (#25)
+/** How often a text pin without its words looks again, without a DOM change (plan §7.12). */
+const LOOSE_TEXT_RETRY_MS = 2000;
 const POPOVER_WIDTH = SIZES.popoverWidth;
 const POPOVER_HEIGHT = 150;
 /** One row of «som denne» thumbnails with their captions (refs.css). */
@@ -36,6 +42,8 @@ const RECENT_REFS = 24;
 
 /** Mouse/pointer events that an ⌥-click must never deliver to the page. */
 const BLOCKED_POINTER_EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick"] as const;
+/** In Pek-modus the page gets none of these either: no menu, no drag of its own (plan §7.12). */
+const MODE_BLOCKED_EVENTS = ["contextmenu", "dragstart", "selectstart"] as const;
 /** Events from inside the overlay that the page must not see (modals, shortcuts, focus traps). */
 const ISOLATED_EVENTS = ["keydown", "keyup", "keypress", "focusin", "focusout"] as const;
 
@@ -63,6 +71,8 @@ interface Draft {
   notice?: string;
   /** ⌥ + drag or «hele siden» (plan §7.9): `el` is then the smallest element around the area. */
   area?: { offset: Rect; wholePage: boolean };
+  /** Selected text (plan §7.12): `el` is the element that holds all of it; `range` is exactly the words. */
+  quote?: { quote: TextQuote; range: Range };
   /** «Gjør som dette» (plan §7.11): references from the bank to put on the pin. */
   references: ReferenceChip[];
 }
@@ -144,9 +154,15 @@ function nextFrames(count: number): Promise<void> {
   });
 }
 
-/** Where the draft's target is now: the element, the area inside its container, or the viewport. */
+const toDOMRect = (rect: Rect) => new DOMRect(rect.x, rect.y, rect.width, rect.height);
+
+/** Where the draft's target is now: the element, the area inside its container, the selected words, or the viewport. */
 function liveRect(draft: Draft): DOMRect {
   if (draft.area?.wholePage) return new DOMRect(0, 0, innerWidth, innerHeight);
+  if (draft.quote) {
+    const box = unionRect(textRects(draft.quote.range));
+    return box ? toDOMRect(box) : draft.rect;
+  }
   if (!draft.el.isConnected) return draft.rect;
   if (!draft.area) return draft.el.getBoundingClientRect();
   const rect = fromOffset(draft.el.getBoundingClientRect(), draft.area.offset);
@@ -185,8 +201,25 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const [altHeld, setAltHeld] = useState(false);
   const altTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const railHovered = useRef(false);
-  /** ⌥ + drag (plan §7.9): where it started, and whether it went past the click threshold. */
-  const gesture = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  /**
+   * ⌥ + drag (plan §7.9), or any press in Pek-modus (§7.12): where it started, whether it went past the click
+   * threshold, and what a drag makes: an area, or selected text from the caret where it started.
+   */
+  const gesture = useRef<{ x: number; y: number; moved: boolean; kind: "area" | "text"; caret: Caret | null; mode: boolean } | null>(null);
+  /** Pek-modus (plan §7.12): ⌥⇧P or the rail. Hover, click and drag point without a key, until Esc or ⌥⇧P. */
+  const [mode, setMode] = useState(false);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  /** The highlighter while a text drag is under way. */
+  const [selecting, setSelecting] = useState<Rect[] | null>(null);
+  /**
+   * Outside the mode: the user's own last text selection, as Pek built it from a real press and release
+   * (never getSelection(), which the page can set). An ⌥-click inside it makes a text pin.
+   */
+  const plainPress = useRef<{ x: number; y: number; caret: Caret } | null>(null);
+  const lastSelection = useRef<Range | null>(null);
+  /** The element each pin from this page view was set on: it stays there while it lives, whatever text it shows (#8). */
+  const ownElements = useRef(new Map<string, WeakRef<Element>>());
   /** The pointer went down without ⌥, so the page saw the press: its release and click are the page's too. */
   const pagePress = useRef(false);
   const [marquee, setMarquee] = useState<Rect | null>(null);
@@ -232,13 +265,21 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const pickerElRef = useRef<HTMLDivElement>(null);
   /** Set by ⌥ + double-click before the draft for that element exists. */
   const editWanted = useRef<Element | null>(null);
+  /**
+   * The newest draft asked for. Starting one waits for the component chain and the repo, so two can be under way
+   * (both clicks of a double-click): only the newest may set the draft, or the first click's could land after
+   * the edit mode and turn it back into a comment.
+   */
+  const draftSeq = useRef(0);
   const hoverRef = useRef(hover);
   hoverRef.current = hover;
   const repoRef = useRef(repoState);
   repoRef.current = repoState;
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const chainCache = useRef(new WeakMap<Element, string[]>());
-  const anchorCache = useRef(new Map<string, { el: Element | null; version: number }>());
+  const anchorCache = useRef(new Map<string, { el: Element | null; range?: Range | null; version: number; at: number }>());
+  /** The page's text, indexed once per DOM version for every text pin on it (plan §7.12). */
+  const pageIndex = useRef<{ version: number; at: number; index: TextIndex } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [theme, setTheme] = useState<Theme>(DEFAULT_LOOK.theme);
   const surfaceCache = useRef({ version: -1, map: new WeakMap<Element, Surface>() });
@@ -353,7 +394,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
   }, [resolveRepo, refreshPins]);
 
   const samePath = pins.filter((pin) => pathOf(pin.page.url) === path);
-  anchored.current = samePath.length > 0 || draft !== null || openPin !== null || hover !== null || picker !== null;
+  anchored.current = samePath.length > 0 || draft !== null || openPin !== null || hover !== null || picker !== null || selecting !== null;
   const pagePins = samePath.filter((pin) => shownOnPage(pin.status, showFixed));
   const fixedHere = samePath.filter((pin) => pin.status === "fixed").length;
   const hasActive = pagePins.some((pin) => ACTIVE_STATUSES.includes(pin.status));
@@ -415,7 +456,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
       clearTimeout(timer);
       timer = setTimeout(() => setDomVersion((v) => v + 1), 300);
     });
-    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "data-testid"] });
+    // `hidden` and `open` show or hide text that text pins are found in (plan §7.12); `style` would be too noisy.
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "data-testid", "hidden", "open"] });
     // A theme switch on <html> (class="dark", data-theme, data-mode) changes what «Følger siden» sees. Its style
     // only when the colour scheme or background changes: pages write scroll state and scroll locks there often.
     const rootLook = () => {
@@ -511,10 +553,12 @@ export function Overlay({ host }: { host: HTMLElement }) {
         return;
       }
       setHover(null);
+      const seq = ++draftSeq.current;
       const selector = selectorFor(el);
       const rect = el.getBoundingClientRect();
       const chain = await chainOf(el);
       const state = await resolveRepo();
+      if (seq !== draftSeq.current) return; // a newer draft was asked for meanwhile
       // Both clicks of an ⌥ + double-click start a draft; the later one must not undo the edit mode.
       const latest = draftRef.current;
       if (latest && latest.el === el && latest.mode === "edit") return;
@@ -550,9 +594,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
         return;
       }
       setHover(null);
+      const seq = ++draftSeq.current;
       const container = wholePage ? document.body : containerFor(document, area, (el) => el === host || host.contains(el));
       const chain = wholePage ? [] : await chainOf(container);
       const state = await resolveRepo();
+      if (seq !== draftSeq.current) return;
       const name = chain.at(-1);
       setDraft({
         el: container,
@@ -570,6 +616,56 @@ export function Overlay({ host }: { host: HTMLElement }) {
       });
     },
     [chainOf, resolveRepo, host],
+  );
+
+  /** Selected text (plan §7.12): a pin on exactly these words, held by the element around all of them. */
+  const startTextDraft = useCallback(
+    async (range: Range) => {
+      // Only words count: a drag over nothing but whitespace leaves the open card, list and picker alone.
+      const selected = quoteOf(range);
+      if (!selected || host.contains(selected.holder) || selected.holder === host) return;
+      if (pickerRef.current) setPicker(null);
+      setOpenPin(null);
+      setFront("draft");
+      setList(null);
+      if (hasInput(draftRef.current)) {
+        textareaRef.current?.focus();
+        return;
+      }
+      setHover(null);
+      const seq = ++draftSeq.current;
+      const box = unionRect(textRects(selected.range));
+      const chain = await chainOf(selected.holder);
+      const state = await resolveRepo();
+      if (seq !== draftSeq.current) return;
+      const name = chain.at(-1);
+      const words = selected.quote.exact.length > 40 ? `${selected.quote.exact.slice(0, 39)}…` : selected.quote.exact;
+      setDraft({
+        el: selected.holder,
+        selector: selectorFor(selected.holder),
+        chain,
+        label: `«${words}»${name ? ` · ${name}` : ""}`,
+        rect: box ? toDOMRect(box) : selected.holder.getBoundingClientRect(),
+        text: "",
+        saving: false,
+        error: state.repo ? undefined : state.error,
+        editable: null,
+        references: [],
+        mode: "comment",
+        quote: { quote: selected.quote, range: selected.range },
+      });
+    },
+    [chainOf, resolveRepo, host],
+  );
+
+  /** ⌥-click: on the user's own selection, a text pin; anywhere else, the element. */
+  const pointAt = useCallback(
+    (target: Element, x: number, y: number) => {
+      const selection = lastSelection.current;
+      if (selection && selection.startContainer.isConnected && pointInRects({ x, y }, textRects(selection), 2)) void startTextDraft(selection);
+      else void startDraft(target);
+    },
+    [startDraft, startTextDraft],
   );
 
   const cancelDraft = useCallback(() => setDraft(null), []);
@@ -726,9 +822,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
         const pinDraft: PinDraft = {
           comment: current.text.trim(),
           sendNow: false, // set by the daemon when the pin is actually sent somewhere
-          target: current.area
-            ? describeArea(document, current.el, current.chain, rect, { wholePage: current.area.wholePage, ignore, scroll: { x: scrollX, y: scrollY } })
-            : describeTarget(current.el, current.selector, current.chain, rect),
+          target: current.quote
+            ? describeText(current.quote.quote, current.selector, current.el.tagName, current.chain, rect)
+            : current.area
+              ? describeArea(document, current.el, current.chain, rect, { wholePage: current.area.wholePage, ignore, scroll: { x: scrollX, y: scrollY } })
+              : describeTarget(current.el, current.selector, current.chain, rect),
           page: describePage(),
           references: current.references.map((ref) => ({ bankId: ref.id })),
           ...(el && !current.area ? { lazy: lazyDetails(el) } : {}),
@@ -736,10 +834,17 @@ export function Overlay({ host }: { host: HTMLElement }) {
         return send("createPin", {
           draft: pinDraft,
           // A whole-page shot is scaled down: the agent needs the layout, not every pixel.
-          crop: { rect: toRect(rect), viewport: { width: innerWidth, height: innerHeight }, ...(current.area?.wholePage ? { maxWidth: 1600 } : {}) },
+          crop: {
+            rect: toRect(rect),
+            viewport: { width: innerWidth, height: innerHeight },
+            ...(current.area?.wholePage ? { maxWidth: 1600 } : {}),
+            // The highlighter is hidden with the rest of Pek: background paints it into the picture.
+            ...(current.quote ? { marks: textRects(current.quote.range) } : {}),
+          },
         });
       });
       if (result.ok) {
+        if (!current.area && !current.quote) ownElements.current.set(result.data.id, new WeakRef(current.el));
         setPins((list) => [...list.filter((pin) => pin.id !== result.data.id), result.data]);
         setDraft(null);
         draftRef.current = null; // openPicker checks for an unsaved draft before the next render
@@ -865,12 +970,32 @@ export function Overlay({ host }: { host: HTMLElement }) {
     return () => browser.runtime.onMessage.removeListener(onMessage);
   }, []);
 
+  // ---- Pek-modus (plan §7.12) ----
+
+  /** On with ⌥⇧P (from background) or the rail; off with Esc, ⌥⇧P or the rail. Never from the page. */
+  const toggleMode = useCallback(() => {
+    const next = !modeRef.current;
+    modeRef.current = next;
+    setMode(next);
+    gesture.current = null;
+    lastSelection.current = null;
+    plainPress.current = null;
+    setMarquee(null);
+    setSelecting(null);
+    if (next) {
+      void resolveRepo();
+      hoverElement(elementAtPointer());
+    } else setHover(null);
+  }, [resolveRepo, hoverElement, elementAtPointer]);
+  useEffect(() => onModeToggle(toggleMode), [toggleMode]);
+
   // ---- window listeners (capture phase, so we run before the page's own handlers) ----
 
   useEffect(() => {
     const endGesture = () => {
       gesture.current = null;
       setMarquee(null);
+      setSelecting(null);
     };
     const onPointer = (event: MouseEvent) => {
       if (event.type === "pointerdown" && event.isTrusted) {
@@ -889,26 +1014,67 @@ export function Overlay({ host }: { host: HTMLElement }) {
         event.stopImmediatePropagation();
         if (event.type === "pointerup" && current.moved) {
           setMarquee(null);
-          const area = normalizeRect(current.x, current.y, event.clientX, event.clientY);
-          if (event.isTrusted && area.width >= MIN_AREA && area.height >= MIN_AREA) {
-            if (pickerRef.current) setPicker(null);
-            void startAreaDraft(area);
+          setSelecting(null);
+          if (current.kind === "text") {
+            // The words between where a real pointer went down and where it came up (plan §7.12).
+            const end = event.isTrusted ? caretAt(document, event.clientX, event.clientY) : null;
+            const range = end && current.caret ? rangeBetween(document, current.caret, end) : null;
+            if (range) void startTextDraft(range);
+          } else {
+            const area = normalizeRect(current.x, current.y, event.clientX, event.clientY);
+            if (event.isTrusted && area.width >= MIN_AREA && area.height >= MIN_AREA) {
+              if (pickerRef.current) setPicker(null);
+              void startAreaDraft(area);
+            }
           }
         }
         if (event.type === "click") {
           endGesture();
-          if (!current.moved && event.altKey && event.isTrusted && event.button === 0 && event.target instanceof Element) {
+          if (!current.moved && (event.altKey || current.mode) && event.isTrusted && event.button === 0 && event.target instanceof Element) {
             if (pickerRef.current) setPicker(null);
-            void startDraft(event.target);
+            // In the mode a click is the element: a selection from before the mode is not what you pointed at.
+            if (current.mode) void startDraft(event.target);
+            else pointAt(event.target, event.clientX, event.clientY);
           }
         }
         return;
       }
       // ⇧⌥ is «save as reference» (RefCapture, its own host): not ours, and neither is anything while it is armed or open.
       if (isReferenceGesture(event) || refMode.armed || refMode.drafting) return;
+      // Pek-modus (plan §7.12): the page gets no presses or clicks; a plain press points. A drag that starts on a
+      // letter marks text, one from anywhere else draws an area. Scrolling is untouched. With ⌥ it is the ⌥ path
+      // below, as outside the mode: ⌥-drag is an area, ⌥ + double-click edits the text (review 1.12).
+      if (modeRef.current && !isOurs(event) && !event.altKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type !== "pointerdown" || !event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
+        if (gesture.current) endGesture();
+        const caret = startsOnText(document, event.clientX, event.clientY) ? caretAt(document, event.clientX, event.clientY) : null;
+        gesture.current = { x: event.clientX, y: event.clientY, moved: false, kind: caret ? "text" : "area", caret, mode: true };
+        return;
+      }
       if (event.type === "pointerdown") {
         if (gesture.current) endGesture(); // a leftover from a gesture without a click
         pagePress.current = !event.altKey && !isOurs(event);
+        if (pagePress.current && event.isTrusted) {
+          // A plain press on a letter may start a selection the user ⌥-clicks next (plan §7.12). Pek notes where a
+          // real pointer went, so a selection the page makes with getSelection() never becomes a pin. Only a real
+          // press resets it: a page's synthetic one must not be able to wipe the user's selection.
+          lastSelection.current = null;
+          plainPress.current = null;
+          if (event.button === 0 && startsOnText(document, event.clientX, event.clientY)) {
+            const caret = caretAt(document, event.clientX, event.clientY);
+            if (caret) plainPress.current = { x: event.clientX, y: event.clientY, caret };
+          }
+        }
+      }
+      if (event.type === "pointerup" && event.isTrusted && !event.altKey && plainPress.current) {
+        const press = plainPress.current;
+        plainPress.current = null;
+        if (dragged(press, { x: event.clientX, y: event.clientY })) {
+          const end = caretAt(document, event.clientX, event.clientY);
+          if (end) lastSelection.current = rangeBetween(document, press.caret, end);
+        }
       }
       if (!event.altKey || isOurs(event)) return;
       if (pagePress.current && event.type !== "pointerdown" && event.type !== "mousedown") {
@@ -922,10 +1088,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
       // Only a real click: a page script can dispatch an alt-click (and Enter) to fake a pin.
       if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
       if (event.type === "pointerdown") {
-        gesture.current = { x: event.clientX, y: event.clientY, moved: false };
+        gesture.current = { x: event.clientX, y: event.clientY, moved: false, kind: "area", caret: null, mode: false };
       } else if (event.type === "click") {
         if (pickerRef.current) setPicker(null);
-        void startDraft(event.target);
+        pointAt(event.target, event.clientX, event.clientY);
       } else if (event.type === "dblclick") {
         // ⌥ + double-click: edit the text in place (plan §7.7). The draft may still be loading.
         editWanted.current = event.target;
@@ -950,7 +1116,13 @@ export function Overlay({ host }: { host: HTMLElement }) {
         current.moved = true;
         setHover(null);
       }
-      if (current.moved) setMarquee(normalizeRect(current.x, current.y, event.clientX, event.clientY));
+      if (!current.moved) return;
+      if (current.kind === "text") {
+        // Pek's own highlighter while you drag: there is no native selection (the press was cancelled).
+        const end = current.caret ? caretAt(document, event.clientX, event.clientY) : null;
+        const range = end && current.caret ? rangeBetween(document, current.caret, end) : null;
+        setSelecting(range ? textRects(range) : []);
+      } else setMarquee(normalizeRect(current.x, current.y, event.clientX, event.clientY));
     };
     const onMove = (event: MouseEvent) => {
       pointer.current = { x: event.clientX, y: event.clientY };
@@ -959,8 +1131,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
         if (hoverRef.current) setHover(null);
         return;
       }
-      if (!event.altKey || draftRef.current) {
-        if (hoverRef.current && !event.altKey) setHover(null);
+      const pointing = event.altKey || modeRef.current;
+      if (!pointing || draftRef.current) {
+        if (hoverRef.current && !pointing) setHover(null);
         return;
       }
       hoverElement(isOurs(event) ? null : event.target instanceof Element ? event.target : null);
@@ -1000,6 +1173,15 @@ export function Overlay({ host }: { host: HTMLElement }) {
         if (hoverRef.current) setHover(null);
         return;
       }
+      if (event.key === "Escape" && modeRef.current && event.isTrusted) {
+        // Esc closes an empty draft, then ends Pek-modus. The page's own Esc (a modal) does not see it.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (draftRef.current) {
+          if (!hasInput(draftRef.current)) cancelDraft();
+        } else toggleMode();
+        return;
+      }
       if (event.key === "Alt") {
         clearTimeout(altTimer.current);
         if (event.isTrusted) setAltHeld(true);
@@ -1022,7 +1204,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         return;
       }
       if (event.key === "Alt") {
-        setHover(null);
+        if (!modeRef.current) setHover(null);
         // The rail stays a moment, so it can be reached with ⌥ let go; and while the pointer is on it.
         const hide = () => {
           if (railHovered.current) altTimer.current = setTimeout(hide, 500);
@@ -1034,6 +1216,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
     };
     const onIsolated = (event: Event) => {
       if (isOurs(event)) event.stopImmediatePropagation();
+    };
+    const onModeBlocked = (event: Event) => {
+      if (!modeRef.current || isOurs(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
     };
     const onBlur = () => {
       setHover(null);
@@ -1054,22 +1241,25 @@ export function Overlay({ host }: { host: HTMLElement }) {
     window.addEventListener("keyup", onKeyUp, options);
     for (const type of ISOLATED_EVENTS) if (type !== "keydown" && type !== "keyup") window.addEventListener(type, onIsolated, options);
     window.addEventListener("blur", onBlur);
+    for (const type of MODE_BLOCKED_EVENTS) window.addEventListener(type, onModeBlocked, options);
     return () => {
       for (const type of BLOCKED_POINTER_EVENTS) window.removeEventListener(type, onPointer as EventListener, options);
       window.removeEventListener("mousemove", onMove, options);
       window.removeEventListener("pointermove", onPointerMove, options);
+      window.removeEventListener("pointercancel", onCancel, options);
+      for (const type of MODE_BLOCKED_EVENTS) window.removeEventListener(type, onModeBlocked, options);
       window.removeEventListener("keydown", onKeyDown, options);
       window.removeEventListener("keyup", onKeyUp, options);
       for (const type of ISOLATED_EVENTS) if (type !== "keydown" && type !== "keyup") window.removeEventListener(type, onIsolated, options);
       window.removeEventListener("blur", onBlur);
     };
-  }, [isOurs, startDraft, startAreaDraft, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply]);
+  }, [isOurs, startDraft, startAreaDraft, startTextDraft, pointAt, toggleMode, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply]);
 
   useEffect(() => {
     if (!draft || draft.saving) return;
     textareaRef.current?.focus();
     if (draft.mode === "edit") textareaRef.current?.select(); // type to replace, arrows to adjust
-  }, [draft?.el, draft?.saving, draft?.mode]);
+  }, [draft?.el, draft?.saving, draft?.mode, draft?.quote?.range]);
 
   // A sent pin's card names the session (not its id) and says what it does now: «levert til «Pek #3» · jobber»
   // (#25). Looked up when such a card opens or its pin is sent, and every 5 s while it stays open in a visible tab
@@ -1110,20 +1300,47 @@ export function Overlay({ host }: { host: HTMLElement }) {
 
   if (capturing) return null;
 
-  /** An element pin's element, or an area pin's container with the area inside it (plan §7.4, §7.9). */
-  const anchorFor = (pin: Pin): { el: Element; rect: DOMRect } | null => {
+  /**
+   * An element pin's element, an area pin's container with the area inside it, or a text pin's words
+   * (plan §7.4, §7.9, §7.12). A text pin's `rect` is its last line, where the dot sits; `rects` are the highlighter.
+   */
+  const anchorFor = (pin: Pin): { el: Element; rect: DOMRect; rects?: Rect[] } | null => {
     const target = pin.target;
     const ignore = (candidate: Element) => candidate === host || host.contains(candidate);
     const cached = anchorCache.current.get(pin.id);
+    const now = Date.now();
     let el: Element | null;
-    if (cached && cached.version === domVersion && (!cached.el || cached.el.isConnected)) el = cached.el;
-    else {
-      el = target.kind === "element" ? reanchor(document, target, ignore) : (locateArea(document, target, ignore)?.el ?? null);
-      anchorCache.current.set(pin.id, { el, version: domVersion });
+    let range: Range | null | undefined;
+    // A text pin without its words is looked for again every few seconds: text shown by an inline style (a panel
+    // opening) changes no attribute the DOM observer watches, and the page index leaves hidden text out.
+    const retryLoose = target.kind === "text" && cached?.range === null && now - cached.at >= LOOSE_TEXT_RETRY_MS;
+    if (cached && cached.version === domVersion && (!cached.el || cached.el.isConnected) && !retryLoose) {
+      el = cached.el;
+      range = cached.range;
+    } else {
+      if (target.kind === "text") {
+        const stale = pageIndex.current?.version !== domVersion || (retryLoose && now - (pageIndex.current?.at ?? 0) >= LOOSE_TEXT_RETRY_MS);
+        if (stale || !pageIndex.current) pageIndex.current = { version: domVersion, at: now, index: textIndex(document.body) };
+        range = locateText(document, target, pageIndex.current.index);
+        el = range ? holderOf(range) : null;
+      } else if (target.kind === "element") {
+        el = reanchor(document, target, ignore);
+        // Set in this page view and its text changed since (it rotates, #8): the element it was set on, while it
+        // lives and still has the same selector. A reused node in another place (React reconciling a new sibling
+        // into it) gets another selector, and the pin goes to the list rather than onto it (review 1.12).
+        const own = el ? null : ownElements.current.get(pin.id)?.deref();
+        if (own?.isConnected && selectorFor(own) === target.selector) el = own;
+      } else el = locateArea(document, target, ignore)?.el ?? null;
+      anchorCache.current.set(pin.id, { el, range, version: domVersion, at: now });
     }
     // Not rendered (display:none, a closed tab panel): its box is 0×0 at 0,0, so the dot would sit at a
     // fixed spot on the screen. «Uten element» rather than placed wrong (plan §7.4).
     if (!el || el.getClientRects().length === 0) return null;
+    if (range) {
+      const rects = textRects(range);
+      const last = rects.at(-1);
+      return last ? { el, rect: toDOMRect(last), rects } : null;
+    }
     if (target.kind === "area" && target.container) {
       const rect = fromOffset(el.getBoundingClientRect(), target.container.offset);
       return { el, rect: new DOMRect(rect.x, rect.y, rect.width, rect.height) };
@@ -1131,7 +1348,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
     return { el, rect: el.getBoundingClientRect() };
   };
 
-  const placed: { pin: Pin; el: Element; rect: DOMRect }[] = [];
+  const placed: { pin: Pin; el: Element; rect: DOMRect; rects?: Rect[] }[] = [];
   const loose: Pin[] = [];
   const wholePagePins: Pin[] = [];
   for (const pin of pagePins) {
@@ -1160,6 +1377,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
 
   const hoverRect = hover?.el.isConnected ? hover.el.getBoundingClientRect() : null;
   const draftRect = draft ? liveRect(draft) : null;
+  /** Selected text in the draft: the highlighter, and the last line the popover opens under (plan §7.12). */
+  const draftMarks = draft?.quote ? textRects(draft.quote.range) : null;
+  const draftLast = draftMarks?.at(-1);
+  const popoverAnchor = draftLast ? toDOMRect(draftLast) : draftRect;
 
   // «Som denne» (plan §7.11): what is attached first, then the latest from the bank; a full row of 4 at least.
   const refChips = draft ? [...draft.references, ...recentRefs.filter((chip) => !draft.references.some((ref) => ref.id === chip.id))] : [];
@@ -1169,10 +1390,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
   let popoverStyle: CSSProperties | undefined;
   if (draftRect && draft?.area?.wholePage) {
     popoverStyle = { top: 16, left: Math.max(8, (innerWidth - POPOVER_WIDTH) / 2), width: POPOVER_WIDTH };
-  } else if (draftRect) {
-    const below = draftRect.bottom + 8 + popoverHeight < innerHeight;
-    const top = below ? draftRect.bottom + 8 : Math.max(8, draftRect.top - 8 - popoverHeight);
-    const left = Math.min(Math.max(8, draftRect.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
+  } else if (popoverAnchor) {
+    const below = popoverAnchor.bottom + 8 + popoverHeight < innerHeight;
+    const top = below ? popoverAnchor.bottom + 8 : Math.max(8, popoverAnchor.top - 8 - popoverHeight);
+    const left = Math.min(Math.max(8, popoverAnchor.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
     popoverStyle = { top, left, width: POPOVER_WIDTH };
   }
 
@@ -1244,7 +1465,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
   // A daemon problem shows with ⌥, or when the page has dots (they may be stale): not on pages where you don't use Pek.
   // The rail stays while the daemon panel beside it is open (closed with its ×, or when contact is back).
   const railShown =
-    altHeld || loose.length > 0 || fixedHere > 0 || wholePagePins.length > 0 || (daemonProblem !== null && (pagePins.length > 0 || list === "daemon"));
+    mode || altHeld || loose.length > 0 || fixedHere > 0 || wholePagePins.length > 0 || (daemonProblem !== null && (pagePins.length > 0 || list === "daemon"));
   const railSurface = railShown ? surfaceAt(innerWidth - 28, innerHeight / 2) : "dark";
 
   return (
@@ -1262,11 +1483,17 @@ export function Overlay({ host }: { host: HTMLElement }) {
       {draftRect &&
         (draft?.area?.wholePage ? (
           <div className="pek-outline pek-outline--page" />
+        ) : draftMarks ? (
+          draftMarks.map((mark, index) => <div key={index} className="pek-highlight pek-highlight--active" style={{ top: mark.y, left: mark.x, width: mark.width, height: mark.height }} />)
         ) : draft?.area ? (
           <div className="pek-area pek-area--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
         ) : (
           <div className="pek-outline pek-outline--active" data-ground={draft ? groundOf(draft.el) : undefined} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
         ))}
+
+      {selecting?.map((mark, index) => (
+        <div key={index} className="pek-highlight pek-highlight--active" data-testid="selecting" style={{ top: mark.y, left: mark.x, width: mark.width, height: mark.height }} />
+      ))}
 
       {marquee && (
         <div className="pek-area" style={{ top: marquee.y, left: marquee.x, width: marquee.width, height: marquee.height }}>
@@ -1280,6 +1507,19 @@ export function Overlay({ host }: { host: HTMLElement }) {
         <div className="pek-area pek-area--pin" style={{ top: openPlaced.rect.top, left: openPlaced.rect.left, width: openPlaced.rect.width, height: openPlaced.rect.height }} />
       )}
 
+      {/* Selected text: a faint highlighter on the words, stronger while its card is open (plan §7.12). */}
+      {placed.map(({ pin, rects }) =>
+        rects?.map((mark, index) => (
+          <div
+            key={`${pin.id}-${index}`}
+            className="pek-highlight"
+            data-pin-id={pin.id}
+            data-open={openPin === pin.id || undefined}
+            style={{ top: mark.y, left: mark.x, width: mark.width, height: mark.height }}
+          />
+        )),
+      )}
+
       {placed.map(({ pin, el, rect }) => (
         <button
           key={pin.id}
@@ -1290,7 +1530,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
           data-pin-id={pin.id}
           data-surface={surfaceOf(el)}
           title={`#${pin.number} ${pin.comment} – ${pinStateLabel(pin)}`}
-          style={dotPosition(rect, { width: document.documentElement.clientWidth || innerWidth, height: innerHeight })}
+          style={dotPosition(pin.target.kind === "text" ? afterText(rect) : rect, { width: document.documentElement.clientWidth || innerWidth, height: innerHeight })}
           tabIndex={-1}
           onClick={(event) => {
             if (!realPointerClick(event)) return;
@@ -1385,6 +1625,21 @@ export function Overlay({ host }: { host: HTMLElement }) {
           onPointerEnter={() => (railHovered.current = true)}
           onPointerLeave={() => (railHovered.current = false)}
         >
+          <button
+            type="button"
+            className="pek-rail__btn"
+            data-kind="mode"
+            data-testid="mode"
+            aria-pressed={mode}
+            aria-label={mode ? "Avslutt Pek-modus (esc)" : "Pek-modus: pek uten å holde ⌥ (⌥⇧P)"}
+            title={mode ? "Avslutt Pek-modus (esc)" : "Pek-modus: pek uten å holde ⌥ (⌥⇧P)"}
+            tabIndex={-1}
+            onClick={(event) => {
+              if (realPointerClick(event)) toggleMode();
+            }}
+          >
+            <PointerIcon />
+          </button>
           {daemonProblem && (
             <button
               type="button"
@@ -1811,6 +2066,15 @@ export function Overlay({ host }: { host: HTMLElement }) {
               </>
             )}
           </div>
+        </div>
+      )}
+
+      {mode && (
+        <div className="pek-mode" data-surface={surfaceAt(innerWidth / 2, 24)} role="status" data-testid="mode-pill">
+          <PointerIcon />
+          <span className="pek-mode__name">Pek-modus</span>
+          <span className="pek-mode__hint">klikk, dra eller marker tekst</span>
+          <Kbd>esc</Kbd>
         </div>
       )}
 

@@ -14,6 +14,7 @@ import { expiryLabel } from "@/lib/panel";
 import { DEFAULT_REF_SETTINGS, normalizeRefSettings, REF_SETTINGS_KEY, type RefSettings } from "@/lib/ref-settings";
 import { send } from "@/lib/send";
 import { SCREENSHOT_ORIGINS } from "@/lib/settings";
+import { typographyLine } from "@/lib/typography";
 import { CheckIcon, ChevronIcon, ExternalIcon, GearIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon } from "@/lib/ui/icons";
 import { Rich } from "@/lib/ui/rich";
 import { useLook, usePageSurface } from "@/lib/ui/use-look";
@@ -175,7 +176,8 @@ function SettingsView() {
       <section className="pek-lib__section">
         <h2>Fang</h2>
         <p>
-          Trykk <kbd className="pek-kbd">{shortcut || "⌥⇧P"}</kbd> på en side og klikk et element (dra for et område). Pek kjører da bare i den fanen.
+          Trykk <kbd className="pek-kbd">{shortcut || "⌥⇧P"}</kbd> for Pek-modus på en side, og klikk et element, dra over tekst eller dra et område.
+          Pek kjører da bare i den fanen, til <kbd className="pek-kbd">esc</kbd>.
           {shortcut === "" && " Hurtigtasten er ikke satt: velg den på chrome://extensions/shortcuts."} På localhost virker <kbd className="pek-kbd">⇧⌥</kbd> + klikk
           alltid.
         </p>
@@ -435,7 +437,7 @@ function Library() {
                   <span className="pek-lib-card__host">{suggestion.host}</span>
                   <p>{suggestion.why}</p>
                   <div className="pek-lib-card__actions">
-                    <a className="pek-button pek-button--sm" href={suggestion.url} target="_blank" rel="noreferrer noopener" title="Åpne siden, og fang det du liker med ⌥⇧P">
+                    <a className="pek-button pek-button--sm" href={suggestion.url} target="_blank" rel="noreferrer noopener" title="Åpne siden, og fang det du liker i Pek-modus (⌥⇧P)">
                       <ExternalIcon /> Åpne
                     </a>
                     <button
@@ -471,7 +473,7 @@ function Library() {
       )}
 
       {items !== null && items.length === 0 && !error && (
-        <p className="pek-lib__empty">{query || tag ? "Ingen referanser passer." : "Banken er tom. Trykk ⌥⇧P på en side du liker, og klikk et element."}</p>
+        <p className="pek-lib__empty">{query || tag ? "Ingen referanser passer." : "Banken er tom. Trykk ⌥⇧P på en side du liker, og klikk et element eller dra over tekst."}</p>
       )}
 
       <ul className="pek-lib__grid">
@@ -492,10 +494,12 @@ function Library() {
               </button>
               <div className="pek-lib-card__meta">
                 <span className="pek-lib-card__host">{item.host}</span>
+                {item.kind === "text" && <span className="pek-lib-card__kind">tekst</span>}
                 <span className="pek-lib-card__expiry" data-soon={expiry.soon}>
                   {expiry.text}
                 </span>
               </div>
+              {item.typography && <p className="pek-lib-card__type" title="Typografien teksten står i">{typographyLine(item.typography)}</p>}
               {item.note && <p className="pek-lib-card__note">{item.note}</p>}
               {item.description && <p className="pek-lib-card__desc">{item.description}</p>}
               {item.tags.length > 0 && <p className="pek-lib-card__tags">{item.tags.map((t) => `#${t}`).join(" ")}</p>}

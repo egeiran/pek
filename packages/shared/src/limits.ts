@@ -20,6 +20,9 @@ export const LIMITS = {
   elementsInside: 100,
   references: 10,
   thread: 500,
+  // Markert tekst (plan §7.12): teksten nøyaktig, og litt før og etter for å finne den igjen (TextQuoteSelector)
+  quote: 1000,
+  quoteContext: 64,
   // «Gjør som dette» og banken (plan §7.11)
   refNote: 500,        // din notat ved fanging
   refDescription: 500, // agentens beskrivelse

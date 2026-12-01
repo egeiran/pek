@@ -7,6 +7,26 @@ Har du allerede satt opp M1, gå rett til **«Nytt i M3»** og **«Nytt i M2»**
 > Stiene under antar at repoet ligger i `~/dev/Prosjekter/pek`. Ligger det et annet sted, bytt ut den delen.
 > Bytter du Node-versjon med nvm, endres stien til `node`. Kjør da `pek uninstall` og `pek install` (eller `pek setup` og gjør det for hånd).
 
+## Nytt 1.12: Pek-modus og markert tekst
+
+Etter oppdatering: start daemonen på nytt (protokoll 6; `pek doctor` sier fra om en gammel), last extensionen på nytt, og
+**start Claude-økter på nytt**: en økt fra før kjører en gammel `pek mcp`, og der feiler `list_pins` med en gang det
+finnes en tekstpin i repoet.
+- [ ] **Pek-modus på localhost:** trykk **⌥⇧P** i playground. En pille øverst sier «Pek-modus». Beveg musa uten å holde
+      noe: siktet følger. Klikk «Bestill nå»: popoveren åpnes, men modalen gjør ikke det. Lagre med Enter: pillen står
+      fortsatt. Scroll virker. **Esc** avslutter (knappen øverst på skinnen gjør det samme).
+- [ ] **Markert tekst:** i Pek-modus, dra over et par ord i et produktkort. Du ser en lime merkepenn mens du drar, og
+      popoveren åpnes under siste linje med ordene i tittelen. Lagre. Ordene har en svak merkepenn og prikken ved
+      slutten. Last siden på nytt: de er der fortsatt. `list_pins` sier «tekst «…» i ProductCard».
+- [ ] **På tvers:** dra fra navnet til beskrivelsen i et kort. Pinen hører til kortet.
+- [ ] **Uten modus:** marker et ord som vanlig med musa, hold ⌥ og klikk i markeringen: en tekstpin. Dobbeltklikk på et
+      ord og ⌥-klikk gir en vanlig elementpin (ikke støttet ennå).
+- [ ] **Tekst som roterer (#8):** på `/pricing` bytter «Ukens bønne» ord hvert 2. sekund. ⌥-klikk ordet og lagre:
+      prikken blir stående mens ordet bytter, og etter en reload.
+- [ ] **Tekstreferanse:** på en annen side, ⌥⇧P, og dra over en overskrift. Merkepennen er blå. Lagre: i biblioteket
+      står det «tekst» og typografien på kortet (f.eks. «Inter · 48px/56px · 700»). Modusen står til Esc.
+- [ ] **Agenten:** si «fiks pinsene mine» med en tekstpin i køen. Agenten finner ordene i koden og endrer akkurat dem.
+
 ## Nytt i M3: «Gjør som dette» (referanser fra andres sider)
 
 Etter oppdatering: start daemonen på nytt (`pek doctor` sier fra om en gammel), last extensionen på nytt på
@@ -14,7 +34,8 @@ Etter oppdatering: start daemonen på nytt (`pek doctor` sier fra om en gammel),
 gammel `pek mcp`, som verken har de nye verktøyene eller gjerdet rundt sidens innhold, og som viser referansene på en
 pin rett i JSON-en.
 - [ ] **Hurtigtasten:** på en hvilken som helst side (en du liker utseendet på), trykk **⌥⇧P**. En pille øverst
-      sier «Klikk et element». Klikk en knapp, skriv `liker radiusen #knapp`, Enter. Toasten sier «Lagret i banken».
+      sier «Pek-modus». Klikk en knapp, skriv `liker radiusen #knapp`, Enter. Toasten sier «Lagret i banken», og modusen
+      står til Esc.
       `ls ~/.pek/refs` viser en `.json`, en `.png` og en `.thumb.png`. Står det ingen hurtigtast i innstillingene, sett
       den på `chrome://extensions/shortcuts`.
 - [ ] **Område:** ⌥⇧P, og dra over en seksjon i stedet for å klikke.
@@ -139,6 +160,8 @@ som allerede kjører?
 | Enhetstester (skjema og grenser, daemon, lagring, økter, sending, worktrees, MCP, hook, `pek doctor`, `pek install`/`uninstall` mot en falsk `claude` og midlertidige mapper, tekstsøk og -skriving med JS og oxc som orakler, økttitler, selector, komponentkjede, re-ankring, crop, velgeren) | `pnpm -r test` | 291 grønne (shared 24, extension 55, daemon 212) |
 | Referanser (§7.11, 29.11): banken (utløp, «behold», tak, forslag, kopier på pins, symlinker), valg og smaksprofil, gjerdet rundt sidens innhold i MCP, skills i `pek install`/`uninstall`/`doctor`, rensing av HTML og designverdier, filmstripens geometri, panelets plassering, «aldri her», og at «arm» fra hurtigtasten ikke forsvinner før fangingen er lastet | `pnpm -r test` | 361 grønne (shared 31, extension 77, daemon 253) |
 | Referanser i ekte Chrome (13 steg): lytteren er av som standard; ⇧⌥-klikk på en annen side lagrer notat, tagger, designverdier og bilde uten at knappens handler kjører; siden kan ikke fake ⇧⌥-klikk; «Legg ved utkastet» fra en annen fane; «som denne» og biblioteket (søk, behold, legg ved, dra, fest, pille, verktøylinjeikonet; siden kan ikke lese det); et valg fra MCP via toasten til pinen; forslag, smaksprofil og Referanser-fanen; et ekte filmstripe-opptak; ⇧-tapp tilbake til pin; «aldri her» og fangemodus | `pnpm e2e` | 43/43 grønne (hele løkken) |
+| Pek-modus og markert tekst (§7.12, 1.12): tekstankring (mellomromsmodell, sitat, prefix/suffix, på tvers av elementer), stabile selectorer (#8), merkepennen i bildet, typografi, modus-køen, skjema og `summarizePin`, MCP med tekstpin og typografi i gjerdet | `pnpm -r test` | 431 grønne (shared 35, extension 135, daemon 261) |
+| Pek-modus i ekte Chrome (6 nye steg): modusen på localhost (hover og klikk uten tast, siden får ikke klikket, står etter lagring, scroll, Esc, sidens modal ser ikke Esc, syntetiske trykk gjør ingenting); tekstpin med sitat, komponent og merkepenn i bildet, `list_pins`/`get_pin`; markering på tvers og etter reload; ⌥-klikk i egen markering, ikke i sidens; et roterende ord (#8); tekstreferanse med typografi på en annen side | `pnpm e2e` | 50/50 grønne (hele løkken) |
 | Hele løkken i ekte Chrome uten agent (30 steg, inkl. rediger tekst og angre). Inkluderer at siden ikke kan lage falske pins eller styre velgeren, at tekst siden setter inn i et felt ikke blir med ved neste tastetrykk, at siden ikke kan sende et svar med et Enter den styrer inn i feltet, at ⌥ under sidens eget trykk lar siden få slippet, at «hele siden» lukker velgeren, at et skjult element gir en pin uten element, at ⌥-klikk mens siden laster ikke laster ned, at kort og utkast ikke legger seg oppå hverandre, og «Send til økt» med en falsk `claude` og Terminal | `pnpm e2e` | 30/30 grønne |
 | «Send til økt» mot det ekte: `claude agents` gjennom `/sessions`, og et ekte Terminal-vindu fra launcheren | (manuelt skript) | Riktige økter; vinduet startet `claude` med riktig økt-id, navn og modus |
 | Skjermbilde på Retina (synlig vindu på MacBook-skjermen) | `PEK_E2E_HEADED=1 pnpm e2e` | 2×, skarpt |

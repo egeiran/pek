@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cropRect } from "@/lib/crop";
+import { cropRect, marksInCrop } from "@/lib/crop";
 
 describe("cropRect", () => {
   const viewport = { width: 1000, height: 800 };
@@ -18,5 +18,16 @@ describe("cropRect", () => {
 
   it("returns null for an element entirely outside the viewport", () => {
     expect(cropRect({ x: 0, y: 2000, width: 100, height: 40 }, viewport, 1000)).toBeNull();
+  });
+});
+
+describe("marksInCrop (the highlighter painted into the picture, plan §7.12)", () => {
+  it("moves the marks into the crop's device pixels, scales them, and clips what sticks out", () => {
+    const viewport = { width: 1000, height: 800 };
+    const source = cropRect({ x: 100, y: 100, width: 50, height: 20 }, viewport, 2000)!; // 152,152 196×136
+    expect(marksInCrop([{ x: 100, y: 100, width: 50, height: 20 }], source, 2)).toEqual([{ x: 48, y: 48, width: 100, height: 40 }]);
+    expect(marksInCrop([{ x: 100, y: 100, width: 50, height: 20 }], source, 2, 0.5)).toEqual([{ x: 24, y: 24, width: 50, height: 20 }]);
+    expect(marksInCrop([{ x: 0, y: 100, width: 120, height: 20 }], source, 2)).toEqual([{ x: 0, y: 48, width: 88, height: 40 }]);
+    expect(marksInCrop([{ x: 500, y: 500, width: 10, height: 10 }], source, 2)).toEqual([]);
   });
 });
