@@ -212,7 +212,7 @@ export function captureElement(el: Element, win: Window = window): ReferenceCapt
 }
 
 /**
- * A reference to an area (⇧⌥ + drag): only what lies in the area. The container can be the whole
+ * A reference to an area (⌥⇧ + drag): only what lies in the area. The container can be the whole
  * <body> (an area across sections), so its HTML and text are never taken: those of the elements
  * inside are, and the container's own look only when it is not the page itself.
  */

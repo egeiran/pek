@@ -1,4 +1,4 @@
-// «Gjør som dette» (plan §7.11): ⇧⌥-hover outlines an element, ⇧⌥-click (or ⇧⌥-drag for an area)
+// «Gjør som dette» (plan §7.11): ⌥⇧-hover outlines an element, ⌥⇧-click (or ⌥⇧-drag for an area)
 // opens a small popover, Enter saves it in the bank. After the wake key (⌥⇧P, Pek-modus, plan §7.12) a
 // plain click does the same, and a plain drag over text saves the words and their typography, until Esc
 // or ⌥⇧P again. Runs on dev pages beside the overlay (its own Shadow DOM host), and on any
@@ -13,12 +13,14 @@ import { captureArea, captureElement, captureText, parseTags } from "@/lib/desig
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { backgroundsOf, pagePrefersDark, surfaceFor, type Surface } from "@/lib/look";
 import { ERROR_TEXT, type DraftTarget, type PekErrorCode } from "@/lib/messages";
-import { isReferenceGesture, onArm, refMode, requestHide } from "@/lib/ref-mode";
+import { isReferenceGesture, onArm, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
 import { selectorFor } from "@/lib/selector";
 import { caretAt, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { send, whileHidden } from "@/lib/send";
 import { BankPanel } from "./BankPanel";
-import { CheckIcon, CloseIcon, Kbd } from "@/lib/ui/icons";
+import { CheckIcon, CloseIcon, Kbd, LibraryIcon, PagePlusIcon, PointerIcon, StackIcon } from "@/lib/ui/icons";
+import { useRailEdge } from "@/lib/ui/use-rail";
+import { Dock } from "./Dock";
 import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
 import { Rich } from "@/lib/ui/rich";
 import { useLook } from "@/lib/ui/use-look";
@@ -50,6 +52,21 @@ interface Toast {
   text: string;
   action?: { label: string; run: () => void };
 }
+
+/**
+ * «Fanget her» (#30): what this tab saved on this page while it was open. Only what the content script itself
+ * already has: nothing from the bank is ever shown on another site (plan §7.11).
+ */
+interface Captured {
+  id: string;
+  label: string;
+  note: string;
+  tags: string[];
+  at: number;
+}
+
+/** Background lets a tab delete only what it saved in the last 2 minutes (plan §7.11). */
+const UNDO_MS = 2 * 60_000;
 
 function nextFrames(count: number): Promise<void> {
   return new Promise((resolve) => {
@@ -84,6 +101,15 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const [toast, setToast] = useState<Toast | null>(null);
   const [capturing, setCapturing] = useState(false);
   const theme = useLook(); // followed live (#26)
+  const [edge, moveRail] = useRailEdge();
+  const [captured, setCaptured] = useState<Captured[]>([]);
+  const [showCaptured, setShowCaptured] = useState(false);
+  // «Angre» goes when background would refuse it (2 minutes): look again every 10 s while the list is open.
+  useEffect(() => {
+    if (!showCaptured) return;
+    const timer = setInterval(() => setFrame((n) => n + 1), 10_000);
+    return () => clearInterval(timer);
+  }, [showCaptured]);
   const [, setFrame] = useState(0);
   const draftRef = useRef<Draft | null>(null);
   const armedRef = useRef(false);
@@ -123,8 +149,9 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     setHover(null);
   }, []);
 
-  const open = useCallback(async (kind: Draft["kind"], el: Element, area?: Rect) => {
+  const open = useCallback(async (kind: Draft["kind"], el: Element, area?: Rect, label?: string) => {
     setHover(null);
+    setShowCaptured(false);
     const targetResult = await send("draftTarget", {});
     const target = targetResult.ok ? targetResult.data : null;
     const rect = el.getBoundingClientRect();
@@ -133,7 +160,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       el,
       rect: area ? new DOMRect(area.x, area.y, area.width, area.height) : rect,
       ...(area ? { area } : {}),
-      label: kind === "area" ? `område ${Math.round(area?.width ?? 0)}×${Math.round(area?.height ?? 0)}` : labelOf(el),
+      label: label ?? (kind === "area" ? `område ${Math.round(area?.width ?? 0)}×${Math.round(area?.height ?? 0)}` : labelOf(el)),
       note: "",
       saving: false,
       target,
@@ -213,6 +240,22 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     history.current.forget("note");
   }, []);
 
+  /** «Angre» in the toast or «Fanget her»: out of the bank again (background allows it for 2 minutes). */
+  const undoCapture = useCallback(
+    async (id: string) => {
+      const undo = await send("deleteReference", { id });
+      if (undo.ok) {
+        setCaptured((list) => {
+          const rest = list.filter((item) => item.id !== id);
+          if (rest.length === 0) setShowCaptured(false); // nothing left to show, and its button is off then
+          return rest;
+        });
+      } else setCaptured((list) => list.map((item) => (item.id === id ? { ...item, at: 0 } : item))); // too late: no «Angre»
+      showToast(undo.ok ? "Fjernet fra banken" : ERROR_TEXT[undo.error]);
+    },
+    [showToast],
+  );
+
   const save = useCallback(async () => {
     const current = draftRef.current;
     if (!current || current.saving) return;
@@ -246,14 +289,15 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     history.current.forget("note");
     // Pek-modus stays on after a save (plan §7.12): the point is to capture one thing after another.
     const id = result.data.ref.id;
+    setCaptured((list) => [{ id, label: current.label, note, tags, at: Date.now() }, ...list].slice(0, 20));
     const lost = result.data.filmstripLost ? " (bevegelsen gikk tapt: ta den opp på nytt)" : "";
     showToast(`${result.data.attachedTo ? `Lagret i banken og lagt ved utkastet på ${result.data.attachedTo}` : "Lagret i banken · utløper om 60 dager uten bruk"}${lost}`, {
       label: "Angre",
-      run: () => void send("deleteReference", { id }).then((undo) => showToast(undo.ok ? "Fjernet fra banken" : ERROR_TEXT[undo.error])),
+      run: () => void undoCapture(id),
     });
-  }, [showToast, host, hidePek]);
+  }, [showToast, host, hidePek, undoCapture]);
 
-  // Loaded by the idle listener's ⇧⌥-press: open on the element that was pressed (the listener kept the page from seeing it).
+  // Loaded by the idle listener's ⌥⇧-press: open on the element that was pressed (the listener kept the page from seeing it).
   useEffect(() => {
     const scope = globalThis as unknown as { __pekPendingCapture?: { x: number; y: number; at: number } };
     const pending = scope.__pekPendingCapture;
@@ -319,10 +363,10 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       if (isOurs(event) || !active(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      // Only real presses: a page script can dispatch a ⇧⌥-click to save something in your bank.
+      // Only real presses: a page script can dispatch a ⌥⇧-click to save something in your bank.
       if (!event.isTrusted || event.button !== 0 || draftRef.current) return;
       if (event.type === "pointerdown") {
-        // In Pek-modus a plain drag that starts on a letter marks text; ⇧⌥ (or a start off the text) draws an area.
+        // In Pek-modus a plain drag that starts on a letter marks text; ⌥⇧ (or a start off the text) draws an area.
         const onText = armedRef.current && !isReferenceGesture(event) && startsOnText(document, event.clientX, event.clientY);
         gesture.current = { x: event.clientX, y: event.clientY, moved: false, caret: onText ? caretAt(document, event.clientX, event.clientY) : null };
       }
@@ -426,9 +470,51 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     setDraft({ ...current, note: next });
   };
 
+  const railAt = { right: [innerWidth - 28, innerHeight / 2], left: [28, innerHeight / 2], top: [innerWidth / 2, 28], bottom: [innerWidth / 2, innerHeight - 28] }[edge];
   const groundAt = (x: number, y: number): Surface =>
     groundOf(document.elementsFromPoint(x, y).find((el) => el !== host && !host.contains(el)) ?? document.body);
   const surfaceAt = (x: number, y: number): Surface => (theme === "auto" ? groundAt(x, y) : "dark");
+
+  const railSurface: Surface = armed && where === "foreign" ? surfaceAt(railAt[0]!, railAt[1]!) : "dark";
+  /** «Fanget her» (#30): this tab's captures on this page, with «Angre» while background still allows it. */
+  const capturedPanel = (
+    <div className="pek-loose__list pek-captured" data-surface={railSurface} role="dialog" aria-label="Fanget her" data-testid="captured-panel">
+      <p className="pek-pins__title">Fanget her</p>
+      <ul>
+        {captured.map((item) => (
+          <li key={item.id} data-ref-id={item.id}>
+            <div className="pek-loose__head">
+              <span className="pek-ref-badge">referanse</span>
+              <span className="pek-loose__comment">{item.label}</span>
+            </div>
+            {(item.note || item.tags.length > 0) && (
+              <p className="pek-captured__note">
+                {item.note}
+                {item.tags.length > 0 && <span className="pek-captured__tags"> {item.tags.map((tag) => `#${tag}`).join(" ")}</span>}
+              </p>
+            )}
+            {Date.now() - item.at < UNDO_MS && (
+              <div className="pek-card__actions">
+                <span style={{ marginLeft: "auto" }} />
+                <button
+                  type="button"
+                  className="pek-button pek-button--sm"
+                  data-testid="captured-undo"
+                  tabIndex={-1}
+                  onClick={(event) => {
+                    if (realPointerClick(event)) void undoCapture(item.id);
+                  }}
+                >
+                  Angre
+                </button>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="pek-pins__empty">Notat og tagger endrer du i biblioteket.</p>
+    </div>
+  );
 
   // The library is a sibling of the click-through layer, first in both branches so it keeps its state.
   const panel = <BankPanel groundAt={groundAt} capturing={capturing} theme={theme} />;
@@ -441,7 +527,11 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const lastMark = marks?.at(-1);
   const popoverAnchor = lastMark ? new DOMRect(lastMark.x, lastMark.y, lastMark.width, lastMark.height) : draftRect;
   let popoverStyle: CSSProperties | undefined;
-  if (popoverAnchor) {
+  const wholePage = !!draft?.area && draft.area.x === 0 && draft.area.y === 0 && draft.area.width === innerWidth;
+  if (wholePage) {
+    // «Hele siden»: at the top in the middle, and below a rail on the top edge (#30).
+    popoverStyle = { top: edge === "top" ? 72 : 16, left: Math.max(8, (innerWidth - POPOVER_WIDTH) / 2), width: POPOVER_WIDTH };
+  } else if (popoverAnchor) {
     const below = popoverAnchor.bottom + 8 + POPOVER_HEIGHT < innerHeight;
     const top = below ? popoverAnchor.bottom + 8 : Math.max(8, popoverAnchor.top - 8 - POPOVER_HEIGHT);
     const left = Math.min(Math.max(8, popoverAnchor.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
@@ -451,7 +541,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   return (
     <>
     {panel}
-    <div className="pek-layer" data-theme={theme} data-where={where}>
+    <div className="pek-layer" data-theme={theme} data-where={where} data-rail={edge}>
       {hover && hoverRect && hoverGround && !draft && (
         <>
           <div key={keyOf(hover)} className="pek-outline pek-outline--ref" data-ground={hoverGround} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
@@ -534,10 +624,77 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
           </div>
         </div>
       )}
-      {armed && !draft && (
-        <div className="pek-ref-armed" data-surface={surfaceAt(innerWidth / 2, 30)} role="status">
-          <span className="pek-ref-badge">Pek-modus</span> Klikk et element · dra over tekst eller et område <Kbd>esc</Kbd>
-        </div>
+      {/* Pek-modus (#30): a thin blue line round the window instead of a pill in the page's header. */}
+      {armed && <div className="pek-frame" data-kind="ref" data-testid="mode-frame" role="status" aria-label="Pek-modus er på: esc avslutter" />}
+      {armed && where === "foreign" && (
+        <Dock
+          edge={edge}
+          onMove={moveRail}
+          surface={railSurface}
+          label="Pek"
+          panel={showCaptured ? capturedPanel : null}
+        >
+          <button
+            type="button"
+            className="pek-rail__btn"
+            data-kind="mode"
+            data-testid="mode"
+            aria-pressed="true"
+            aria-label="Pek-modus er på: esc eller klikk for å avslutte"
+            title="Pek-modus er på: esc eller klikk for å avslutte"
+            tabIndex={-1}
+            onClick={(event) => {
+              if (realPointerClick(event)) disarm();
+            }}
+          >
+            <PointerIcon />
+          </button>
+          <button
+            type="button"
+            className="pek-rail__btn"
+            data-kind="library"
+            data-testid="rail-library"
+            aria-label="Biblioteket: referansene dine"
+            title="Biblioteket: referansene dine"
+            tabIndex={-1}
+            onClick={(event) => {
+              if (realPointerClick(event)) requestPanel({ beside: true });
+            }}
+          >
+            <LibraryIcon />
+          </button>
+          <button
+            type="button"
+            className="pek-rail__btn"
+            data-kind="new-page"
+            data-testid="page-ref"
+            aria-label="Hele siden som referanse"
+            title="Hele siden som referanse (det du ser nå)"
+            tabIndex={-1}
+            onClick={(event) => {
+              if (realPointerClick(event)) void open("area", document.body, { x: 0, y: 0, width: innerWidth, height: innerHeight }, "hele siden");
+            }}
+          >
+            <PagePlusIcon />
+          </button>
+          <button
+            type="button"
+            className="pek-rail__btn"
+            data-kind="captured"
+            data-testid="captured"
+            aria-expanded={showCaptured}
+            aria-label={`Fanget her: ${captured.length}`}
+            title={`Fanget her: ${captured.length}`}
+            disabled={captured.length === 0}
+            tabIndex={-1}
+            onClick={(event) => {
+              if (realPointerClick(event)) setShowCaptured((v) => !v);
+            }}
+          >
+            <StackIcon />
+            {captured.length > 0 && <span className="pek-rail__n">{captured.length}</span>}
+          </button>
+        </Dock>
       )}
       {toast && (
         <div className="pek-toast" data-surface={surfaceAt(innerWidth / 2, innerHeight - 44)} role="status">

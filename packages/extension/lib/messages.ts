@@ -85,11 +85,17 @@ export interface RequestMap {
   sendPin: { request: { id: string; send: SendRequest }; response: { pin: Pin; delivery: Delivery } };
   /** The user's answer to the agent's question on a pin (plan §7.10). */
   replyToPin: { request: { id: string; text: string }; response: Pin };
+  /** Change the user's own comment on an active pin (1.12, protocol 7). */
+  editPinComment: { request: { id: string; comment: string }; response: Pin };
   /** «Fjern» and its «Angre» (plan §7.5). */
   setPinStatus: { request: { id: string; status: PinStatus }; response: Pin };
   editText: { request: { edit: TextEditRequest }; response: TextEditResult };
   undoTextEdit: { request: { id: string }; response: { file: string; line: number } };
   openOptions: { request: Record<string, never>; response: null };
+  /** The pin list (#30): open this pin once the page it is on has loaded in this tab (a dev page only). */
+  openAfterLoad: { request: { id: string }; response: null };
+  /** On load: the pin the list asked to open here, once, if it was asked for in the last 30 s. */
+  takeOpenAfterLoad: { request: Record<string, never>; response: string | null };
 
   // ---- «Gjør som dette» (plan §7.11) ----
   /** Save a capture in the bank; background takes the screenshot. `attach`: also put it on the open draft. */
@@ -115,7 +121,7 @@ export interface RequestMap {
    */
   issuePanelKey: { request: Record<string, never>; response: { key: string } };
   claimPanelKey: { request: { key: string }; response: { ok: boolean } };
-  /** From the idle listener on other sites: ⇧⌥ was pressed, load the capture UI in this tab. */
+  /** From the idle listener on other sites: ⌥⇧ was pressed, load the capture UI in this tab. */
   wakeCapture: { request: Record<string, never>; response: null };
 
   // ---- the library (extension page in the floating panel; refused from content scripts) ----

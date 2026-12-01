@@ -2,8 +2,9 @@ import { Children, useEffect, useState, type ReactNode } from "react";
 import { ERROR_TEXT } from "@/lib/messages";
 import { send } from "@/lib/send";
 import { LOOK_KEY, type Theme } from "@/lib/look";
+import { DEFAULT_REF_SETTINGS, normalizeRefSettings, REF_SETTINGS_KEY, type RefSettings } from "@/lib/ref-settings";
 import { DEFAULT_PORT, normalizeSettings, SCREENSHOT_ORIGINS, SETTINGS_KEY, type Settings } from "@/lib/settings";
-import { CameraIcon, CheckIcon, Kbd, LookIcon, PlugIcon } from "@/lib/ui/icons";
+import { CameraIcon, CheckIcon, Kbd, LookIcon, PlugIcon, PointerIcon } from "@/lib/ui/icons";
 import { Rich } from "@/lib/ui/rich";
 import { useLook, usePageSurface } from "@/lib/ui/use-look";
 
@@ -23,6 +24,9 @@ export function Options() {
   const [editing, setEditing] = useState(false);
   const [screenshots, setScreenshots] = useState<boolean | null>(null);
   const [shortcut, setShortcut] = useState<string | null>(null);
+  // «Fang» (#32): Pek-modus and the listener on all sites, beside the screenshots that need the same permission.
+  const [refSettings, setRefSettings] = useState<RefSettings>(DEFAULT_REF_SETTINGS);
+  const [neverHere, setNeverHere] = useState("");
   const stored = useLook();
   // The choice shows at once; storage confirms it a moment later (and a change from elsewhere wins then).
   const [picked, setPicked] = useState<Theme | null>(null);
@@ -59,7 +63,27 @@ export function Options() {
     });
     void browser.permissions.contains({ origins: SCREENSHOT_ORIGINS }).then(setScreenshots);
     void browser.commands.getAll().then((commands) => setShortcut(commands.find((c) => c.name === "wake-capture")?.shortcut || ""));
+    void browser.storage.local.get(REF_SETTINGS_KEY).then((stored) => {
+      const value = normalizeRefSettings(stored[REF_SETTINGS_KEY]);
+      setRefSettings(value);
+      setNeverHere(value.neverHere.join("\n"));
+    });
   }, []);
+
+  async function saveRefSettings(next: RefSettings) {
+    const value = normalizeRefSettings(next);
+    setRefSettings(value);
+    setNeverHere(value.neverHere.join("\n"));
+    await browser.storage.local.set({ [REF_SETTINGS_KEY]: value });
+  }
+
+  async function toggleAllSites() {
+    if (refSettings.allSites) return saveRefSettings({ ...refSettings, allSites: false });
+    // The listener needs «alle nettsteder», the same permission as screenshots: asked inside the click.
+    const ok = screenshots || (await browser.permissions.request({ origins: SCREENSHOT_ORIGINS }));
+    setScreenshots(ok);
+    if (ok) await saveRefSettings({ ...refSettings, allSites: true });
+  }
 
   function chooseTab(next: "general" | "references") {
     setTab(next);
@@ -214,6 +238,51 @@ export function Options() {
                 <p className="pek-row__hint">Et utsnitt av elementet følger pinen. Bildet går bare til daemonen på maskinen din.</p>
               </Row>
 
+              <Row
+                icon={<PointerIcon />}
+                title="Pek-modus og fanging"
+                status={
+                  <span className="pek-state" data-status={refSettings.allSites ? "ok" : "off"} data-testid="all-sites-state">
+                    {refSettings.allSites ? "⌥⇧-klikk overalt" : "Med hurtigtasten"}
+                  </span>
+                }
+              >
+                <p className="pek-row__hint">
+                  <Kbd>{shortcut || "⌥⇧P"}</Kbd> eller Pek-ikonet slår på Pek-modus i fanen: klikk, dra over tekst eller dra et område, uten å holde noe. På
+                  localhost blir det pins, ellers referanser. <Kbd>esc</Kbd> avslutter.
+                  {shortcut === "" && " Hurtigtasten er ikke satt: velg den på chrome://extensions/shortcuts."}
+                </p>
+                <label className="pek-check">
+                  <input
+                    type="checkbox"
+                    checked={refSettings.allSites}
+                    onChange={(event) => {
+                      if (event.nativeEvent.isTrusted) void toggleAllSites();
+                    }}
+                    data-testid="all-sites"
+                  />
+                  <span>
+                    <strong>Fang på alle sider:</strong> <Kbd>⌥⇧</Kbd>-klikk fanger en referanse uten modusen. En liten lytter på alle sider, som ikke gjør
+                    noe før du holder <Kbd>⌥⇧</Kbd>. Krever samme tillatelse som skjermbilder. Aldri i inkognito.
+                  </span>
+                </label>
+                {refSettings.allSites && (
+                  <label className="pek-field-label">
+                    Aldri på disse sidene (én per linje)
+                    <textarea
+                      className="pek-field"
+                      rows={3}
+                      spellCheck={false}
+                      value={neverHere}
+                      placeholder="https://mail.google.com"
+                      onChange={(event) => setNeverHere(event.target.value)}
+                      onBlur={() => void saveRefSettings({ ...refSettings, neverHere: neverHere.split(/\s+/).filter(Boolean) })}
+                      data-testid="never-here"
+                    />
+                  </label>
+                )}
+              </Row>
+
               <Row icon={<LookIcon />} title="Utseende">
                 <div className="pek-looks" role="radiogroup" aria-label="Utseende">
                   <LookTile
@@ -243,7 +312,7 @@ export function Options() {
               <h2>På alle sider</h2>
               <dl className="pek-keymap">
                 <Key keys={[shortcut || "⌥⇧P"]} what="Pek-modus: klikk og marker uten tast" />
-                <Key keys={["⇧⌥", "klikk"]} what="Referanse (på localhost alltid)" />
+                <Key keys={["⌥⇧", "klikk"]} what="Referanse (på localhost alltid)" />
               </dl>
               <p className="pek-row__hint">
                 Så skriver du «fiks pinsene mine» i Claude Code.

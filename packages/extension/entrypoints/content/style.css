@@ -259,38 +259,20 @@
   box-shadow: inset 0 -2px 0 rgb(var(--ref-rgb) / 0.9);
 }
 
-/* «Pek-modus · esc»: top centre, like the capture pill, and click-through. */
-.pek-mode {
+/*
+ * Pek-modus (#30): a thin line round the whole window, lime for pins and blue for references, instead of a pill
+ * that sat in the middle of the page's own header. Click-through, and gone while Pek takes a screenshot.
+ */
+.pek-frame {
   position: fixed;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--radius-pill);
-  color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--border);
-  box-shadow: inset 0 1px 0 var(--hi), var(--shadow);
-  font: 500 var(--fs-md)/1 var(--sans);
+  inset: 0;
+  z-index: 1;
   pointer-events: none;
-  animation: pek-fade var(--dur) var(--ease-out);
+  box-shadow: inset 0 0 0 2px rgb(var(--lime-rgb) / 0.95), inset 0 0 0 3px rgb(var(--ink-rgb) / 0.22);
 }
 
-.pek-mode svg {
-  width: 14px;
-  height: 14px;
-  color: var(--mark);
-}
-
-.pek-mode__name {
-  font-weight: 700;
-}
-
-.pek-mode__hint {
-  color: var(--muted);
+.pek-frame[data-kind="ref"] {
+  box-shadow: inset 0 0 0 2px rgb(var(--ref-rgb) / 0.9), inset 0 0 0 3px rgb(var(--ink-rgb) / 0.18);
 }
 
 .pek-rail__btn[data-kind="mode"][aria-pressed="true"] {
@@ -619,16 +601,97 @@
 
 /* ---------- the rail: fixed pins and pins without an element ---------- */
 
+/*
+ * The dock (#30): the rail and what opens beside it, on the middle of one edge. A flex row (or column on the top and
+ * bottom), ordered so that a list or panel is always on the page's side of the rail. Drag the rail and let go: it
+ * goes to the nearest edge (lib/rail.ts). The dock itself lets clicks through; the rail and panels do not.
+ */
+.pek-dock {
+  position: fixed;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.pek-dock > * {
+  pointer-events: auto;
+}
+
+.pek-dock[data-edge="right"] { right: 10px; top: 50%; flex-direction: row-reverse; transform: translateY(-50%); }
+.pek-dock[data-edge="left"] { left: 10px; top: 50%; flex-direction: row; transform: translateY(-50%); }
+.pek-dock[data-edge="top"] { top: 10px; left: 50%; flex-direction: column; transform: translateX(-50%); }
+.pek-dock[data-edge="bottom"] { bottom: 10px; left: 50%; flex-direction: column-reverse; transform: translateX(-50%); }
+
+/* While dragged: the rail under the pointer, and nothing beside it. */
+.pek-dock[data-edge][data-dragging] {
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+}
+
+.pek-dock[data-dragging] .pek-rail {
+  cursor: grabbing;
+  box-shadow: inset 0 1px 0 var(--hi), var(--shadow), 0 0 0 2px var(--mark);
+}
+
+/* Dragged, the rail is only its pointer button (1.12); Dock.tsx glides it to the pointer and back to an edge. */
+.pek-dock[data-dragging] .pek-rail > :not(:first-child) {
+  display: none;
+}
+
+.pek-dock[data-landing] .pek-rail > :not(:first-child) {
+  animation: pek-rail-in 0.24s var(--ease-out) 0.26s both;
+}
+
 .pek-rail {
   animation: pek-fade var(--dur) ease-out both;
-  right: 10px;
-  top: 50%;
+  user-select: none;
+  -webkit-user-select: none;
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: 5px;
   border-radius: var(--radius-pill);
-  transform: translateY(-50%);
+  touch-action: none;
+}
+
+.pek-dock .pek-rail {
+  position: relative;
+}
+
+/* Where to take hold of the rail (#30): the end of it, and the gaps between the buttons. */
+.pek-rail__grip {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 18px;
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: grab;
+}
+
+.pek-rail__grip svg {
+  width: 14px;
+  height: 14px;
+  transform: rotate(90deg); /* the dots lie across a standing rail */
+}
+
+.pek-dock[data-edge="top"] .pek-rail__grip,
+.pek-dock[data-edge="bottom"] .pek-rail__grip {
+  width: 18px;
+  height: 34px;
+}
+
+.pek-dock[data-edge="top"] .pek-rail__grip svg,
+.pek-dock[data-edge="bottom"] .pek-rail__grip svg {
+  transform: none;
+}
+
+.pek-dock[data-edge="top"] .pek-rail,
+.pek-dock[data-edge="bottom"] .pek-rail {
+  flex-direction: row;
 }
 
 .pek-rail__btn {
@@ -682,15 +745,22 @@
 
 .pek-loose__list {
   animation: pek-fade var(--dur) ease-out both;
-  right: 60px;
-  top: 50%;
   width: 300px;
   max-height: 60vh;
   margin: 0;
   padding: 8px;
   overflow: auto;
   list-style: none;
-  transform: translateY(-50%);
+}
+
+.pek-dock .pek-loose__list,
+.pek-dock .pek-pins {
+  position: relative;
+}
+
+.pek-dock[data-edge="top"] :is(.pek-loose__list, .pek-pins),
+.pek-dock[data-edge="bottom"] :is(.pek-loose__list, .pek-pins) {
+  max-height: calc(100vh - 100px);
 }
 
 .pek-loose__list li {
@@ -713,6 +783,236 @@
 .pek-loose__comment {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* ---------- finding a pin, and changing its comment (1.12) ---------- */
+
+.pek-outline--locate {
+  animation: pek-locate 1.6s var(--ease-out) 0.35s both;
+}
+
+.pek-outline--locate::after {
+  display: none;
+}
+
+.pek-edit {
+  display: block;
+  margin: 2px 0 8px;
+  padding: 8px 10px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--field);
+}
+
+.pek-edit:focus-within {
+  border-color: var(--mark);
+}
+
+.pek-edit__input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  max-height: 200px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: var(--fs-lg)/1.4 var(--sans);
+  resize: none;
+  field-sizing: content;
+  caret-color: var(--mark);
+}
+
+.pek-edit .pek-keys {
+  margin-top: 6px;
+}
+
+/* ---------- the pin list on the rail (#30) ---------- */
+
+/* Text from pins, drawn from an attribute: window.find() in the page can search text in a closed shadow root, but
+   not generated content (review 1.12). */
+.pek-gen::before {
+  content: attr(data-t);
+}
+
+.pek-pins {
+  width: 340px;
+  padding: var(--space-5);
+}
+
+.pek-pins ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pek-pins__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 6px;
+}
+
+.pek-pins__title {
+  margin: 0;
+  font-weight: 700;
+}
+
+.pek-pins__filters {
+  display: flex;
+  gap: 4px;
+  padding: 0 2px 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.pek-pins__filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--control-sm);
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font: 500 var(--fs-sm)/1 var(--sans);
+  cursor: pointer;
+}
+
+.pek-pins__filter[aria-selected="true"] {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 1px var(--accent-edge);
+}
+
+.pek-pins__filter[data-filter="waiting"] .pek-pins__count:not(:empty) { color: var(--warn); }
+.pek-pins__filter[aria-selected="true"] .pek-pins__count { color: inherit; }
+
+.pek-pins__count {
+  font: 700 var(--fs-micro)/1 var(--mono);
+}
+
+.pek-pins__route {
+  margin: 10px 2px 4px;
+  color: var(--muted);
+  font: 600 var(--fs-xs)/1.2 var(--mono);
+  letter-spacing: 0.02em;
+}
+
+.pek-pins .pek-pins__row {
+  padding: 0;
+  border-radius: var(--radius-md);
+}
+
+.pek-pins .pek-pins__row + .pek-pins__row {
+  margin-top: 2px;
+  border-top: 0;
+  border-radius: var(--radius-md);
+}
+
+.pek-pins__main {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pek-pins__main:hover,
+.pek-pins__row[data-open] .pek-pins__main {
+  background: var(--chip);
+}
+
+.pek-pins__comment {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.pek-pins__meta {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.pek-pins__where {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pek-pins__tag {
+  padding: 0 6px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+}
+
+.pek-pins__detail {
+  padding: 2px 8px 8px;
+}
+
+.pek-pins__empty {
+  margin: 10px 4px 2px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+/* An agent waits for you somewhere in the repo: the list button says so. */
+.pek-rail__btn[data-kind="pins"][data-waiting]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--orange);
+  box-shadow: 0 0 0 1.5px var(--panel-solid);
+}
+
+.pek-rail__btn[data-kind="library"] svg,
+.pek-rail__btn[data-kind="captured"] svg { color: var(--ref-text); }
+.pek-rail__btn:disabled { opacity: 0.4; cursor: default; }
+
+/* «Fanget her» on another site (#30). */
+.pek-captured {
+  width: 300px;
+}
+
+.pek-captured ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pek-captured__note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.pek-captured__tags {
+  color: var(--ref-text);
+  font-family: var(--mono);
 }
 
 /* No contact with the daemon (#26): what is wrong and the one thing to do, next to the rail. */
@@ -757,6 +1057,11 @@
   transform: translateX(-50%);
   pointer-events: none;
   animation: pek-toast-in var(--dur-slow) var(--ease-out) both;
+}
+
+/* The rail on the bottom edge: the toast goes above it. */
+.pek-layer[data-rail="bottom"] .pek-toast {
+  bottom: 72px;
 }
 
 .pek-toast:not(:has(.pek-toast__action)) {
@@ -929,6 +1234,20 @@
 /* The corners close in once when a pin locks onto its element. */
 @keyframes pek-lock {
   from { opacity: 0.4; transform: scale(1.04); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Found from the list (1.12): the sight closes in on the element once, holds, and goes. */
+@keyframes pek-locate {
+  0% { opacity: 0; transform: scale(1.18); }
+  25% { opacity: 1; transform: none; }
+  75% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: none; }
+}
+
+/* The rail lands on its edge (1.12): the other buttons come back after the pointer button. */
+@keyframes pek-rail-in {
+  from { opacity: 0; transform: scale(0.6); }
   to { opacity: 1; transform: none; }
 }
 

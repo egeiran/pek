@@ -18,7 +18,10 @@ import { chromium, type BrowserContext, type CDPSession, type Locator, type Page
 import { findChrome } from "./chrome.ts";
 import { runningPlayground } from "./playground.ts";
 
-declare const chrome: { storage: { local: { set(items: Record<string, unknown>): Promise<void> } } };
+declare const chrome: {
+  storage: { local: { set(items: Record<string, unknown>): Promise<void> } };
+  tabs: { query(info: { url?: string }): Promise<{ id?: number }[]>; sendMessage(tabId: number, message: unknown): Promise<unknown> };
+};
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const OUT = resolve(process.argv[2] ?? join(tmpdir(), "pek-shots"));
@@ -607,6 +610,9 @@ async function main(): Promise<void> {
     if (!tab) throw new Error("no tab");
     const started = performance.now();
     await browserCdp.send("Extensions.triggerAction" as never, { id: flatId, targetId: tab.targetId } as never);
+    // The icon turns on Pek-modus (#30); the library opens from the rail. (An older build opens the library itself.)
+    const rail = foreign.locator("pek-refs [data-testid=rail-library]");
+    if (await rail.waitFor({ timeout: 2000 }).then(() => true, () => false)) await rail.click();
     await foreign.locator("pek-refs [data-testid=bank-panel]").waitFor();
     await waitFor("library cards", async () => (await foreign.frameLocator("pek-refs .pek-bank__frame").locator("[data-testid=library-card]").count()) >= 2);
     metrics.libraryOpenMs = Number((performance.now() - started).toFixed(0));
@@ -675,6 +681,77 @@ async function main(): Promise<void> {
     metrics.idleChangingOneText = await cost(cdp, IDLE_MS);
     await page.goto(`${APP}/`, { waitUntil: "networkidle" });
     await page.locator("pek-overlay").waitFor({ state: "attached" });
+  });
+
+  // ---- the rail (#30): Pek-modus, the pin list, the four edges, the library beside it, the rail on another site ----
+  // At 1×, in the second browser: the library's iframe is drawn right there (S10e).
+  await part("rail", async () => {
+    const app = await flat.newPage();
+    await app.goto(`${APP}/`, { waitUntil: "networkidle" });
+    await app.locator("pek-overlay").waitFor({ state: "attached" });
+    await app.waitForTimeout(1500);
+    const toggle = () =>
+      flatWorker.evaluate(async (origin) => {
+        for (const tab of await chrome.tabs.query({ url: `${origin}/*` })) if (tab.id !== undefined) await chrome.tabs.sendMessage(tab.id, { type: "pek:toggle-mode" });
+      }, APP);
+    const pins = app.locator("pek-overlay [data-testid=pins]");
+    const drag = async (x: number, y: number) => {
+      const grip = await app.locator("pek-overlay [data-testid=rail-grip]").boundingBox();
+      if (!grip) throw new Error("no grip");
+      await app.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+      await app.mouse.down();
+      await app.mouse.move(x, y, { steps: 8 });
+      await app.mouse.up();
+      await app.waitForTimeout(300);
+    };
+    await toggle();
+    await app.locator("pek-overlay [data-testid=mode-frame]").waitFor();
+    await app.mouse.move(640, 760);
+    await shot(app, "22-rail-mode");
+    await pins.click();
+    await app.locator("pek-overlay [data-testid=pins-panel]").waitFor();
+    await shot(app, "23-pin-list");
+    await pins.click();
+    await drag(30, 400);
+    await pins.click();
+    await shot(app, "24-rail-left");
+    await pins.click();
+    await drag(640, 30);
+    await pins.click();
+    await shot(app, "25-rail-top");
+    await pins.click();
+    await drag(640, 780);
+    await app.locator("pek-overlay [data-testid=rail-library]").click();
+    await app.locator("pek-refs [data-testid=bank-panel]").waitFor();
+    await waitFor("library cards", async () => (await app.frameLocator("pek-refs .pek-bank__frame").locator("[data-testid=library-card]").count()) >= 1, 8000);
+    await app.waitForTimeout(500);
+    await shot(app, "26-rail-bottom-library");
+    await app.locator("pek-overlay [data-testid=rail-library]").click();
+    await drag(1250, 400);
+    await toggle();
+    await app.close();
+
+    const foreign = await flat.newPage();
+    await foreign.goto(`${FOREIGN}/`, { waitUntil: "load" });
+    const browserCdp = await flat.browser()?.newBrowserCDPSession();
+    if (!browserCdp) throw new Error("no browser CDP");
+    const { targetInfos } = (await browserCdp.send("Target.getTargets", { filter: [{ type: "tab" }] } as never)) as unknown as { targetInfos: { targetId: string; url: string }[] };
+    const tab = targetInfos.find((info) => info.url.startsWith(FOREIGN));
+    if (!tab) throw new Error("no tab");
+    await browserCdp.send("Extensions.triggerAction" as never, { id: flatId, targetId: tab.targetId } as never);
+    await foreign.locator("pek-refs [data-testid=rail]").waitFor();
+    const at = await center(foreign, ".card h3");
+    await foreign.mouse.move(at.x, at.y, { steps: 3 });
+    await foreign.mouse.click(at.x, at.y);
+    await foreign.locator("pek-refs .pek-ref-popover textarea").waitFor();
+    await foreign.keyboard.type("rolig overskrift #type");
+    await foreign.keyboard.press("Enter");
+    await foreign.locator("pek-refs .pek-toast").waitFor({ timeout: 8000 });
+    await foreign.locator("pek-refs [data-testid=captured]").click();
+    await foreign.locator("pek-refs [data-testid=captured-panel]").waitFor();
+    await foreign.mouse.move(640, 760);
+    await shot(foreign, "27-rail-foreign");
+    await foreign.close();
   });
 
   await part("hook timing", async () => {

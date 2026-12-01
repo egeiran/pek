@@ -1,6 +1,6 @@
 // «Fang på alle sider» (plan §7.11, off by default): registered by background on every page except
-// dev pages and «aldri her», at document_start. It does nothing until a real ⇧⌥-press with the
-// mouse (not keys: ⇧⌥ is typing on many keyboards, ⇧⌥←/→ selects words). Then it swallows that
+// dev pages and «aldri her», at document_start. It does nothing until a real ⌥⇧-press with the
+// mouse (not keys: ⌥⇧ is typing on many keyboards, ⌥⇧←/→ selects words). Then it swallows that
 // whole gesture, so the page never sees it, notes where it was, and asks background to load the
 // capture UI, which opens on that element. Once the UI is there, the listener stands aside; if
 // background says no (the setting was switched off since), it stops for good. It reads nothing.
@@ -49,7 +49,7 @@ export default defineContentScript({
         if (event.type === "click" || event.type === "auxclick" || event.type === "contextmenu") swallowing = false;
         return;
       }
-      // While the UI loads, a ⇧⌥-click does nothing on the page either (⌥-click downloads a link in Chrome).
+      // While the UI loads, a ⌥⇧-click does nothing on the page either (⌥-click downloads a link in Chrome).
       if (!scope[LOADED] && both(event)) {
         event.preventDefault();
         event.stopImmediatePropagation();

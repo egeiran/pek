@@ -259,14 +259,34 @@ function claimKey(key: string, sender: Browser.runtime.MessageSender): boolean {
   return true;
 }
 
-/** References a tab saved in the last two minutes: the only ones its «Angre» may delete. */
-const recentByTab = new Map<number, Map<string, number>>();
-function rememberRecent(tabId: number, id: string): void {
+/**
+ * References a tab saved in the last two minutes: the only ones its «Angre» may delete (plan §7.11). In the session
+ * store with the time of each save, not in memory: the service worker sleeps after ~30 s on another site, and a map
+ * in memory then forgot them well inside the two minutes; and the age is checked at delete time (review 1.12).
+ */
+const UNDO_MS = 120_000;
+function recentKey(tabId: number): string {
+  return `pek:recent:${tabId}`;
+}
+async function rememberRecent(tabId: number, id: string): Promise<void> {
   const now = Date.now();
-  const ids = recentByTab.get(tabId) ?? new Map<string, number>();
-  for (const [key, at] of ids) if (now - at > 120_000) ids.delete(key);
-  ids.set(id, now);
-  recentByTab.set(tabId, ids);
+  const key = recentKey(tabId);
+  const ids = ((await browser.storage.session.get(key))[key] ?? {}) as Record<string, number>;
+  const kept = Object.fromEntries(Object.entries(ids).filter(([, at]) => typeof at === "number" && now - at <= UNDO_MS));
+  await browser.storage.session.set({ [key]: { ...kept, [id]: now } });
+}
+/** Whether this tab saved `id` in the last two minutes. */
+async function isRecent(tabId: number, id: string): Promise<boolean> {
+  const key = recentKey(tabId);
+  const at = (((await browser.storage.session.get(key))[key] ?? {}) as Record<string, number>)[id];
+  return typeof at === "number" && Date.now() - at <= UNDO_MS;
+}
+/** After the delete went through: a daemon that was down meanwhile leaves «Angre» possible again. */
+async function forgetRecent(tabId: number, id: string): Promise<void> {
+  const key = recentKey(tabId);
+  const ids = ((await browser.storage.session.get(key))[key] ?? {}) as Record<string, number>;
+  delete ids[id];
+  await browser.storage.session.set({ [key]: ids });
 }
 
 /** "example.com": for captions, without port or www. */
@@ -315,7 +335,7 @@ async function injectCapture(tabId: number, arm: boolean): Promise<void> {
 async function wake(tab: Browser.tabs.Tab | undefined): Promise<void> {
   if (tab?.id === undefined || tab.incognito) return;
   if (isDevUrl(tab.url ?? "")) {
-    // Your own page: Pek-modus for pins (plan §7.12). ⇧⌥ still captures a reference there.
+    // Your own page: Pek-modus for pins (plan §7.12). ⌥⇧ still captures a reference there.
     await browser.tabs.sendMessage(tab.id, { type: MODE_MESSAGE }).catch(() => {});
     return;
   }
@@ -326,17 +346,25 @@ async function wake(tab: Browser.tabs.Tab | undefined): Promise<void> {
   }
 }
 
-/** The toolbar icon: the library panel in this tab. Pages Pek cannot run on (chrome://, the Web Store) get the settings. */
-async function togglePanel(tab: Browser.tabs.Tab | undefined): Promise<void> {
+/** Which pin a tab should open once its page has loaded (the pin list, #30). */
+function openKey(tabId: number): string {
+  return `pek:open:${tabId}`;
+}
+
+/**
+ * The toolbar icon (#30): Pek-modus in this tab, as ⌥⇧P (it grants activeTab too). The library opens from the rail.
+ * Not set up yet: the settings (with the token field) are what you need first. Pages Pek cannot run on (chrome://,
+ * the Web Store) get the settings too.
+ */
+async function onToolbar(tab: Browser.tabs.Tab | undefined): Promise<void> {
   if (tab?.id === undefined || tab.incognito) return;
-  // Not set up yet: the settings (with the token field) are what you need first.
   if (!(await settings()).token) {
     await browser.runtime.openOptionsPage();
     return;
   }
   try {
-    if (!isDevUrl(tab.url ?? "")) await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["/content-scripts/ref-capture.js"] as never[] });
-    await browser.tabs.sendMessage(tab.id, { type: "pek:toggle-panel" });
+    if (isDevUrl(tab.url ?? "")) await browser.tabs.sendMessage(tab.id, { type: MODE_MESSAGE });
+    else await injectCapture(tab.id, true);
   } catch {
     await browser.runtime.openOptionsPage();
   }
@@ -345,7 +373,7 @@ async function togglePanel(tab: Browser.tabs.Tab | undefined): Promise<void> {
 const LISTENER_ID = "pek-ref-listener";
 
 /**
- * «Fang på alle sider» (off by default): a tiny listener on every page that does nothing until ⇧⌥.
+ * «Fang på alle sider» (off by default): a tiny listener on every page that does nothing until ⌥⇧.
  * Registered only with the setting on and `<all_urls>` granted; «aldri her» goes in excludeMatches.
  */
 let listenerSync: Promise<void> = Promise.resolve();
@@ -416,6 +444,16 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ from: "user", text }),
     }),
+  editPinComment: async ({ id, comment }) => {
+    // Protocol 7: an older daemon would drop `comment` without a word, and the edit would seem to have worked.
+    const health = await daemon<{ protocol?: number }>("/health");
+    if ((health.protocol ?? 1) < 7) throw new PekError("old_daemon", "the daemon predates changing a comment");
+    return daemon<Pin>(`/pins/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ comment }),
+    });
+  },
   setPinStatus: ({ id, status }) =>
     daemon<Pin>(`/pins/${encodeURIComponent(id)}`, {
       method: "PATCH",
@@ -428,6 +466,22 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   openOptions: async () => {
     await browser.runtime.openOptionsPage();
     return null;
+  },
+  // The pin list on the rail (#30): which pin to open when the page it is on has loaded in this tab. Per tab, in the
+  // session store (the service worker may sleep during the navigation), and taken once.
+  openAfterLoad: async ({ id }, sender) => {
+    const tabId = sender.tab?.id;
+    if (tabId === undefined || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new PekError("not_allowed", "a pin id, from a tab");
+    await browser.storage.session.set({ [openKey(tabId)]: { id, at: Date.now() } });
+    return null;
+  },
+  takeOpenAfterLoad: async (_request, sender) => {
+    const tabId = sender.tab?.id;
+    if (tabId === undefined) return null;
+    const key = openKey(tabId);
+    const stored = (await browser.storage.session.get(key))[key] as { id?: unknown; at?: unknown } | undefined;
+    if (stored) await browser.storage.session.remove(key);
+    return stored && typeof stored.id === "string" && typeof stored.at === "number" && Date.now() - stored.at < 30_000 ? stored.id : null;
   },
 
   recordFilmstrip: async ({ rect, viewport }, sender) => {
@@ -476,7 +530,7 @@ const handlers: { [K in RequestType]: Handler<K> } = {
         capturedOn: senderKind(sender) === "dev" ? "dev" : "other",
       }),
     });
-    rememberRecent(tab.id, ref.id);
+    await rememberRecent(tab.id, ref.id);
     let attachedTo: string | null = null;
     if (attach) {
       const target = await newestDraft();
@@ -490,12 +544,11 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   },
   deleteReference: async ({ id }, sender) => {
     // A page's «Angre» may only delete what that tab just saved; the panel and settings may delete anything.
-    if (senderKind(sender) !== "extension") {
-      const recent = sender.tab?.id !== undefined ? recentByTab.get(sender.tab.id) : undefined;
-      if (!recent?.has(id)) throw new PekError("not_allowed", "only a reference this tab just saved");
-      recent.delete(id);
-    }
+    const tabId = sender.tab?.id;
+    const fromPage = senderKind(sender) !== "extension";
+    if (fromPage && (tabId === undefined || !(await isRecent(tabId, id)))) throw new PekError("not_allowed", "only a reference this tab saved in the last two minutes");
     await daemon(`/refs/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (fromPage && tabId !== undefined) await forgetRecent(tabId, id);
     return null;
   },
   recentReferences: async ({ limit }) => {
@@ -660,7 +713,7 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener((details) => {
     void injectIntoOpenTabs();
     void syncListener();
-    // A new install: the settings first (the token), since the toolbar icon now opens the library.
+    // A new install: the settings first (the token): the toolbar icon only turns on Pek-modus.
     if (details.reason === "install") void browser.runtime.openOptionsPage();
   });
   browser.runtime.onStartup.addListener(() => void syncListener());
@@ -674,10 +727,9 @@ export default defineBackground(() => {
   });
   // Stale drafts (a closed tab, a page that moved on) are dropped by newestDraft, which asks the tab itself.
   browser.tabs.onRemoved.addListener((tabId) => {
-    recentByTab.delete(tabId);
     filmstrips.delete(tabId);
-    void browser.storage.session.remove(stripKey(tabId));
+    void browser.storage.session.remove([stripKey(tabId), recentKey(tabId), openKey(tabId)]);
   });
-  // The toolbar icon opens the library in this tab (and, being a click on the extension, grants activeTab there).
-  browser.action.onClicked.addListener((tab) => void togglePanel(tab));
+  // The toolbar icon turns on Pek-modus in this tab, as ⌥⇧P (#30; being a click on the extension, it grants activeTab).
+  browser.action.onClicked.addListener((tab) => void onToolbar(tab));
 });

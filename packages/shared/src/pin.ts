@@ -307,6 +307,8 @@ export const PinUpdate = z.object({
   status: PinStatus.optional(),
   statusNote: z.string().max(LIMITS.statusNote).optional(),
   delivered: z.boolean().optional(),
+  // Brukerens egen kommentar, rettet i nettleseren (1.12): bare på en aktiv pin. MCP sender den aldri.
+  comment: z.string().trim().min(1).max(LIMITS.comment).optional(),
 });
 export type PinUpdate = z.infer<typeof PinUpdate>;
 

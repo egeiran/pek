@@ -17,7 +17,7 @@ describe("the wake key's arm message (plan §7.11)", () => {
     expect(armed).toBe(2);
   });
 
-  it("knows its message and the ⇧⌥ gesture", () => {
+  it("knows its message and the ⌥⇧ gesture", () => {
     expect(isArmMessage({ type: "pek:arm-capture" })).toBe(true);
     expect(isArmMessage({ type: "pek:attach-reference" })).toBe(false);
     expect(isArmMessage(null)).toBe(false);

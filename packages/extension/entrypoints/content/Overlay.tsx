@@ -25,7 +25,10 @@ import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking,
 import { plainText, Rich } from "@/lib/ui/rich";
 import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
 import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
-import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PageIcon, PagePlusIcon, PenIcon, PointerIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "@/lib/ui/icons";
+import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PagePlusIcon, PenIcon, PinsIcon, PointerIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon } from "@/lib/ui/icons";
+import { counts, FILTER_LABEL, groupPins, routeUrl, whereLabel, type PinFilter } from "@/lib/pin-list";
+import { useRailEdge } from "@/lib/ui/use-rail";
+import { Dock } from "./Dock";
 
 const POLL_MS = 2000;
 /** How often a dev page asks whether an agent wants you to pick references. */
@@ -175,7 +178,12 @@ function hasInput(draft: Draft | null): boolean {
   return draft.mode === "edit" ? draft.text !== (draft.editable ?? "") : draft.text.trim() !== "";
 }
 
-export function Overlay({ host }: { host: HTMLElement }) {
+/**
+ * `shadow` is the overlay's own shadow root. It is closed outside e2e (#30), so a listener on `window` sees only the
+ * host in `composedPath()`, never the field or label inside: what is under the pointer or has focus in Pek is asked
+ * of the root itself.
+ */
+export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoot }) {
   const [hover, setHover] = useState<Hover | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -188,8 +196,27 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const [openPin, setOpenPin] = useState<string | null>(null);
   /** A dot's card and a draft with text can both be open: the one clicked last is on top. */
   const [front, setFront] = useState<"card" | "draft">("draft");
-  /** Which list the rail has open: pins without an element, or pins for the whole page. */
-  const [list, setList] = useState<"loose" | "page" | "daemon" | null>(null);
+  /** What is open beside the rail: the pin list (#30), or what is wrong with the daemon. */
+  const [list, setList] = useState<"pins" | "daemon" | null>(null);
+  /** The rail's edge (#30), the same on every site. */
+  const [edge, moveRail] = useRailEdge();
+  const [pinFilter, setPinFilter] = useState<PinFilter>("active");
+  /** A row in the pin list opened to show its thread and actions (a pin without a dot here: no element, whole page). */
+  const [expanded, setExpanded] = useState<string | null>(null);
+  /**
+   * A pin to open once it is on the page: picked in the list on another page (#30), or a fixed pin whose dot is not
+   * shown yet. Kept until its element is found or `until` has passed (hydration, data that loads late).
+   */
+  const pendingOpen = useRef<{ id: string; until: number } | null>(null);
+  /** The elements of the pins placed now, for «scroll to it» from the list. */
+  const placedEls = useRef(new Map<string, Element>());
+  /** A pin just found from the list: its sight blinks on it for a moment, after the smooth scroll (1.12). */
+  const [locate, setLocate] = useState<string | null>(null);
+  /** The user's comment being changed on a card or in the list (1.12): which pin, and the words so far. */
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const focusEdit = useRef<string | null>(null);
   /** Pek cannot reach its daemon (down, no token, wrong token, too old): a warning on the rail (#26). */
   const [daemonProblem, setDaemonProblem] = useState<PekErrorCode | null>(null);
   const noteDaemon = useCallback((result: { ok: true } | { ok: false; error: PekErrorCode }) => {
@@ -283,6 +310,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [theme, setTheme] = useState<Theme>(DEFAULT_LOOK.theme);
   const surfaceCache = useRef({ version: -1, map: new WeakMap<Element, Surface>() });
+  const railSurfaceCache = useRef<{ edge: string; theme: Theme; version: number; at: number; surface: Surface } | null>(null);
 
   // The look (plan §7.8) is chosen on the options page; follow changes without a reload.
   useEffect(() => {
@@ -341,7 +369,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
         run: () => {
           focusReply.current = question.id;
           if (placedIds.current.has(question.id)) setOpenPin(question.id);
-          else setList(question.target.kind === "area" && question.target.wholePage ? "page" : "loose");
+          else {
+            setPinFilter("active");
+            setExpanded(question.id);
+            setList("pins");
+          }
         },
       });
     } else if (fixed.length && !showFixedRef.current) showToast(fixedToast(fixed), { label: "Vis", run: () => setShowFixed(true) });
@@ -397,9 +429,16 @@ export function Overlay({ host }: { host: HTMLElement }) {
   anchored.current = samePath.length > 0 || draft !== null || openPin !== null || hover !== null || picker !== null || selecting !== null;
   const pagePins = samePath.filter((pin) => shownOnPage(pin.status, showFixed));
   const fixedHere = samePath.filter((pin) => pin.status === "fixed").length;
-  const hasActive = pagePins.some((pin) => ACTIVE_STATUSES.includes(pin.status));
+  // Polling (below) runs while this page has active pins, or while the pin list is open (it shows the whole repo,
+  // #30). Not for the whole repo all the time: a page without pins of its own re-rendered every 2 s for a list nobody
+  // looked at (measured 1.12).
+  const hasActive = pagePins.some((pin) => ACTIVE_STATUSES.includes(pin.status)) || (list === "pins" && pins.some((pin) => ACTIVE_STATUSES.includes(pin.status)));
+  // Opening the list: its pins as they are now.
+  useEffect(() => {
+    if (list === "pins") void refreshPins();
+  }, [list, refreshPins]);
 
-  // Poll every 2 s while this page has active pins (plan §7.5), and on focus.
+  // Poll every 2 s while there is something to keep fresh (above, plan §7.5), and on focus.
   useEffect(() => {
     if (!hasActive) return;
     const timer = setInterval(() => {
@@ -671,6 +710,125 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const cancelDraft = useCallback(() => setDraft(null), []);
 
   /**
+   * A row in the pin list (#30): on this page, scroll to its element and open its card, or open its thread in the
+   * list when it has no dot; on another page, go there (same origin, the pin's path) and open it once loaded.
+   */
+  const openFromList = useCallback((pin: Pin, here: boolean) => {
+    if (!here) {
+      const url = routeUrl(pin, location.origin);
+      if (!url) return;
+      void send("openAfterLoad", { id: pin.id }).then(() => location.assign(url));
+      return;
+    }
+    const el = placedEls.current.get(pin.id);
+    const wholePage = pin.target.kind === "area" && pin.target.wholePage;
+    if (!el && !wholePage && !shownOnPage(pin.status, showFixedRef.current)) {
+      // A fixed pin, its dot hidden: show the fixed ones, and open its card once its dot is there.
+      setShowFixed(true);
+      waitToOpen(pin.id);
+      setList(null);
+      return;
+    }
+    if (!el) {
+      setExpanded((current) => (current === pin.id ? null : pin.id));
+      return;
+    }
+    setList(null);
+    goTo(el, pin.id);
+    if (draftRef.current && !hasInput(draftRef.current)) setDraft(null);
+    setOpenPin(pin.id);
+    setFront("card");
+  }, []);
+
+  /**
+   * Bring a pin's element into view (1.12): a smooth scroll, also sideways inside a scrolling container (a Gantt
+   * chart, a board), and then the sight blinks on it, so it is plain where it is even when nothing had to move.
+   */
+  function goTo(el: Element, id: string) {
+    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ block: "center", inline: "center", behavior: smooth ? "smooth" : "auto" });
+    setLocate(id);
+    setTimeout(() => setLocate((current) => (current === id ? null : current)), 1800);
+  }
+
+  /** «Endre»: the comment becomes a field with the words in it; Enter saves, Esc keeps the old ones. */
+  const startEditing = useCallback((pin: Pin) => {
+    focusEdit.current = pin.id;
+    setEditing({ id: pin.id, text: pin.comment });
+  }, []);
+
+  const saveComment = useCallback(
+    async (id: string) => {
+      const current = editingRef.current;
+      if (!current || current.id !== id) return;
+      const comment = current.text.trim();
+      const before = pinsRef.current.find((pin) => pin.id === id);
+      if (!comment || comment === before?.comment) {
+        setEditing(null);
+        return;
+      }
+      const result = await send("editPinComment", { id, comment });
+      if (!result.ok) {
+        showToast(result.error === "not_active" ? "Bare en pin som ikke er ferdig, kan endres." : ERROR_TEXT[result.error]);
+        return;
+      }
+      setEditing(null);
+      setPins((list) => list.map((pin) => (pin.id === id ? result.data : pin)));
+      // Delivered to a session already: its hook brings the new words with the next message there (plan §7.6).
+      showToast(
+        before?.deliverTo && before.delivered
+          ? `#${result.data.number} er endret. Økten får den nye teksten med neste melding der.`
+          : `#${result.data.number} er endret.`,
+      );
+    },
+    [showToast],
+  );
+
+  /** Open this pin once its element is on the page, or its row in the list after 3 s (a render is due then). */
+  function waitToOpen(id: string) {
+    pendingOpen.current = { id, until: Date.now() + 3000 };
+    setFrame((n) => n + 1);
+    setTimeout(() => setFrame((n) => n + 1), 3100);
+  }
+
+  // Picked in the list on another page: background kept which pin, for this tab, until this page asked.
+  useEffect(() => {
+    void send("takeOpenAfterLoad", {}).then((result) => {
+      if (!result.ok || !result.data) return;
+      waitToOpen(result.data);
+    });
+  }, []);
+  useEffect(() => {
+    const pending = pendingOpen.current;
+    if (!pending) return;
+    const pin = pins.find((p) => p.id === pending.id);
+    const late = Date.now() > pending.until;
+    if (!pin) {
+      if (late) pendingOpen.current = null;
+      return;
+    }
+    if (pathOf(pin.page.url) !== location.pathname) {
+      pendingOpen.current = null;
+      return;
+    }
+    const el = placedEls.current.get(pin.id);
+    // A pin for the whole page never has a dot: its row at once, no waiting.
+    const wholePage = pin.target.kind === "area" && pin.target.wholePage;
+    if (el) {
+      pendingOpen.current = null;
+      goTo(el, pin.id);
+      setOpenPin(pin.id);
+      setFront("card");
+    } else if (late || wholePage) {
+      // Not on the page after all (no element, or a pin for the whole page): its row in the list, opened.
+      pendingOpen.current = null;
+      setPinFilter(pin.status === "fixed" ? "fixed" : "active");
+      setExpanded(pin.id);
+      setList("pins");
+    }
+  });
+
+  /**
    * Switch a fresh draft to editing its text (⌥ + double-click, or «Rediger teksten»). Not after a
    * fallback, and not over a comment the user has started typing.
    */
@@ -897,7 +1055,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const draftOpen = draft !== null && draft.mode === "comment";
   const [recentRefs, setRecentRefs] = useState<ReferenceChip[]>([]);
   useEffect(() => {
-    // Tell background a draft is open here: a ⇧⌥-capture on another site can then attach to it.
+    // Tell background a draft is open here: a ⌥⇧-capture on another site can then attach to it.
     void send("setDraftTarget", { open: draftOpen });
     if (!draftOpen) return;
     let live = true;
@@ -999,8 +1157,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
     };
     const onPointer = (event: MouseEvent) => {
       if (event.type === "pointerdown" && event.isTrusted) {
-        // Anywhere in the answer's label (the field, its padding, the ⏎ chip) puts the cursor in the field.
-        const label = event.composedPath().find((node): node is HTMLElement => node instanceof HTMLElement && node.classList.contains("pek-reply"));
+        // Anywhere in the answer's label (the field, its padding, the ⏎ chip) puts the cursor in the field. Asked of
+        // our root: with a closed root, composedPath() from here stops at the host.
+        const label = isOurs(event) ? shadow.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(".pek-reply") : null;
         replyArmed.current = label?.querySelector<HTMLTextAreaElement>("textarea[data-reply-pin]")?.dataset.replyPin ?? null;
       }
       // ⌥ + press started a gesture: its release and click are ours, even if ⌥ was let go meanwhile.
@@ -1039,7 +1198,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         }
         return;
       }
-      // ⇧⌥ is «save as reference» (RefCapture, its own host): not ours, and neither is anything while it is armed or open.
+      // ⌥⇧ is «save as reference» (RefCapture, its own host): not ours, and neither is anything while it is armed or open.
       if (isReferenceGesture(event) || refMode.armed || refMode.drafting) return;
       // Pek-modus (plan §7.12): the page gets no presses or clicks; a plain press points. A drag that starts on a
       // letter marks text, one from anywhere else draws an area. Scrolling is untouched. With ⌥ it is the ⌥ path
@@ -1143,7 +1302,18 @@ export function Overlay({ host }: { host: HTMLElement }) {
         // Typing still works (no preventDefault); the page just never hears about it.
         event.stopImmediatePropagation();
         if (!event.isTrusted) return;
-        const field = event.composedPath()[0];
+        // The focused field, from our root (a closed root hides it from composedPath() here).
+        const field = shadow.activeElement;
+        if (field instanceof HTMLTextAreaElement && field.dataset.editPin) {
+          if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            void saveComment(field.dataset.editPin);
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            setEditing(null);
+          }
+          return;
+        }
         if (field instanceof HTMLTextAreaElement && field.dataset.replyPin) {
           if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
@@ -1253,7 +1423,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
       for (const type of ISOLATED_EVENTS) if (type !== "keydown" && type !== "keyup") window.removeEventListener(type, onIsolated, options);
       window.removeEventListener("blur", onBlur);
     };
-  }, [isOurs, startDraft, startAreaDraft, startTextDraft, pointAt, toggleMode, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply]);
+  }, [isOurs, shadow, saveComment, startDraft, startAreaDraft, startTextDraft, pointAt, toggleMode, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply]);
 
   useEffect(() => {
     if (!draft || draft.saving) return;
@@ -1389,7 +1559,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
 
   let popoverStyle: CSSProperties | undefined;
   if (draftRect && draft?.area?.wholePage) {
-    popoverStyle = { top: 16, left: Math.max(8, (innerWidth - POPOVER_WIDTH) / 2), width: POPOVER_WIDTH };
+    // Below the rail when it is on the top edge (#30).
+    popoverStyle = { top: edge === "top" ? 72 : 16, left: Math.max(8, (innerWidth - POPOVER_WIDTH) / 2), width: POPOVER_WIDTH };
   } else if (popoverAnchor) {
     const below = popoverAnchor.bottom + 8 + popoverHeight < innerHeight;
     const top = below ? popoverAnchor.bottom + 8 : Math.max(8, popoverAnchor.top - 8 - popoverHeight);
@@ -1398,10 +1569,13 @@ export function Overlay({ host }: { host: HTMLElement }) {
   }
 
   const openPinData = openPin ? pagePins.find((pin) => pin.id === openPin) : undefined;
+  const locatePlaced = locate ? placed.find((entry) => entry.pin.id === locate) : undefined;
+  const locateRect = locatePlaced ? (locatePlaced.rects ? unionRect(locatePlaced.rects) : locatePlaced.rect) : null;
   const openPlaced = openPinData ? placed.find((entry) => entry.pin.id === openPinData.id) : undefined;
   const openPinRect = openPlaced?.rect;
   placedIds.current = new Set(placed.map((entry) => entry.pin.id));
-  const listed = list === "page" ? wholePagePins : list === "loose" ? loose : [];
+  placedEls.current = new Map(placed.map((entry) => [entry.pin.id, entry.el]));
+  const pinCounts = counts(pins);
 
   /** The conversation on a pin, and a field for the answer while the agent waits for one (plan §7.10). */
   /**
@@ -1462,14 +1636,273 @@ export function Overlay({ host }: { host: HTMLElement }) {
       )}
     </>
   );
+  /** The user's comment as a field (1.12): Enter saves, Shift+Enter is a new line, Esc keeps the old words. */
+  const commentEditor = (pin: Pin) => (
+    <label className="pek-edit" data-testid="comment-editor">
+      <textarea
+        ref={(el) => {
+          if (el && focusEdit.current === pin.id) {
+            focusEdit.current = null;
+            el.focus();
+            el.setSelectionRange(el.value.length, el.value.length);
+          }
+        }}
+        data-edit-pin={pin.id}
+        className="pek-edit__input"
+        rows={3}
+        maxLength={LIMITS.comment}
+        value={editing?.id === pin.id ? editing.text : pin.comment}
+        onChange={(event) => {
+          // Only the user's own typing (lib/field-guard.ts), as in every field of ours.
+          const text = ownEdit(`comment-edit:${pin.id}`, editingRef.current?.text ?? "", event);
+          if (text !== null) setEditing((current) => (current && current.id === pin.id ? { ...current, text } : current));
+        }}
+      />
+      <span className="pek-keys">
+        <span className="pek-keys__k"><Kbd>⏎</Kbd>lagre</span>
+        <span className="pek-keys__k pek-keys__end"><Kbd>esc</Kbd></span>
+      </span>
+    </label>
+  );
+  /** «Endre» on a pin that is still to be done. */
+  const editButton = (pin: Pin) =>
+    ACTIVE_STATUSES.includes(pin.status) && editing?.id !== pin.id ? (
+      <button
+        type="button"
+        className="pek-button pek-button--ghost pek-button--icon"
+        data-testid="edit-comment"
+        aria-label="Endre kommentaren"
+        title="Endre kommentaren"
+        tabIndex={-1}
+        onClick={(event) => {
+          if (realPointerClick(event)) startEditing(pin);
+        }}
+      >
+        <PenIcon />
+      </button>
+    ) : null;
+
   // A daemon problem shows with ⌥, or when the page has dots (they may be stale): not on pages where you don't use Pek.
   // The rail stays while the daemon panel beside it is open (closed with its ×, or when contact is back).
+  // The rail (#30): always in Pek-modus; else while the repo has active pins (the list is the overview), with ⌥,
+  // with fixed pins to show, or something open beside it. A daemon problem shows where Pek is in use.
   const railShown =
-    mode || altHeld || loose.length > 0 || fixedHere > 0 || wholePagePins.length > 0 || (daemonProblem !== null && (pagePins.length > 0 || list === "daemon"));
-  const railSurface = railShown ? surfaceAt(innerWidth - 28, innerHeight / 2) : "dark";
+    mode || altHeld || pinCounts.active > 0 || fixedHere > 0 || list !== null || (daemonProblem !== null && pagePins.length > 0);
+  // What is under the rail, read at most twice a second: surfaceAt asks elementsFromPoint and computed styles, and
+  // the rail is drawn on every scroll frame (measured 1.12).
+  const railSurface = ((): Surface => {
+    if (!railShown) return "dark";
+    const cached = railSurfaceCache.current;
+    const now = Date.now();
+    if (cached && cached.edge === edge && cached.theme === theme && cached.version === domVersion && now - cached.at < 500) return cached.surface;
+    const at = { right: [innerWidth - 28, innerHeight / 2], left: [28, innerHeight / 2], top: [innerWidth / 2, 28], bottom: [innerWidth / 2, innerHeight - 28] }[edge];
+    const surface = surfaceAt(at[0]!, at[1]!);
+    railSurfaceCache.current = { edge, theme, version: domVersion, at: now, surface };
+    return surface;
+  })();
+
+  /** What is wrong with the daemon, and the one thing to do (#26), beside the rail. */
+  const daemonPanel = (problem: PekErrorCode) => (
+    <div className="pek-loose__list pek-daemon" data-surface={railSurface} role="status" data-testid="daemon-panel">
+      <p className="pek-daemon__title">
+        <OfflineIcon />
+        {problem === "daemon_down" ? "Ingen kontakt med Pek" : problem === "old_daemon" ? "Daemonen er utdatert" : "Pek trenger tokenet"}
+        <button
+          type="button"
+          className="pek-close pek-button pek-button--ghost pek-button--sm pek-button--icon"
+          aria-label="Lukk"
+          tabIndex={-1}
+          onClick={(event) => {
+            if (realPointerClick(event)) setList(null);
+          }}
+        >
+          <CloseIcon />
+        </button>
+      </p>
+      <p className="pek-daemon__text">
+        <Rich text={ERROR_TEXT[problem]} />
+      </p>
+      <div className="pek-daemon__actions">
+        {problem === "no_token" || problem === "bad_token" ? (
+          <button
+            type="button"
+            className="pek-button pek-button--primary pek-button--sm"
+            tabIndex={-1}
+            onClick={(event) => {
+              if (realPointerClick(event)) void send("openOptions", {});
+            }}
+          >
+            Åpne innstillinger
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="pek-button pek-button--sm"
+            tabIndex={-1}
+            onClick={(event) => {
+              if (!realPointerClick(event)) return;
+              void send("health", {}).then((result) => {
+                noteDaemon(result);
+                if (result.ok) {
+                  setList(null);
+                  void resolveRepo(true).then((state) => {
+                    if (state.repo) void refreshPins();
+                  });
+                }
+              });
+            }}
+          >
+            Prøv igjen
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  /**
+   * One pin in the list (#30). On this page with a dot: a click shows it there. On this page without one (no element,
+   * whole page): a click opens its thread and actions here. On another page: a click goes there.
+   */
+  const pinRow = (pin: Pin, here: boolean) => {
+    const dot = here && placedIds.current.has(pin.id);
+    const wholePage = pin.target.kind === "area" && pin.target.wholePage;
+    // «uten element» only for a pin that would have a dot now: a fixed pin's dot is just hidden (it opens on a click).
+    // A pin for the whole page never has one, so it always opens in the list.
+    const hidden = !wholePage && !shownOnPage(pin.status, showFixed);
+    const tag = !here ? null : wholePage ? "hele siden" : dot || hidden ? null : "uten element";
+    const open = here && !dot && !hidden && expanded === pin.id;
+    return (
+      <li key={pin.id} data-pin-id={pin.id} className="pek-pins__row" data-open={open || undefined}>
+        <button
+          type="button"
+          className="pek-pins__main"
+          data-testid="pin-row"
+          tabIndex={-1}
+          title={here ? (dot ? "Vis på siden" : open ? "Lukk" : "Vis tråden") : `Gå til ${pathOf(pin.page.url)}`}
+          aria-label={`#${pin.number} ${pin.comment} – ${whereLabel(pin.target)} – ${pinStateLabel(pin)}`}
+          onClick={(event) => {
+            if (realPointerClick(event)) openFromList(pin, here);
+          }}
+        >
+          <span className="pek-card__num">#{pin.number}</span>
+          {/* Drawn as generated content (`.pek-gen`): window.find() in the page reaches text even in a closed shadow
+              root, never generated content (review 1.12). The list shows every page's pins. */}
+          <span className="pek-pins__comment pek-gen" data-t={pin.comment} aria-hidden="true" />
+          <span className="pek-pins__meta" aria-hidden="true">
+            <span className="pek-pins__where pek-gen" data-t={whereLabel(pin.target)} />
+            {tag && <span className="pek-pins__tag">{tag}</span>}
+            <span className="pek-state" data-status={pin.status} data-delivered={pickedUp(pin) || undefined}>
+              {pinStateLabel(pin)}
+            </span>
+          </span>
+        </button>
+        {open && (
+          <div className="pek-pins__detail">
+            {editing?.id === pin.id && commentEditor(pin)}
+            {pin.statusNote && (
+              <p className="pek-card__note">
+                <SparkIcon />
+                <span>{pin.statusNote}</span>
+              </p>
+            )}
+            {thread(pin)}
+            <div className="pek-card__actions">
+              <span style={{ marginLeft: "auto" }} />
+              {editButton(pin)}
+              {ACTIVE_STATUSES.includes(pin.status) && (
+                <button
+                  type="button"
+                  className="pek-button pek-button--primary"
+                  data-testid="send"
+                  aria-label="Send til økt"
+                  title="Send til økt"
+                  tabIndex={-1}
+                  onClick={(event) => {
+                    if (!realPointerClick(event)) return;
+                    setList(null);
+                    void openPicker(pin, event.currentTarget.getBoundingClientRect());
+                  }}
+                >
+                  <SendIcon />
+                </button>
+              )}
+              <button
+                type="button"
+                className="pek-button pek-button--danger"
+                data-testid="remove"
+                aria-label="Fjern"
+                title="Fjern: skjul pinen fra siden, hooken og list_pins"
+                tabIndex={-1}
+                onClick={(event) => {
+                  if (realPointerClick(event)) void removePin(pin);
+                }}
+              >
+                <TrashIcon />
+              </button>
+            </div>
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  const groups = list === "pins" ? groupPins(pins, path, pinFilter) : null;
+  const pinsPanel = groups && (
+    <div className="pek-pins pek-loose__list" data-surface={railSurface} role="dialog" aria-label="Pins i repoet" data-testid="pins-panel">
+      <div className="pek-pins__head">
+        <span className="pek-pins__title">Pins</span>
+        <button
+          type="button"
+          className="pek-close pek-button pek-button--ghost pek-button--sm pek-button--icon"
+          aria-label="Lukk"
+          tabIndex={-1}
+          onClick={(event) => {
+            if (realPointerClick(event)) setList(null);
+          }}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+      <div className="pek-pins__filters" role="tablist" aria-label="Vis">
+        {(["active", "waiting", "fixed"] as const).map((filter) => (
+          <button
+            key={filter}
+            type="button"
+            role="tab"
+            className="pek-pins__filter"
+            data-filter={filter}
+            aria-selected={pinFilter === filter}
+            tabIndex={-1}
+            onClick={(event) => {
+              if (realPointerClick(event)) setPinFilter(filter);
+            }}
+          >
+            {FILTER_LABEL[filter]}
+            <span className="pek-pins__count">{pinCounts[filter]}</span>
+          </button>
+        ))}
+      </div>
+      {groups.here.length === 0 && groups.elsewhere.length === 0 && (
+        <p className="pek-pins__empty">{pinFilter === "active" ? "Ingen aktive pins i repoet." : pinFilter === "waiting" ? "Ingen pins venter på deg." : "Ingen fiksede pins."}</p>
+      )}
+      {groups.here.length > 0 && (
+        <section className="pek-pins__page">
+          <h3 className="pek-pins__route" data-route="here">Denne siden</h3>
+          <ul>{groups.here.map((pin) => pinRow(pin, true))}</ul>
+        </section>
+      )}
+      {groups.elsewhere.map((group) => (
+        <section key={group.route} className="pek-pins__page">
+          <h3 className="pek-pins__route pek-gen" data-route={group.route} data-t={group.route} />
+          <ul>{group.pins.map((pin) => pinRow(pin, false))}</ul>
+        </section>
+      ))}
+    </div>
+  );
+
 
   return (
-    <div className="pek-layer" data-theme={theme}>
+    <div className="pek-layer" data-theme={theme} data-rail={edge}>
       {hoverRect && hover && (
         <>
           {/* Keyed by element: a new element restarts the shimmer's delay. */}
@@ -1501,6 +1934,16 @@ export function Overlay({ host }: { host: HTMLElement }) {
             {Math.round(marquee.width)} × {Math.round(marquee.height)}
           </span>
         </div>
+      )}
+
+      {/* Found from the list (1.12): the sight closes in on it once, after the scroll. */}
+      {locatePlaced && (
+        <div
+          key={`locate-${locatePlaced.pin.id}`}
+          className="pek-outline pek-outline--locate"
+          data-testid="locate"
+          style={{ top: locateRect!.y, left: locateRect!.x, width: locateRect!.width, height: locateRect!.height }}
+        />
       )}
 
       {openPlaced && openPlaced.pin.target.kind === "area" && (
@@ -1561,7 +2004,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
               <CloseIcon />
             </button>
           </div>
-          <p className="pek-card__comment">{openPinData.comment}</p>
+          {editing?.id === openPinData.id ? commentEditor(openPinData) : <p className="pek-card__comment">{openPinData.comment}</p>}
           {openPinData.statusNote && (
             <p className="pek-card__note">
               <SparkIcon />
@@ -1583,6 +2026,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
             </p>
           )}
           <div className="pek-card__actions">
+            {editButton(openPinData)}
             {ACTIVE_STATUSES.includes(openPinData.status) && (
               <button
                 type="button"
@@ -1617,13 +2061,13 @@ export function Overlay({ host }: { host: HTMLElement }) {
       )}
 
       {railShown && (
-        <div
-          className="pek-rail"
-          data-surface={railSurface}
-          role="toolbar"
-          aria-label="Pek"
-          onPointerEnter={() => (railHovered.current = true)}
-          onPointerLeave={() => (railHovered.current = false)}
+        <Dock
+          edge={edge}
+          onMove={moveRail}
+          surface={railSurface}
+          label="Pek"
+          onHover={(inside) => (railHovered.current = inside)}
+          panel={list === "pins" ? pinsPanel : list === "daemon" && daemonProblem ? daemonPanel(daemonProblem) : null}
         >
           <button
             type="button"
@@ -1631,8 +2075,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
             data-kind="mode"
             data-testid="mode"
             aria-pressed={mode}
-            aria-label={mode ? "Avslutt Pek-modus (esc)" : "Pek-modus: pek uten å holde ⌥ (⌥⇧P)"}
-            title={mode ? "Avslutt Pek-modus (esc)" : "Pek-modus: pek uten å holde ⌥ (⌥⇧P)"}
+            aria-label={mode ? "Pek-modus er på: esc eller klikk for å avslutte" : "Pek-modus: pek uten å holde ⌥ (⌥⇧P)"}
+            title={mode ? "Pek-modus er på: esc eller klikk for å avslutte" : "Pek-modus: pek uten å holde ⌥ (⌥⇧P)"}
             tabIndex={-1}
             onClick={(event) => {
               if (realPointerClick(event)) toggleMode();
@@ -1640,24 +2084,23 @@ export function Overlay({ host }: { host: HTMLElement }) {
           >
             <PointerIcon />
           </button>
-          {daemonProblem && (
-            <button
-              type="button"
-              className="pek-rail__btn"
-              data-kind="daemon"
-              data-testid="daemon-status"
-              data-problem={daemonProblem}
-              aria-expanded={list === "daemon"}
-              aria-label={plainText(ERROR_TEXT[daemonProblem])}
-              title={plainText(ERROR_TEXT[daemonProblem])}
-              tabIndex={-1}
-              onClick={(event) => {
-                if (realPointerClick(event)) setList((v) => (v === "daemon" ? null : "daemon"));
-              }}
-            >
-              <OfflineIcon />
-            </button>
-          )}
+          <button
+            type="button"
+            className="pek-rail__btn"
+            data-kind="pins"
+            data-testid="pins"
+            data-waiting={pinCounts.waiting > 0 || undefined}
+            aria-expanded={list === "pins"}
+            aria-label={`Pins i repoet: ${pinCounts.active} aktive${pinCounts.waiting ? `, ${pinCounts.waiting} venter på deg` : ""}`}
+            title={`Pins i repoet: ${pinCounts.active} aktive${pinCounts.waiting ? `, ${pinCounts.waiting} venter på deg` : ""}`}
+            tabIndex={-1}
+            onClick={(event) => {
+              if (realPointerClick(event)) setList((v) => (v === "pins" ? null : "pins"));
+            }}
+          >
+            <PinsIcon />
+            {pinCounts.active > 0 && <span className="pek-rail__n">{pinCounts.active}</span>}
+          </button>
           <button
             type="button"
             className="pek-rail__btn"
@@ -1672,24 +2115,22 @@ export function Overlay({ host }: { host: HTMLElement }) {
           >
             <PagePlusIcon />
           </button>
-          {wholePagePins.length > 0 && (
-            <button
-              type="button"
-              className="pek-rail__btn"
-              data-kind="page"
-              data-testid="page-pins"
-              aria-expanded={list === "page"}
-              aria-label={`${wholePagePins.length} ${wholePagePins.length === 1 ? "pin" : "pins"} for hele siden`}
-              title={`${wholePagePins.length} ${wholePagePins.length === 1 ? "pin" : "pins"} for hele siden`}
-              tabIndex={-1}
-              onClick={(event) => {
-                if (realPointerClick(event)) setList((v) => (v === "page" ? null : "page"));
-              }}
-            >
-              <PageIcon />
-              <span className="pek-rail__n">{wholePagePins.length}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="pek-rail__btn"
+            data-kind="library"
+            data-testid="rail-library"
+            aria-label="Biblioteket: referansene dine"
+            title="Biblioteket: referansene dine"
+            tabIndex={-1}
+            onClick={(event) => {
+              if (!realPointerClick(event)) return;
+              setList(null); // the library opens where the list is
+              requestPanel({ beside: true });
+            }}
+          >
+            <LibraryIcon />
+          </button>
           {fixedHere > 0 && (
             <button
               type="button"
@@ -1708,136 +2149,25 @@ export function Overlay({ host }: { host: HTMLElement }) {
               <span className="pek-rail__n">{fixedHere}</span>
             </button>
           )}
-          {loose.length > 0 && (
+          {daemonProblem && (
             <button
               type="button"
-              className="pek-rail__btn pek-loose__toggle"
-              data-kind="loose"
-              data-testid="loose"
-              aria-expanded={list === "loose"}
-              aria-label={`${loose.length} ${loose.length === 1 ? "pin" : "pins"} uten element på siden`}
-              title={`${loose.length} ${loose.length === 1 ? "pin" : "pins"} uten element på siden`}
+              className="pek-rail__btn"
+              data-kind="daemon"
+              data-testid="daemon-status"
+              data-problem={daemonProblem}
+              aria-expanded={list === "daemon"}
+              aria-label={plainText(ERROR_TEXT[daemonProblem])}
+              title={plainText(ERROR_TEXT[daemonProblem])}
               tabIndex={-1}
               onClick={(event) => {
-                if (realPointerClick(event)) setList((v) => (v === "loose" ? null : "loose"));
+                if (realPointerClick(event)) setList((v) => (v === "daemon" ? null : "daemon"));
               }}
             >
-              <UnlinkIcon />
-              <span className="pek-rail__n">{loose.length}</span>
+              <OfflineIcon />
             </button>
           )}
-        </div>
-      )}
-      {list === "daemon" && daemonProblem && (
-        <div className="pek-loose__list pek-daemon" data-surface={railSurface} role="status" data-testid="daemon-panel">
-          <p className="pek-daemon__title">
-            <OfflineIcon />
-            {daemonProblem === "daemon_down" ? "Ingen kontakt med Pek" : daemonProblem === "old_daemon" ? "Daemonen er utdatert" : "Pek trenger tokenet"}
-            <button
-              type="button"
-              className="pek-close pek-button pek-button--ghost pek-button--sm pek-button--icon"
-              aria-label="Lukk"
-              tabIndex={-1}
-              onClick={(event) => {
-                if (realPointerClick(event)) setList(null);
-              }}
-            >
-              <CloseIcon />
-            </button>
-          </p>
-          <p className="pek-daemon__text">
-            <Rich text={ERROR_TEXT[daemonProblem]} />
-          </p>
-          <div className="pek-daemon__actions">
-            {daemonProblem === "no_token" || daemonProblem === "bad_token" ? (
-              <button
-                type="button"
-                className="pek-button pek-button--primary pek-button--sm"
-                tabIndex={-1}
-                onClick={(event) => {
-                  if (realPointerClick(event)) void send("openOptions", {});
-                }}
-              >
-                Åpne innstillinger
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="pek-button pek-button--sm"
-                tabIndex={-1}
-                onClick={(event) => {
-                  if (!realPointerClick(event)) return;
-                  void send("health", {}).then((result) => {
-                    noteDaemon(result);
-                    if (result.ok) {
-                      setList(null);
-                      void resolveRepo(true).then((state) => {
-                        if (state.repo) void refreshPins();
-                      });
-                    }
-                  });
-                }}
-              >
-                Prøv igjen
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-      {listed.length > 0 && (
-        <ul className="pek-loose__list" data-surface={railSurface} data-list={list ?? undefined}>
-          {listed.map((pin) => (
-            <li key={pin.id} data-pin-id={pin.id}>
-              <div className="pek-loose__head">
-                <span className="pek-card__num">#{pin.number}</span>
-                <span className="pek-loose__comment">{pin.comment}</span>
-              </div>
-              {pin.statusNote && (
-                <p className="pek-card__note">
-                  <SparkIcon />
-                  <span>{pin.statusNote}</span>
-                </p>
-              )}
-              {thread(pin)}
-              <div className="pek-card__actions">
-                <span className="pek-state" data-status={pin.status} data-delivered={pickedUp(pin) || undefined}>
-                  {pinStateLabel(pin)}
-                </span>
-                <span style={{ marginLeft: "auto" }} />
-                {ACTIVE_STATUSES.includes(pin.status) && (
-                  <button
-                    type="button"
-                    className="pek-button pek-button--primary"
-                    data-testid="send"
-                    aria-label="Send til økt"
-                    title="Send til økt"
-                    tabIndex={-1}
-                    onClick={(event) => {
-                      if (!realPointerClick(event)) return;
-                      setList(null);
-                      void openPicker(pin, event.currentTarget.getBoundingClientRect());
-                    }}
-                  >
-                    <SendIcon />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="pek-button pek-button--danger"
-                  data-testid="remove"
-                  aria-label="Fjern"
-                  title="Fjern: skjul pinen fra siden, hooken og list_pins"
-                  tabIndex={-1}
-                  onClick={(event) => {
-                    if (realPointerClick(event)) void removePin(pin);
-                  }}
-                >
-                  <TrashIcon />
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+        </Dock>
       )}
 
       {draft && popoverStyle && (draft.mode === "edit" && draftRect ? (
@@ -1924,6 +2254,22 @@ export function Overlay({ host }: { host: HTMLElement }) {
                 <span className="pek-refs__hint">{draft.references.length ? `${draft.references.length} lagt ved` : "klikk for å legge ved"}</span>
               </div>
               <div className="pek-refs__strip" data-testid="refs-strip">
+                {/* «alle» first (#30): at the end it was out of sight until you scrolled the row. */}
+                <button
+                  type="button"
+                  className="pek-ref-chip pek-ref-chip--all"
+                  data-testid="refs-all"
+                  tabIndex={-1}
+                  title="Åpne biblioteket: søk, tagger og alt du har lagret"
+                  onClick={(event) => {
+                    if (realPointerClick(event)) requestPanel(true);
+                  }}
+                >
+                  <span className="pek-ref-chip__frame">
+                    <LibraryIcon />
+                  </span>
+                  <span className="pek-ref-chip__host">alle</span>
+                </button>
                 {refChips.map((chip) => {
                   const attached = draft.references.some((ref) => ref.id === chip.id);
                   return (
@@ -1947,21 +2293,6 @@ export function Overlay({ host }: { host: HTMLElement }) {
                     </button>
                   );
                 })}
-                <button
-                  type="button"
-                  className="pek-ref-chip pek-ref-chip--all"
-                  data-testid="refs-all"
-                  tabIndex={-1}
-                  title="Åpne biblioteket: søk, tagger og alt du har lagret"
-                  onClick={(event) => {
-                    if (realPointerClick(event)) requestPanel(true);
-                  }}
-                >
-                  <span className="pek-ref-chip__frame">
-                    <LibraryIcon />
-                  </span>
-                  <span className="pek-ref-chip__host">alle</span>
-                </button>
               </div>
             </div>
           )}
@@ -2069,14 +2400,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
         </div>
       )}
 
-      {mode && (
-        <div className="pek-mode" data-surface={surfaceAt(innerWidth / 2, 24)} role="status" data-testid="mode-pill">
-          <PointerIcon />
-          <span className="pek-mode__name">Pek-modus</span>
-          <span className="pek-mode__hint">klikk, dra eller marker tekst</span>
-          <Kbd>esc</Kbd>
-        </div>
-      )}
+      {/* Pek-modus (#30): a thin lime line round the window, and the mode button lit on the rail. */}
+      {mode && <div className="pek-frame" data-kind="pin" data-testid="mode-frame" role="status" aria-label="Pek-modus er på: esc avslutter" />}
 
       {toast && (
         <div className="pek-toast" data-surface={surfaceAt(innerWidth / 2, innerHeight - 44)} role="status">

@@ -234,6 +234,12 @@ describe("PinUpdate (PATCH /pins/:id)", () => {
   it("rejects unknown statuses", () => {
     expect(PinUpdate.safeParse({ status: "done" }).success).toBe(false);
   });
+
+  it("takes the user's comment, trimmed, never empty, within the limit", () => {
+    expect(PinUpdate.parse({ comment: "  gjør den grønn  " })).toEqual({ comment: "gjør den grønn" });
+    expect(PinUpdate.safeParse({ comment: "   " }).success).toBe(false);
+    expect(PinUpdate.safeParse({ comment: "x".repeat(LIMITS.comment + 1) }).success).toBe(false);
+  });
 });
 
 describe("PinMessage", () => {

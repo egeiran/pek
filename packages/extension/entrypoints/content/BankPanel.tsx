@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Surface, Theme } from "@/lib/look";
 import { clampPlace, defaultPlace, normalizePlace, PANEL_KEY, panelSize, snapPlace, type PanelPlace } from "@/lib/panel";
+import { besideRail, normalizeEdge, RAIL_KEY } from "@/lib/rail";
 import { onHide, onPanel } from "@/lib/ref-mode";
 import { send } from "@/lib/send";
 import { CloseIcon, GripIcon, LibraryIcon, MinimizeIcon } from "@/lib/ui/icons";
@@ -41,10 +42,13 @@ export function BankPanel({ groundAt, capturing, theme }: { groundAt: (x: number
     void browser.storage.local.set({ [PANEL_KEY]: next });
   }, []);
 
-  // Open with the place it had last time; the page under it (light or dark) is read once, there.
-  const show = useCallback(async (pick?: string) => {
-    const stored = await browser.storage.local.get(PANEL_KEY);
-    const next = normalizePlace(stored[PANEL_KEY], viewport());
+  // Open with the place it had last time, or beside the rail when the rail opens it (#30: never on top of it); the
+  // page under it (light or dark) is read once, there.
+  const show = useCallback(async (pick?: string, beside = false) => {
+    const stored = await browser.storage.local.get([PANEL_KEY, RAIL_KEY]);
+    const next = beside
+      ? clampPlace(besideRail(normalizeEdge(stored[RAIL_KEY]), viewport(), panelSize(viewport())), viewport())
+      : normalizePlace(stored[PANEL_KEY], viewport());
     const size = panelSize(viewport(), next.collapsed);
     const surface = groundAt(next.x + size.width / 2, next.y + Math.min(size.height / 2, 120));
     // A one-time key: the library shows nothing without one, so another page cannot embed it (B1).
@@ -61,7 +65,11 @@ export function BankPanel({ groundAt, capturing, theme }: { groundAt: (x: number
     () =>
       onPanel((request) => {
         if (typeof request === "object") {
-          void show(request.pick);
+          // The rail's library button opens it beside the rail, and closes it again.
+          if ("beside" in request) {
+            if (openRef.current) setOpen(false);
+            else void show(undefined, true);
+          } else void show(request.pick);
           return;
         }
         const wantOpen = request === "toggle" ? !openRef.current : request;

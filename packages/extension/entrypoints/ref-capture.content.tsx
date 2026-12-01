@@ -1,9 +1,11 @@
 // «Gjør som dette» on any other site (plan §7.11). Never in the manifest: background injects it
-// into one tab, after the wake key (⌥⇧P, activeTab) or when the idle listener sees ⇧⌥. It shows
-// only the capture UI; nothing of your pins, sessions or bank. The shadow root is closed, so the
-// page's scripts cannot reach the note field (only the e2e build keeps it open for Playwright).
+// into one tab, after the wake key (⌥⇧P, activeTab) or when the idle listener sees ⌥⇧. It shows
+// only the capture UI; nothing of your pins, sessions or bank. The shadow root is closed, so the page's scripts
+// cannot reach the note field through the DOM (window.find() can still search its visible text, and execCommand
+// can type in it while you are in it: the note from another site is data, plan §12). Only the e2e build keeps it
+// open, for Playwright.
 import { createRoot, type Root } from "react-dom/client";
-import { isArmMessage, isPanelMessage, requestArm, requestPanel } from "@/lib/ref-mode";
+import { isArmMessage, requestArm } from "@/lib/ref-mode";
 import { RefCapture } from "./content/RefCapture";
 import css from "./content/style.css?inline";
 
@@ -21,7 +23,6 @@ export default defineContentScript({
     // Before any await: background sends «arm» right after injecting, before the UI exists.
     const onMessage = (message: unknown) => {
       if (isArmMessage(message)) requestArm();
-      if (isPanelMessage(message)) requestPanel("toggle");
     };
     browser.runtime.onMessage.addListener(onMessage);
     const ui = await createShadowRootUi<Root>(ctx, {

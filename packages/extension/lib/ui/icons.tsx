@@ -42,6 +42,24 @@ export const UnlinkIcon = () => (
   </Icon>
 );
 
+/** «Fanget her» on another site (#30): what this tab saved, stacked. */
+export const StackIcon = () => (
+  <Icon>
+    <path d="M12 3l9 5-9 5-9-5 9-5z" />
+    <path d="M3 13l9 5 9-5" />
+  </Icon>
+);
+
+/** The pin list on the rail (#30): rows with a dot. */
+export const PinsIcon = () => (
+  <Icon>
+    <circle cx="5.5" cy="7" r="1.6" />
+    <circle cx="5.5" cy="12" r="1.6" />
+    <circle cx="5.5" cy="17" r="1.6" />
+    <path d="M10 7h9M10 12h9M10 17h6" />
+  </Icon>
+);
+
 /** Pek-modus (plan §7.12): a pointer, for «pek uten tast». */
 export const PointerIcon = () => (
   <Icon>

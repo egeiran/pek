@@ -212,6 +212,33 @@ describe("reading and updating pins", () => {
     expect((await fetch(`${daemon.url}/pins/nope123456`, { method: "PATCH", headers: daemon.headers(), body: "{}" })).status).toBe(404);
   });
 
+  it("PATCH changes the user's comment on an active pin; a delivered one is delivered again, an inactive one is refused", async () => {
+    const { repo, daemon } = await setup();
+    const pin = await createPin(daemon);
+    const patch = async (id: string, body: unknown) =>
+      fetch(`${daemon.url}/pins/${id}`, { method: "PATCH", headers: daemon.headers(), body: JSON.stringify(body) });
+    const changed = Pin.parse(await (await patch(pin.id, { comment: "  gjør den grønn  " })).json());
+    expect(changed.comment).toBe("gjør den grønn");
+    expect(readFileSync(join(repo, ".pek", "QUEUE.md"), "utf8")).toContain("gjør den grønn");
+    expect((await patch(pin.id, { comment: "" })).status).toBe(400);
+    // Sent to a session and delivered: the session's hook brings it again, with the new words.
+    const session = "3f0c0a3e-3c55-4f3c-9d3a-2a2f2c9a1b11";
+    await patch(pin.id, { delivered: true });
+    const sent = await createPin(daemon);
+    await fetch(`${daemon.url}/pins/${sent.id}/send`, { method: "POST", headers: daemon.headers(), body: JSON.stringify({ to: "session", sessionId: session }) });
+    const delivered = (await (await fetch(`${daemon.url}/deliver`, { method: "POST", headers: daemon.headers(), body: JSON.stringify({ repo, sessionId: session }) })).json()) as { pins: Pin[] };
+    expect(delivered.pins.map((p) => p.id)).toEqual([sent.id]);
+    const again = Pin.parse(await (await patch(sent.id, { comment: "gjør den blå i stedet" })).json());
+    expect(again.delivered).toBe(false);
+    const redelivered = (await (await fetch(`${daemon.url}/deliver`, { method: "POST", headers: daemon.headers(), body: JSON.stringify({ repo, sessionId: session }) })).json()) as { pins: Pin[] };
+    expect(redelivered.pins.map((p) => p.comment)).toEqual(["gjør den blå i stedet"]);
+    // Done: the words are what the agent worked from, and stay.
+    await patch(pin.id, { status: "fixed" });
+    const refused = await patch(pin.id, { comment: "noe annet" });
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toBe("not_active");
+  });
+
   it("appends messages to the thread", async () => {
     const { daemon } = await setup();
     const pin = await createPin(daemon);

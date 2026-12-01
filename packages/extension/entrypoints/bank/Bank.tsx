@@ -11,9 +11,7 @@ import { BANK } from "@pek/shared/limits";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ERROR_TEXT, type DraftTarget, type LibraryItem, type PekErrorCode, type SuggestionItem } from "@/lib/messages";
 import { expiryLabel } from "@/lib/panel";
-import { DEFAULT_REF_SETTINGS, normalizeRefSettings, REF_SETTINGS_KEY, type RefSettings } from "@/lib/ref-settings";
 import { send } from "@/lib/send";
-import { SCREENSHOT_ORIGINS } from "@/lib/settings";
 import { typographyLine } from "@/lib/typography";
 import { CheckIcon, ChevronIcon, ExternalIcon, GearIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon } from "@/lib/ui/icons";
 import { Rich } from "@/lib/ui/rich";
@@ -123,45 +121,19 @@ function PickView({ id, onDone }: { id: string; onDone: (sent: boolean) => void 
   );
 }
 
-/** The References tab in the settings: where Pek may capture, and the taste profile. */
+/** The «Referanser» tab (plan §7.11): the taste profile. «Fang» is on the General tab since #32. */
 function SettingsView() {
-  const [settings, setSettings] = useState<RefSettings>(DEFAULT_REF_SETTINGS);
-  const [neverHere, setNeverHere] = useState("");
-  const [granted, setGranted] = useState<boolean | null>(null);
-  const [shortcut, setShortcut] = useState<string | null>(null);
   const [taste, setTaste] = useState<{ markdown: string; updatedAt: string | null } | null>(null);
   const [draftTaste, setDraftTaste] = useState("");
   const [tasteSaved, setTasteSaved] = useState(false);
 
   useEffect(() => {
-    void browser.storage.local.get(REF_SETTINGS_KEY).then((stored) => {
-      const value = normalizeRefSettings(stored[REF_SETTINGS_KEY]);
-      setSettings(value);
-      setNeverHere(value.neverHere.join("\n"));
-    });
-    void browser.permissions.contains({ origins: SCREENSHOT_ORIGINS }).then(setGranted);
-    void browser.commands.getAll().then((commands) => setShortcut(commands.find((c) => c.name === "wake-capture")?.shortcut || ""));
     void send("getTaste", {}).then((result) => {
       if (!result.ok) return;
       setTaste(result.data);
       setDraftTaste(result.data.markdown);
     });
   }, []);
-
-  const save = async (next: RefSettings) => {
-    const value = normalizeRefSettings(next);
-    setSettings(value);
-    setNeverHere(value.neverHere.join("\n"));
-    await browser.storage.local.set({ [REF_SETTINGS_KEY]: value });
-  };
-
-  const toggleAllSites = async () => {
-    if (settings.allSites) return save({ ...settings, allSites: false });
-    // The listener needs «alle nettsteder», the same permission as screenshots; asked inside the click.
-    const ok = granted || (await browser.permissions.request({ origins: SCREENSHOT_ORIGINS }));
-    setGranted(ok);
-    if (ok) await save({ ...settings, allSites: true });
-  };
 
   const saveTaste = async () => {
     const result = await send("setTaste", { markdown: draftTaste });
@@ -173,42 +145,6 @@ function SettingsView() {
 
   return (
     <div className="pek-lib__settings">
-      <section className="pek-lib__section">
-        <h2>Fang</h2>
-        <p>
-          Trykk <kbd className="pek-kbd">{shortcut || "⌥⇧P"}</kbd> for Pek-modus på en side, og klikk et element, dra over tekst eller dra et område.
-          Pek kjører da bare i den fanen, til <kbd className="pek-kbd">esc</kbd>.
-          {shortcut === "" && " Hurtigtasten er ikke satt: velg den på chrome://extensions/shortcuts."} På localhost virker <kbd className="pek-kbd">⇧⌥</kbd> + klikk
-          alltid.
-        </p>
-        <label className="pek-lib__check">
-          <input
-            type="checkbox"
-            checked={settings.allSites}
-            onChange={(event) => {
-              if (event.nativeEvent.isTrusted) void toggleAllSites();
-            }}
-            data-testid="all-sites"
-          />
-          <span>
-            <strong>Fang på alle sider:</strong> <kbd className="pek-kbd">⇧⌥</kbd> + klikk uten hurtigtasten. En liten lytter på alle sider, som ikke gjør noe før
-            du holder ⇧⌥. Aldri i inkognito.
-          </span>
-        </label>
-        {settings.allSites && (
-          <label className="pek-lib__field">
-            Aldri på disse sidene (én per linje)
-            <textarea
-              rows={3}
-              spellCheck={false}
-              value={neverHere}
-              placeholder="https://mail.google.com"
-              onChange={(event) => setNeverHere(event.target.value)}
-              onBlur={() => void save({ ...settings, neverHere: neverHere.split(/\s+/).filter(Boolean) })}
-            />
-          </label>
-        )}
-      </section>
       <section className="pek-lib__section">
         <h2>Smaksprofil</h2>
         <p>
