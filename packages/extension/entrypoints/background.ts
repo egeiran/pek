@@ -1,9 +1,10 @@
 // Background service worker: the only place that talks to the daemon (S5: host_permissions
 // let it skip CORS), and the only place that can take screenshots.
 import { referenceExpiresAt, type BankReference, type Pick, type Pin } from "@pek/shared";
-import { cropRect, type Rect } from "@/lib/crop";
+import { cropRect, marksInCrop, type Rect } from "@/lib/crop";
 import type { DraftTarget, LibraryItem, Message, PekErrorCode, ReferenceChip, RequestMap, RequestType, Result, SuggestionItem } from "@/lib/messages";
 import { addressOnly } from "@/lib/design-capture";
+import { MODE_MESSAGE } from "@/lib/mode";
 import { isDevUrl, isNeverHere, listenerExcludes, normalizeRefSettings, REF_SETTINGS_KEY } from "@/lib/ref-settings";
 import { DEV_MATCHES, normalizeSettings, SCREENSHOT_ORIGINS, SETTINGS_KEY } from "@/lib/settings";
 
@@ -77,8 +78,15 @@ async function daemonPng(path: string): Promise<string | null> {
   }
 }
 
+/**
+ * The highlighter painted into a picture of selected text (plan §7.12): lime for a pin, blue for a reference,
+ * as the overlay draws it (`--highlight` and `--highlight-ref` in lib/ui/tokens.css).
+ */
+const MARK_FILL = { pin: "rgb(217 255 99 / 0.45)", ref: "rgb(42 127 255 / 0.3)" } as const;
+type Marks = { rects: Rect[]; kind: keyof typeof MARK_FILL };
+
 /** Crop a captured tab to `rect` as PNG base64, scaled down to `maxWidth` device px if wider. */
-async function cropToPng(bitmap: ImageBitmap, rect: Rect, viewport: { width: number; height: number }, maxWidth?: number): Promise<string | null> {
+async function cropToPng(bitmap: ImageBitmap, rect: Rect, viewport: { width: number; height: number }, maxWidth?: number, marks?: Marks): Promise<string | null> {
   const source = cropRect(rect, viewport, bitmap.width);
   if (!source) return null;
   const scale = maxWidth && source.width > maxWidth ? maxWidth / source.width : 1;
@@ -89,6 +97,10 @@ async function cropToPng(bitmap: ImageBitmap, rect: Rect, viewport: { width: num
   if (!context) return null;
   context.imageSmoothingEnabled = scale !== 1; // crisp 1:1 crops, smooth when scaled down
   context.drawImage(bitmap, source.x, source.y, source.width, source.height, 0, 0, width, height);
+  if (marks && marks.rects.length > 0) {
+    context.fillStyle = MARK_FILL[marks.kind];
+    for (const mark of marksInCrop(marks.rects, source, bitmap.width / viewport.width, scale)) context.fillRect(mark.x, mark.y, mark.width, mark.height);
+  }
   const png = await canvas.convertToBlob({ type: "image/png" });
   return toBase64(await png.arrayBuffer());
 }
@@ -97,11 +109,12 @@ async function cropToPng(bitmap: ImageBitmap, rect: Rect, viewport: { width: num
  * A reference's image and thumbnail (plan §7.11). No permission check first: after the wake key
  * Chrome grants activeTab, which is enough for captureVisibleTab (S6), even without `<all_urls>`.
  */
-async function referenceShots(windowId: number, rect: Rect, viewport: { width: number; height: number }): Promise<{ image: string | null; thumb: string | null }> {
+async function referenceShots(windowId: number, rect: Rect, viewport: { width: number; height: number }, marks?: Rect[]): Promise<{ image: string | null; thumb: string | null }> {
   try {
     const dataUrl = await browser.tabs.captureVisibleTab(windowId, { format: "png" });
     const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
-    return { image: await cropToPng(bitmap, rect, viewport, 1600), thumb: await cropToPng(bitmap, rect, viewport, 320) };
+    const highlight = marks ? { rects: marks, kind: "ref" as const } : undefined;
+    return { image: await cropToPng(bitmap, rect, viewport, 1600, highlight), thumb: await cropToPng(bitmap, rect, viewport, 320, highlight) };
   } catch (error) {
     console.warn("[pek] reference screenshot failed, saving it without", error);
     return { image: null, thumb: null };
@@ -109,12 +122,12 @@ async function referenceShots(windowId: number, rect: Rect, viewport: { width: n
 }
 
 /** captureVisibleTab → crop with OffscreenCanvas → PNG base64. Null without the optional permission. */
-async function screenshot(windowId: number, rect: Rect, viewport: { width: number; height: number }, maxWidth?: number): Promise<string | null> {
+async function screenshot(windowId: number, rect: Rect, viewport: { width: number; height: number }, maxWidth?: number, marks?: Rect[]): Promise<string | null> {
   if (!(await browser.permissions.contains({ origins: SCREENSHOT_ORIGINS }))) return null;
   try {
     const dataUrl = await browser.tabs.captureVisibleTab(windowId, { format: "png" });
     const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
-    return await cropToPng(bitmap, rect, viewport, maxWidth);
+    return await cropToPng(bitmap, rect, viewport, maxWidth, marks ? { rects: marks, kind: "pin" } : undefined);
   } catch (error) {
     console.warn("[pek] screenshot failed, saving the pin without one", error);
     return null;
@@ -272,6 +285,7 @@ async function libraryItem(ref: BankReference): Promise<LibraryItem> {
     kind: ref.kind,
     host: hostOf(ref.url),
     url: ref.url,
+    ...(ref.typography ? { typography: ref.typography } : {}),
     ...(ref.note ? { note: ref.note } : {}),
     ...(ref.description ? { description: ref.description } : {}),
     tags: [...new Set([...ref.tags, ...ref.agentTags])],
@@ -297,11 +311,12 @@ async function injectCapture(tabId: number, arm: boolean): Promise<void> {
   if (arm) await browser.tabs.sendMessage(tabId, { type: "pek:arm-capture" }).catch(() => {});
 }
 
-/** The wake key (⌥⇧P): capture mode in this tab. Dev pages have the overlay already; others get the capture UI. */
+/** The wake key (⌥⇧P): Pek-modus in this tab. Dev pages have the overlay already; others get the capture UI. */
 async function wake(tab: Browser.tabs.Tab | undefined): Promise<void> {
   if (tab?.id === undefined || tab.incognito) return;
   if (isDevUrl(tab.url ?? "")) {
-    await browser.tabs.sendMessage(tab.id, { type: "pek:arm-capture" }).catch(() => {});
+    // Your own page: Pek-modus for pins (plan §7.12). ⇧⌥ still captures a reference there.
+    await browser.tabs.sendMessage(tab.id, { type: MODE_MESSAGE }).catch(() => {});
     return;
   }
   try {
@@ -372,14 +387,16 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   listPins: ({ repo }) => daemon<Pin[]>(`/pins?repo=${encodeURIComponent(repo)}`),
   createPin: async ({ draft, crop }, sender) => {
     // Area and whole-page pins need protocol 3: an older daemon would drop their new fields without a word.
-    if (draft.target.kind === "area" || draft.references.length > 0) {
+    if (draft.target.kind !== "element" || draft.references.length > 0) {
       const health = await daemon<{ protocol?: number }>("/health");
       if ((health.protocol ?? 1) < 3) throw new PekError("old_daemon", "the daemon predates area pins");
       // References need protocol 5: an older daemon would reject them as invalid.
       if (draft.references.length > 0 && (health.protocol ?? 1) < 5) throw new PekError("old_daemon", "the daemon predates references");
+      // Selected text needs protocol 6 (plan §7.12): an older daemon rejects the new kind.
+      if (draft.target.kind === "text" && (health.protocol ?? 1) < 6) throw new PekError("old_daemon", "the daemon predates text pins");
     }
     const windowId = sender.tab?.windowId;
-    const png = crop && windowId !== undefined ? await screenshot(windowId, crop.rect, crop.viewport, crop.maxWidth) : null;
+    const png = crop && windowId !== undefined ? await screenshot(windowId, crop.rect, crop.viewport, crop.maxWidth, crop.marks) : null;
     return daemon<Pin>("/pins", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -435,7 +452,12 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   saveReference: async ({ capture, note, tags, crop, attach, filmstrip }, sender) => {
     const tab = sender.tab;
     if (!tab || tab.id === undefined || tab.incognito) throw new PekError("not_allowed", "references are captured from a normal tab");
-    const shots = tab.windowId !== undefined ? await referenceShots(tab.windowId, crop.rect, crop.viewport) : { image: null, thumb: null };
+    if (capture.kind === "text") {
+      // A text reference needs protocol 6 (plan §7.12): an older daemon rejects the kind as invalid.
+      const health = await daemon<{ protocol?: number }>("/health");
+      if ((health.protocol ?? 1) < 6) throw new PekError("old_daemon", "the daemon predates text references");
+    }
+    const shots = tab.windowId !== undefined ? await referenceShots(tab.windowId, crop.rect, crop.viewport, crop.marks) : { image: null, thumb: null };
     // The address is the tab's, as Chrome reports it, without query or fragment (tokens live there).
     const url = addressOnly(sender.url ?? tab.url ?? capture.url).slice(0, 4096);
     const motion = filmstrip ? await takeFilmstrip(tab.id) : null;

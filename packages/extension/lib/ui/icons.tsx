@@ -42,6 +42,14 @@ export const UnlinkIcon = () => (
   </Icon>
 );
 
+/** Pek-modus (plan §7.12): a pointer, for «pek uten tast». */
+export const PointerIcon = () => (
+  <Icon>
+    <path d="M5 3l13 6.5-5.5 1.8L10.7 17 5 3z" />
+    <path d="M13 12l5 5" />
+  </Icon>
+);
+
 export const SparkIcon = () => (
   <Icon>
     <path d="M12 3v5M12 16v5M3 12h5M16 12h5M6.3 6.3l2.8 2.8M14.9 14.9l2.8 2.8M17.7 6.3l-2.8 2.8M9.1 14.9l-2.8 2.8" />

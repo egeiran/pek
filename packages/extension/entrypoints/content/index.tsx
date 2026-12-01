@@ -1,5 +1,6 @@
 // Isolated-world content script: mounts the overlay in a Shadow DOM host on local dev pages.
 import { createRoot, type Root } from "react-dom/client";
+import { isModeMessage, requestModeToggle } from "@/lib/mode";
 import { isArmMessage, isPanelMessage, requestArm, requestPanel } from "@/lib/ref-mode";
 import { DEV_MATCHES } from "@/lib/settings";
 import { Overlay } from "./Overlay";
@@ -16,8 +17,10 @@ export default defineContentScript({
   async main(ctx) {
     // An orphaned overlay from before an extension update: its script is dead, remove it.
     for (const stale of document.querySelectorAll(`${HOST_NAME}, ${REFS_HOST_NAME}`)) stale.remove();
-    // The wake key (⌥⇧P) on a dev page: capture mode for a reference instead of a pin.
+    // The wake key (⌥⇧P) on a dev page: Pek-modus for pins (plan §7.12). Registered before anything async,
+    // so a toggle that comes right after an injection is kept until the overlay has mounted.
     const onMessage = (message: unknown) => {
+      if (isModeMessage(message)) requestModeToggle();
       if (isArmMessage(message)) requestArm();
       if (isPanelMessage(message)) requestPanel("toggle");
     };

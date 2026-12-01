@@ -231,6 +231,26 @@ body {
   color: var(--muted);
 }
 
+/* A text reference (plan §7.12): its kind beside the host, and the type it is set in. */
+.pek-lib-card__kind {
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: rgb(var(--ref-rgb) / 0.14);
+  color: var(--ref-text);
+  font: 600 var(--fs-micro)/16px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.pek-lib-card__type {
+  margin: 0;
+  font: 500 var(--fs-xs)/1.3 var(--mono);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pek-lib-card__tags {
   font: 500 var(--fs-xs)/1.3 var(--mono);
   color: var(--ref-text);

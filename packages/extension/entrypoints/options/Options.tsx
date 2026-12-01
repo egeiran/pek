@@ -236,17 +236,18 @@ export function Options() {
                 <Key keys={["⌥", "klikk"]} what="Ny pin" />
                 <Key keys={["⌥", "dra"]} what="Pin for et område" />
                 <Key keys={["⌥", "dobbeltklikk"]} what="Endre en tekst" />
+                <Key keys={["marker", "⌥", "klikk"]} what="Pin på den markerte teksten" />
                 <Key keys={["⏎"]} what="Lagre i køen" />
                 <Key keys={["⌘⏎"]} what="Send til en Claude-økt" />
               </dl>
               <h2>På alle sider</h2>
               <dl className="pek-keymap">
-                <Key keys={[shortcut || "⌥⇧P"]} what="Fang en referanse" />
+                <Key keys={[shortcut || "⌥⇧P"]} what="Pek-modus: klikk og marker uten tast" />
                 <Key keys={["⇧⌥", "klikk"]} what="Referanse (på localhost alltid)" />
               </dl>
               <p className="pek-row__hint">
                 Så skriver du «fiks pinsene mine» i Claude Code.
-                {shortcut === "" && " Hurtigtasten for å fange er ikke satt: velg den på chrome://extensions/shortcuts."}
+                {shortcut === "" && " Hurtigtasten for Pek-modus er ikke satt: velg den på chrome://extensions/shortcuts."}
               </p>
             </section>
           </div>

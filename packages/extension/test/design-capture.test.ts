@@ -1,7 +1,7 @@
 import { BankReferenceCreate } from "@pek/shared";
 import { LIMITS } from "@pek/shared/limits";
 import { beforeEach, describe, expect, it } from "vitest";
-import { addressOnly, captureArea, captureElement, cleanHtml, designTokens, parseTags, pickVariables, referenceStyles } from "@/lib/design-capture";
+import { addressOnly, captureArea, captureElement, captureText, cleanHtml, designTokens, parseTags, pickVariables, referenceStyles } from "@/lib/design-capture";
 
 /** A CSSStyleDeclaration stand-in: happy-dom's computed styles don't resolve variables or cascade like Chrome. */
 function styles(values: Record<string, string>): CSSStyleDeclaration {
@@ -91,6 +91,21 @@ describe("parseTags", () => {
     expect(parseTags("#mørk")).toEqual({ note: "", tags: ["mørk"] });
     expect(parseTags("issue#16 er ikke en tag").tags).toEqual([]);
     expect(parseTags(Array.from({ length: 12 }, (_, i) => `#t${i}`).join(" ")).tags).toHaveLength(LIMITS.refTags);
+  });
+});
+
+describe("captureText (plan §7.12)", () => {
+  it("keeps the words and the whole typography, normal values included", () => {
+    document.body.innerHTML = `<h1 class="hero">Vis agenten din hva du mener.</h1>`;
+    const h1 = document.querySelector("h1") as Element;
+    // Chrome's computed values; happy-dom does not compute letter-spacing or line-height.
+    const computed = styles({ "font-family": "Georgia, serif", "font-size": "48px", "font-weight": "700", "font-style": "italic", "line-height": "normal", "letter-spacing": "normal", "text-transform": "uppercase", color: "rgb(12, 14, 17)" });
+    const win = { document, location, getComputedStyle: () => computed } as unknown as Window;
+    const capture = captureText("agenten din\n hva", h1, h1, { x: 0, y: 0, width: 210.4, height: 58 }, win);
+    expect(capture).toMatchObject({ kind: "text", selector: "h1.hero", text: "agenten din hva", size: { width: 210, height: 58 } });
+    expect(capture.typography).toMatchObject({ fontWeight: "700", fontStyle: "italic", fontSize: "48px", lineHeight: "normal", letterSpacing: "normal", textTransform: "uppercase", color: "rgb(12, 14, 17)" });
+    expect(capture.typography?.fontFamily).toContain("Georgia");
+    expect(BankReferenceCreate.safeParse({ ...capture, url: "https://example.com/" }).success).toBe(true);
   });
 });
 

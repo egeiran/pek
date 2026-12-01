@@ -237,6 +237,68 @@
   box-shadow: inset 0 0 0 2px var(--lime), inset 0 0 0 3px var(--ink);
 }
 
+/* ---------- selected text and Pek-modus (plan §7.12) ---------- */
+
+/* A highlighter over the words, under the page's pointer (click-through); the line under it keeps it readable on any page. */
+.pek-highlight {
+  position: fixed;
+  box-sizing: border-box;
+  border-radius: 2px;
+  background: var(--highlight);
+  pointer-events: none;
+}
+
+.pek-highlight--active,
+.pek-highlight[data-open] {
+  background: var(--highlight-strong);
+  box-shadow: inset 0 -2px 0 rgb(var(--lime-rgb) / 0.95);
+}
+
+.pek-highlight--ref {
+  background: var(--highlight-ref-strong);
+  box-shadow: inset 0 -2px 0 rgb(var(--ref-rgb) / 0.9);
+}
+
+/* «Pek-modus · esc»: top centre, like the capture pill, and click-through. */
+.pek-mode {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--hi), var(--shadow);
+  font: 500 var(--fs-md)/1 var(--sans);
+  pointer-events: none;
+  animation: pek-fade var(--dur) var(--ease-out);
+}
+
+.pek-mode svg {
+  width: 14px;
+  height: 14px;
+  color: var(--mark);
+}
+
+.pek-mode__name {
+  font-weight: 700;
+}
+
+.pek-mode__hint {
+  color: var(--muted);
+}
+
+.pek-rail__btn[data-kind="mode"][aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 1px var(--accent-edge);
+}
+
 /* ---------- dots ---------- */
 
 /*

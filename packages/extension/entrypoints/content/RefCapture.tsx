@@ -1,6 +1,7 @@
 // «Gjør som dette» (plan §7.11): ⇧⌥-hover outlines an element, ⇧⌥-click (or ⇧⌥-drag for an area)
-// opens a small popover, Enter saves it in the bank. After the wake key (⌥⇧P) a plain click does
-// the same until Esc. Runs on dev pages beside the overlay (its own Shadow DOM host), and on any
+// opens a small popover, Enter saves it in the bank. After the wake key (⌥⇧P, Pek-modus, plan §7.12) a
+// plain click does the same, and a plain drag over text saves the words and their typography, until Esc
+// or ⌥⇧P again. Runs on dev pages beside the overlay (its own Shadow DOM host), and on any
 // other site once the wake key or the idle listener loads it; there, nothing of your pins or
 // sessions is ever shown or fetched (background refuses it from those pages anyway).
 import { LIMITS } from "@pek/shared/limits";
@@ -8,12 +9,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { containerFor, dragged, elementsInside, MIN_AREA, normalizeRect } from "@/lib/area";
 import { toRect } from "@/lib/capture";
 import type { Rect } from "@/lib/crop";
-import { captureArea, captureElement, parseTags } from "@/lib/design-capture";
+import { captureArea, captureElement, captureText, parseTags } from "@/lib/design-capture";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { backgroundsOf, pagePrefersDark, surfaceFor, type Surface } from "@/lib/look";
 import { ERROR_TEXT, type DraftTarget, type PekErrorCode } from "@/lib/messages";
 import { isReferenceGesture, onArm, refMode, requestHide } from "@/lib/ref-mode";
 import { selectorFor } from "@/lib/selector";
+import { caretAt, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { send, whileHidden } from "@/lib/send";
 import { BankPanel } from "./BankPanel";
 import { CheckIcon, CloseIcon, Kbd } from "@/lib/ui/icons";
@@ -28,10 +30,12 @@ const BLOCKED = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "a
 const ISOLATED = ["keypress", "focusin", "focusout"] as const;
 
 interface Draft {
-  kind: "element" | "area";
+  kind: "element" | "area" | "text";
   el: Element;
   rect: DOMRect;
   area?: Rect;
+  /** Selected text (plan §7.12): exactly these words; `el` holds all of them, `styled` is where the first one sits. */
+  words?: { exact: string; range: Range; styled: Element };
   label: string;
   note: string;
   saving: boolean;
@@ -84,7 +88,10 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const draftRef = useRef<Draft | null>(null);
   const armedRef = useRef(false);
   const pointer = useRef<{ x: number; y: number } | null>(null);
-  const gesture = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  /** A press: what a drag makes (an area, or selected text from the caret where it started). */
+  const gesture = useRef<{ x: number; y: number; moved: boolean; caret: Caret | null } | null>(null);
+  /** The highlighter while a text drag is under way. */
+  const [selecting, setSelecting] = useState<Rect[] | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const history = useRef(new FieldHistory());
   draftRef.current = draft;
@@ -135,8 +142,36 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     });
   }, []);
 
+  /** Selected text: a reference to exactly these words and their typography (plan §7.12). */
+  const openText = useCallback(async (range: Range) => {
+    const selected = quoteOf(range);
+    if (!selected || selected.holder === host || host.contains(selected.holder)) return;
+    setHover(null);
+    const first = selected.range.startContainer;
+    const styled = first.nodeType === 1 ? (first as Element) : (first.parentElement ?? selected.holder);
+    const box = unionRect(textRects(selected.range));
+    const targetResult = await send("draftTarget", {});
+    const target = targetResult.ok ? targetResult.data : null;
+    const exact = selected.quote.exact;
+    setDraft({
+      kind: "text",
+      el: selected.holder,
+      rect: box ? new DOMRect(box.x, box.y, box.width, box.height) : selected.holder.getBoundingClientRect(),
+      words: { exact, range: selected.range, styled },
+      label: `«${exact.length > 40 ? `${exact.slice(0, 39)}…` : exact}»`,
+      note: "",
+      saving: false,
+      target,
+      attach: target !== null,
+      motion: { state: "none" },
+    });
+  }, [host]);
+
   /** The draft's rect now, in viewport CSS px. */
-  const rectOf = (current: Draft): Rect => current.area ?? toRect(current.el.isConnected ? current.el.getBoundingClientRect() : current.rect);
+  const rectOf = (current: Draft): Rect => {
+    if (current.words) return unionRect(textRects(current.words.range)) ?? toRect(current.rect);
+    return current.area ?? toRect(current.el.isConnected ? current.el.getBoundingClientRect() : current.rect);
+  };
 
   /** Pek out of the picture (here, and the overlay's dots and rail on a dev page) while a screenshot is taken. */
   const hidePek = useCallback((hidden: boolean) => {
@@ -184,7 +219,11 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     setDraft({ ...current, saving: true, error: undefined });
     const rect = rectOf(current);
     const ignore = (node: Element) => node === host || host.contains(node);
-    const capture = current.kind === "area" ? captureArea(current.el, elementsInside(current.el, rect, ignore), rect) : captureElement(current.el);
+    const capture = current.words
+      ? captureText(current.words.exact, current.el, current.words.styled, rect)
+      : current.kind === "area"
+        ? captureArea(current.el, elementsInside(current.el, rect, ignore), rect)
+        : captureElement(current.el);
     const { note, tags } = parseTags(current.note);
     // Hide Pek (here, and the overlay's dots and rail on a dev page) so the screenshot shows the page as you see it.
     const result = await whileHidden(hidePek, async () => {
@@ -193,7 +232,8 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         capture,
         note,
         tags,
-        crop: { rect, viewport: { width: innerWidth, height: innerHeight } },
+        // The highlighter is hidden with the rest of Pek: background paints it into the picture.
+        crop: { rect, viewport: { width: innerWidth, height: innerHeight }, ...(current.words ? { marks: textRects(current.words.range) } : {}) },
         attach: current.attach && current.target !== null,
         filmstrip: current.motion.state === "done",
       });
@@ -204,14 +244,14 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     }
     setDraft(null);
     history.current.forget("note");
-    if (armedRef.current) disarm();
+    // Pek-modus stays on after a save (plan §7.12): the point is to capture one thing after another.
     const id = result.data.ref.id;
     const lost = result.data.filmstripLost ? " (bevegelsen gikk tapt: ta den opp på nytt)" : "";
     showToast(`${result.data.attachedTo ? `Lagret i banken og lagt ved utkastet på ${result.data.attachedTo}` : "Lagret i banken · utløper om 60 dager uten bruk"}${lost}`, {
       label: "Angre",
       run: () => void send("deleteReference", { id }).then((undo) => showToast(undo.ok ? "Fjernet fra banken" : ERROR_TEXT[undo.error])),
     });
-  }, [disarm, showToast, host, hidePek]);
+  }, [showToast, host, hidePek]);
 
   // Loaded by the idle listener's ⇧⌥-press: open on the element that was pressed (the listener kept the page from seeing it).
   useEffect(() => {
@@ -223,14 +263,20 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     if (el) void open("element", el);
   }, [elementAt, open]);
 
-  // The wake key (⌥⇧P), from background via the content script: arm capture mode in this tab.
+  // The wake key (⌥⇧P), from background via the content script: Pek-modus in this tab, or off again.
   useEffect(
     () =>
       onArm(() => {
+        if (armedRef.current) {
+          armedRef.current = false;
+          disarm();
+          return;
+        }
+        armedRef.current = true;
         setArmed(true);
         if (pointer.current) setHover(elementAt(pointer.current.x, pointer.current.y));
       }),
-    [elementAt],
+    [elementAt, disarm],
   );
 
   // ---- window listeners, capture phase: before the page's own handlers ----
@@ -239,6 +285,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     const endGesture = () => {
       gesture.current = null;
       setMarquee(null);
+      setSelecting(null);
     };
     const onPointer = (event: MouseEvent) => {
       const current = gesture.current;
@@ -247,9 +294,16 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         event.stopImmediatePropagation();
         if (event.type === "pointerup" && current.moved) {
           setMarquee(null);
-          const area = normalizeRect(current.x, current.y, event.clientX, event.clientY);
-          if (event.isTrusted && area.width >= MIN_AREA && area.height >= MIN_AREA) {
-            void open("area", containerFor(document, area, (el) => el === host || host.contains(el)), area);
+          setSelecting(null);
+          if (current.caret) {
+            // The words between where a real pointer went down and came up; never getSelection() (plan §7.12).
+            const end = event.isTrusted ? caretAt(document, event.clientX, event.clientY) : null;
+            if (end) void openText(rangeBetween(document, current.caret, end));
+          } else {
+            const area = normalizeRect(current.x, current.y, event.clientX, event.clientY);
+            if (event.isTrusted && area.width >= MIN_AREA && area.height >= MIN_AREA) {
+              void open("area", containerFor(document, area, (el) => el === host || host.contains(el)), area);
+            }
           }
         }
         if (event.type === "click") {
@@ -266,7 +320,11 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       event.stopImmediatePropagation();
       // Only real presses: a page script can dispatch a ⇧⌥-click to save something in your bank.
       if (!event.isTrusted || event.button !== 0 || draftRef.current) return;
-      if (event.type === "pointerdown") gesture.current = { x: event.clientX, y: event.clientY, moved: false };
+      if (event.type === "pointerdown") {
+        // In Pek-modus a plain drag that starts on a letter marks text; ⇧⌥ (or a start off the text) draws an area.
+        const onText = armedRef.current && !isReferenceGesture(event) && startsOnText(document, event.clientX, event.clientY);
+        gesture.current = { x: event.clientX, y: event.clientY, moved: false, caret: onText ? caretAt(document, event.clientX, event.clientY) : null };
+      }
     };
     const onPointerMove = (event: PointerEvent) => {
       if (!event.isTrusted) return;
@@ -281,7 +339,11 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
           current.moved = true;
           setHover(null);
         }
-        if (current.moved) setMarquee(normalizeRect(current.x, current.y, event.clientX, event.clientY));
+        if (!current.moved) return;
+        if (current.caret) {
+          const end = caretAt(document, event.clientX, event.clientY);
+          setSelecting(end ? textRects(rangeBetween(document, current.caret, end)) : []);
+        } else setMarquee(normalizeRect(current.x, current.y, event.clientX, event.clientY));
         return;
       }
       if (draftRef.current || isOurs(event)) return;
@@ -302,9 +364,12 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         }
         return;
       }
-      if (event.key === "Escape" && event.isTrusted) {
+      if (event.key === "Escape" && event.isTrusted && (draftRef.current || armedRef.current)) {
+        // Ours: the page's own Esc (a modal, a menu) does not see it.
+        event.preventDefault();
+        event.stopImmediatePropagation();
         if (draftRef.current) cancel();
-        else if (armedRef.current) disarm();
+        else disarm();
         return;
       }
       if (event.isTrusted && (event.key === "Shift" || event.key === "Alt") && isReferenceGesture(event) && pointer.current && !draftRef.current) {
@@ -339,7 +404,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("blur", endGesture);
     };
-  }, [host, isOurs, elementAt, open, cancel, save, disarm]);
+  }, [host, isOurs, elementAt, open, openText, cancel, save, disarm]);
 
   // The page under an element, whatever the look: the sight's glow is stronger on light pages.
   const groundOf = (el: Element): Surface => surfaceFor(backgroundsOf(el), pagePrefersDark());
@@ -369,11 +434,15 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
 
   const hoverRect = hover?.isConnected ? hover.getBoundingClientRect() : null;
   const draftRect = draft ? (draft.area ? new DOMRect(draft.area.x, draft.area.y, draft.area.width, draft.area.height) : draft.el.isConnected ? draft.el.getBoundingClientRect() : draft.rect) : null;
+  /** Selected text: the highlighter, and the last line the popover opens under (plan §7.12). */
+  const marks = draft?.words ? textRects(draft.words.range) : null;
+  const lastMark = marks?.at(-1);
+  const popoverAnchor = lastMark ? new DOMRect(lastMark.x, lastMark.y, lastMark.width, lastMark.height) : draftRect;
   let popoverStyle: CSSProperties | undefined;
-  if (draftRect) {
-    const below = draftRect.bottom + 8 + POPOVER_HEIGHT < innerHeight;
-    const top = below ? draftRect.bottom + 8 : Math.max(8, draftRect.top - 8 - POPOVER_HEIGHT);
-    const left = Math.min(Math.max(8, draftRect.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
+  if (popoverAnchor) {
+    const below = popoverAnchor.bottom + 8 + POPOVER_HEIGHT < innerHeight;
+    const top = below ? popoverAnchor.bottom + 8 : Math.max(8, popoverAnchor.top - 8 - POPOVER_HEIGHT);
+    const left = Math.min(Math.max(8, popoverAnchor.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
     popoverStyle = { top, left, width: POPOVER_WIDTH };
   }
 
@@ -390,7 +459,10 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         </>
       )}
       {marquee && <div className="pek-area pek-area--ref" style={{ top: marquee.y, left: marquee.x, width: marquee.width, height: marquee.height }} />}
-      {draftRect && draft && <div className="pek-outline pek-outline--ref pek-outline--active" data-ground={groundOf(draft.el)} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />}
+      {(marks ?? selecting)?.map((mark, index) => (
+        <div key={index} className="pek-highlight pek-highlight--ref" data-testid="ref-highlight" style={{ top: mark.y, left: mark.x, width: mark.width, height: mark.height }} />
+      ))}
+      {draftRect && draft && !marks && <div className="pek-outline pek-outline--ref pek-outline--active" data-ground={groundOf(draft.el)} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />}
       {draft && (
         <div className="pek-popover pek-ref-popover pek-enter" data-surface={surfaceOf(draft.el)} style={popoverStyle} role="dialog" aria-label="Ny referanse">
           <div className="pek-popover__head">
@@ -462,7 +534,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       )}
       {armed && !draft && (
         <div className="pek-ref-armed" data-surface={surfaceAt(innerWidth / 2, 30)} role="status">
-          <span className="pek-ref-badge">referanse</span> Klikk et element · dra for et område <Kbd>esc</Kbd>
+          <span className="pek-ref-badge">Pek-modus</span> Klikk et element · dra over tekst eller et område <Kbd>esc</Kbd>
         </div>
       )}
       {toast && (
