@@ -187,6 +187,14 @@ describe("references on pins (copies, so the bank can clean up without breaking 
     void daemon;
   });
 
+  it("a text reference keeps its kind and typography on the pin's copy (plan §7.12)", async () => {
+    const { call, capture } = await setup();
+    const typography = { fontFamily: "Syne", fontSize: "48px", lineHeight: "normal", letterSpacing: "normal" };
+    const ref = await capture({ kind: "text", text: "Vis agenten din hva du mener.", typography });
+    const pin = Pin.parse(await (await call("POST", "/pins", pinCreate({ references: [{ bankId: ref.id }] }))).json());
+    expect(pin.references[0]).toMatchObject({ kind: "text", text: "Vis agenten din hva du mener.", typography });
+  });
+
   it("ranks references used in a repo first when the repo is given", async () => {
     const { repo, call, capture, list, advance } = await setup();
     const used = await capture();

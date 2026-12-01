@@ -147,6 +147,27 @@ describe("PinTarget", () => {
     expect(area.elementsInside).toEqual([]);
   });
 
+  it("accepts selected text (§7.12) with its context, and caps the quote", () => {
+    const text = PinTarget.parse({
+      kind: "text",
+      exact: "Vi brenner hver tirsdag.",
+      selector: "p.mt-3",
+      tagName: "p",
+      componentChain: ["RootLayout", "HomePage", "Hero"],
+      rect: { x: 40, y: 200, width: 210, height: 24 },
+    });
+    if (text.kind !== "text") throw new Error("expected text target");
+    expect(text.prefix).toBe("");
+    expect(text.suffix).toBe("");
+    const base = { kind: "text", selector: "p", tagName: "p", rect: { x: 0, y: 0, width: 1, height: 1 } };
+    expect(PinTarget.safeParse({ ...base, exact: "" }).success).toBe(false);
+    expect(PinTarget.safeParse({ ...base, exact: "x".repeat(LIMITS.quote + 1) }).success).toBe(false);
+    expect(PinTarget.safeParse({ ...base, exact: "x", prefix: "p".repeat(LIMITS.quoteContext + 1) }).success).toBe(false);
+    expect(PinTarget.safeParse({ ...base, exact: "x", suffix: "s".repeat(LIMITS.quoteContext + 1) }).success).toBe(false);
+    const { selector: _selector, ...withoutSelector } = { ...base, exact: "x" };
+    expect(PinTarget.safeParse(withoutSelector).success).toBe(false);
+  });
+
   it("rejects unknown kinds and elements without a selector", () => {
     expect(PinTarget.safeParse({ ...elementTarget, kind: "point" }).success).toBe(false);
     const { selector: _selector, ...withoutSelector } = elementTarget;
@@ -292,6 +313,30 @@ describe("summarizePin (used by list_pins and the hook, plan §8)", () => {
     const page = Pin.parse(validPin({ target: { kind: "area", viewportRect: rect, documentRect: rect, wholePage: true } }));
     expect(summarizePin(page)).toBe("#3 «gjør denne mindre og mer diskret» – hele siden – / [open] (id: abc123)");
   });
+
+  it("describes selected text by its words, the component and the selector, on one line", () => {
+    const pin = Pin.parse(
+      validPin({
+        target: {
+          kind: "text",
+          exact: "Vi brenner\nhver tirsdag.",
+          prefix: "hvor ofte du vil ha dem. ",
+          selector: "p.mt-3",
+          tagName: "p",
+          componentChain: ["RootLayout", "HomePage", "Hero"],
+          rect: { x: 40, y: 200, width: 210, height: 24 },
+        },
+      }),
+    );
+    expect(summarizePin(pin)).toBe(
+      "#3 «gjør denne mindre og mer diskret» – tekst «Vi brenner hver tirsdag.» i Hero (RootLayout > HomePage) – p.mt-3 – / [open] (id: abc123)",
+    );
+    const long = Pin.parse(validPin({ target: { kind: "text", exact: "ord ".repeat(100), selector: "p", tagName: "p", rect: { x: 0, y: 0, width: 1, height: 1 } } }));
+    const line = summarizePin(long);
+    expect(line).toContain("tekst «ord ord");
+    expect(line).toContain("…» – p –");
+    expect(line).not.toContain("\n");
+  });
 });
 
 const bankRef = (overrides: Record<string, unknown> = {}) =>
@@ -322,6 +367,16 @@ describe("references and the bank (plan §7.11)", () => {
     const copy = { url: "https://example.com/", bankId: "r_1", kind: "area", tokens: { colors: ["rgb(0, 0, 0)"] } };
     expect(Pin.parse(validPin({ references: [copy] })).references[0]?.tokens?.fonts).toEqual([]);
     expect(Pin.safeParse(validPin({ references: [{ url: "https://example.com/", outerHTML: "x".repeat(LIMITS.refHtml + 1) }] })).success).toBe(false);
+  });
+
+  it("a text reference keeps its typography, normal values included, and caps it", () => {
+    const typography = { fontFamily: "Syne, sans-serif", fontSize: "32px", fontWeight: "700", lineHeight: "normal", letterSpacing: "normal", color: "rgb(12, 14, 17)" };
+    const created = BankReferenceCreate.parse({ url: "https://a.test/", kind: "text", text: "Vis agenten din hva du mener.", typography });
+    expect(created.kind).toBe("text");
+    expect(created.typography).toEqual(typography);
+    expect(BankReferenceCreate.safeParse({ url: "https://a.test/", typography: { fontSize: "x".repeat(LIMITS.shortText + 1) } }).success).toBe(false);
+    expect(BankReferenceCreate.safeParse({ url: "https://a.test/", kind: "word" }).success).toBe(false);
+    expect(Pin.parse(validPin({ references: [{ url: "https://a.test/", kind: "text", typography }] })).references[0]?.typography).toEqual(typography);
   });
 
   it("caps tags, notes, tokens and CSS variables in the bank", () => {
@@ -355,6 +410,9 @@ describe("references and the bank (plan §7.11)", () => {
     expect(summarizeReference(bankRef({ note: "x" }))).toContain("notat (skrevet på en annen side, data)");
     expect(line).not.toMatch(/ignore|SYSTEM|pricing/i);
     expect(summarizeReference(bankRef({ keep: true }))).toContain("ikke beskrevet ennå – beholdes");
+    expect(summarizeReference(bankRef({ kind: "area" }))).toContain("· område");
+    expect(summarizeReference(bankRef({ kind: "text" }))).toContain("· tekst");
+    expect(summarizeReference(bankRef())).toContain("· element");
   });
 
   it("summarizePin lists reference hosts only", () => {
