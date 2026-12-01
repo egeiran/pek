@@ -235,6 +235,13 @@ Ved innlasting: for hver åpen pin, prøv `selector`; hvis treff har annen tekst
 hvis ingenting, vis pinen i listen bak lenke-ikonet på skinnen til høyre (pins uten element) i stedet for å plassere den feil.
 Det samme gjelder et element som finnes, men ikke vises (`display:none`, et lukket fanepanel): boksen er 0×0 i 0,0, og
 et område ble da tegnet på et fast sted på skjermen (gjennomgangen 29.11).
+- **Tekst som endrer seg** ([#8](https://github.com/egeiran/pek/issues/8), 1.12): en *stabil* selector (en `#id` eller
+  `[data-testid=…]`, eventuelt med klasser, men uten `:nth-of-type`) gjelder selv om teksten er en annen, siden den
+  navngir elementet. En posisjon gjør det ikke: forsvinner en lenke, glir neste inn på plassen, og pinen ville havnet
+  feil. I tillegg holder en pin som er satt i denne sidevisningen seg til sitt eget element så lenge det finnes
+  (en `WeakRef`), så et ord som roterer mens siden er åpen, ikke sender pinen til listen.
+- **Markert tekst** (§7.12) finnes igjen ved å søke etter ordene (`exact`) i elementet som holdt dem, og ellers på hele
+  siden; `prefix` og `suffix` velger riktig forekomst. Er ordene borte, går pinen i listen.
 
 ### 7.5 Status-oppdatering
 Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ved fokus (push med SSE er lagt bort 28.11, [#4](https://github.com/egeiran/pek/issues/4)). Prikker vises for aktive pins på samme path (open, in_progress, needs_input). `fixed` skjules (28.11): når agenten fikser en pin mens siden er åpen, kommer toasten «Pin #3 er fikset: <note>» med «Vis», og hake-knappen på skinnen til høyre viser dem til siden lastes på nytt. `verified` og `wontfix` vises aldri.
@@ -441,8 +448,9 @@ etterpå. Spikes: `spikes/s10-references/`.
   (egen Shadow DOM-host, så tastene deres aldri blandes; overlayet viker for ⇧⌥ og når fangingen er åpen).
 - **Hvor den kjører:**
   - **Hurtigtasten ⌥⇧P** (`commands`, kan endres på `chrome://extensions/shortcuts`) er hovedveien. Den gir
-    `activeTab`, så fangingen lastes i bare den fanen, og skjermbildet virker uten `<all_urls>` (S6). Fangemodus: klikk
-    uten modifikator, Esc avslutter, og den slutter av seg selv etter én lagring.
+    `activeTab`, så fangingen lastes i bare den fanen, og skjermbildet virker uten `<all_urls>` (S6). Den slår på
+    Pek-modus (§7.12): klikk uten modifikator, dra over tekst eller et område, til Esc eller ⌥⇧P igjen. (Før 1.12
+    sluttet fangemodusen etter én lagring.) På en dev-side gir ⌥⇧P pins, ikke referanser.
   - **«Fang på alle sider»** er av som standard. Slått på (krever `<all_urls>`, samme tillatelse som skjermbilder)
     registrerer background en liten lytter (`scripting.registerContentScripts`, `document_start`) på alle sider unntatt
     dev-sidene og «aldri her». Den våkner bare av et ekte ⇧⌥-*trykk* med musa, aldri av taster (⇧⌥ er skriving på mange
@@ -520,6 +528,41 @@ etterpå. Spikes: `spikes/s10-references/`.
   krever at du har påkalt Pek i fanen (S10a), så knappen virker etter ⌥⇧P eller Pek-ikonet, ellers sier den det.
   Opptaket venter i `storage.session` (overlever at service workeren sovner mens du skriver notatet); er det borte
   likevel, sier toasten det. Nye tillatelser: `tabCapture`, `offscreen`.
+
+### 7.12 Pek-modus og markert tekst (M3, 1.12, [#29](https://github.com/egeiran/pek/issues/29))
+Forbildet er kommenteringen på Claudes artifacts: en modus der et vanlig klikk og en vanlig markering peker, uten å
+holde en tast. Besluttet 1.12 etter spørsmålene i issuen. Spike: `spikes/s11-text-selection/`.
+
+- **Pek-modus:** ⌥⇧P slår den på i fanen: på en dev-side for pins (overlayet), på andre sider for referanser
+  (fangingen, §7.11). Knappen øverst på skinnen gjør det samme på localhost. Den varer til **Esc** eller ⌥⇧P igjen,
+  også etter en lagring, og en pille øverst sier «Pek-modus». ⌥-gestene utenfor modusen er uendret.
+  - Hover viser siktet uten tast, et klikk åpner popoveren. Et drag som **starter på en bokstav**, markerer tekst; et
+    drag fra noe annet tegner et område, og ⌥-dra (⇧⌥-dra for en referanse) gir alltid et område.
+  - Siden får ingen trykk, klikk, kontekstmeny eller drag mens modusen er på; scroll virker. Esc stoppes, så en modal
+    på siden ikke lukkes av den samme Esc-en (testet i e2e).
+  - Bare background (hurtigtasten) eller et ekte klikk på skinnen slår modusen på, aldri siden. Dobbeltklikk har ingen
+    egen betydning i modusen; tekstredigering er fortsatt ⌥ + dobbeltklikk (§7.7).
+- **Pek bygger markeringen selv:** fra der en ekte peker gikk ned og kom opp (`caretPositionFromPoint`, reserve
+  `caretRangeFromPoint`), aldri fra `getSelection()`, som siden kan sette. I modusen er trykket kansellert, så det finnes
+  ingen vanlig markering: Pek tegner sin egen merkepenn mens du drar. «Starter på en bokstav» betyr at punktet ligger
+  inne i tegnets rektangel (Chrome gir en caret også til høyre for en linje) og at teksten ikke er `user-select: none`
+  (der gir Chrome også en caret, S11).
+- **Utenfor modusen:** marker tekst som vanlig med musa, og ⌥-klikk inne i markeringen. Pek husker sitt eget range fra
+  ditt siste ekte drag uten tast; en markering siden lager selv, gir en vanlig elementpin (e2e). Dobbelt- og
+  trippelklikk (ord og avsnitt) teller ikke i denne omgang.
+- **Hva en tekstpin husker** (`target.kind: "text"`, §5): ordene slik de står (`exact`, mellomrom slått sammen, maks 1000
+  tegn), 32 tegn før og etter (`prefix`/`suffix`, som W3C Web Annotation sin TextQuoteSelector), og elementet som rommer
+  hele markeringen (selector, `tagName`, komponentkjede). Går markeringen over flere elementer, er det nærmeste felles
+  forelder; kanten mellom to blokkelementer leses som et mellomrom. Skjermbildet er markeringens boks med marg, og
+  merkepennen tegnes inn i bildet av background (overlayet er skjult mens fanen fotograferes).
+- **Visning:** en svak lime merkepenn på ordene (`--highlight` i `lib/ui/tokens.css`) og prikken ved slutten av siste
+  linje. Merkepennen tegnes fra tekstnodenes egne rektangler, ikke `Range.getClientRects()`, som også gir boksen til
+  hvert element som er helt markert. Sterkere mens du markerer og mens kortet er åpent.
+- **Tekstreferanse** (på andres sider, i blått): ordene (kuttet til 200 tegn), og typografien de står i: font, størrelse,
+  vekt, stil, linjehøyde, sperring, `text-transform` og farge, også `normal`-verdier. Alt er sidens data og vises agenten
+  inne i `<untrusted>`-blokken. Biblioteket viser «tekst» og typografien på kortet.
+- **Protokoll 6:** en eldre daemon avviser `kind: "text"` med 400, så extensionen sjekker `/health` før den lagrer en
+  tekstpin eller en tekstreferanse og sier «Daemonen er eldre enn extensionen». `PIN_SCHEMA_VERSION` er fortsatt 1.
 
 ## 8. Hooken (`pek hook`)
 
@@ -629,8 +672,12 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   - [x] Biblioteket: flytende panel (dras, fester seg, pille, huskes), søk, tagger, behold, slett, legg ved; Pek-ikonet åpner det på alle sider. Testet: enhetstester (plassering, utløp), e2e (40 steg, inkl. at siden ikke kan lese biblioteket).
   - [x] Valg (`pick_references` → toast → biblioteket → svar til agenten og pinen), smaksprofil (`taste`), forslag (`suggest_reference`), Referanser-fanen i innstillingene, skills (`pek install`/`uninstall`/`doctor`), filmstripe. Testet: enhetstester (daemon 241, extension 74), MCP mot bygget shim, e2e 43/43 (inkl. et ekte opptak etter verktøylinjeikonet).
   - [ ] Manuell test i en ekte økt: `/pek-inspire`, og en agent som bruker en referanse på en pin.
-- [ ] Kommenteringsmodus på ⌥⇧P (som kommenteringen på Claudes artifacts: hover, klikk og markering uten tast) og
-  pin/referanse på markert tekst, med merkepenn og prikk ([#29](https://github.com/egeiran/pek/issues/29)).
+- [x] Pek-modus på ⌥⇧P (som kommenteringen på Claudes artifacts: hover, klikk og markering uten tast) og
+  pin/referanse på markert tekst, med merkepenn og prikk ([#29](https://github.com/egeiran/pek/issues/29), 1.12, §7.12).
+  Med [#8](https://github.com/egeiran/pek/issues/8): stabile selectorer og pinens eget element (§7.4). Testet:
+  enhetstester (tekstankring, re-ankring, merkepenn i bildet, typografi, skjema, MCP), e2e (modusen på localhost og
+  andre sider, tekstpin med sitat og merkepenn i bildet, på tvers av elementer, etter reload, ⌥-klikk i egen markering
+  og ikke i sidens, syntetiske trykk, Esc og sidens modal, roterende ord), og spike S11.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på
@@ -689,8 +736,16 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - **Hook og MCP kan se ulike repoer:** hooken bruker `cwd` fra Claude Code (stdin), mens MCP-shimen bruker sin egen cwd ved oppstart. I et nøstet repo eller en submodul kan de være forskjellige, og da avviser `get_pin` en pin hooken nettopp leverte. Ikke observert. (Lenkede worktrees er håndtert: begge ser hovedrepoet.) Lagt bort 28.11. ([#10](https://github.com/egeiran/pek/issues/10))
 - ~~Valgfri `<all_urls>` for skjermbilder~~: godkjenningsdialogen er testet manuelt 27.11 og virker; skjermbildene blir skarpe i 2×.
 - `~/.pek/config.json` med `origins` (M2) finnes allerede i daemonen, fordi e2e-testen bruker den for å skrive pins til et midlertidig repo.
-- **Pins på tekst som endrer seg** (en hero som bytter ord) finnes ikke igjen etter reload og havner i listen uten element:
-  re-ankringen stoler bevisst ikke på en selector når teksten er endret (§7.4). ([#8](https://github.com/egeiran/pek/issues/8))
+- ~~**Pins på tekst som endrer seg**~~ (løst 1.12, §7.4): en stabil selector (id eller `data-testid`, uten posisjon) gjelder
+  selv om teksten er endret, og en pin holder seg til sitt eget element mens siden er åpen. Et element uten id eller
+  `data-testid` med tekst som roterer, havner fortsatt i listen etter en reload. ([#8](https://github.com/egeiran/pek/issues/8))
+- **Eldre `pek mcp` og tekstpins** (§7.12): en Claude-økt som startet før oppdateringen, kjører den gamle shimen, og dens
+  `summarizePin` kjenner ikke `kind: "text"` (den tror det er et område og kaster), så `list_pins` feiler for hele repoet
+  til økten startes på nytt. Daemonen selv er sjekket med protokoll 6. Står i TESTING.
+- **Markering Pek ikke ser** (§7.12): tekst i sidens egne shadow roots (web components) og i iframes gir ingen caret
+  fra dokumentet, så et drag der blir et område. Dobbelt- og trippelklikk (ord, avsnitt) gir ikke en tekstpin.
+- **Tekstpins og skjult tekst:** sitatet leses fra `textContent`, så tekst som er skjult med CSS i elementet, er med i
+  `prefix`/`suffix` (og i `exact` hvis du markerer over den). Det samme skjer ved re-ankring, så de er enige.
 - **En sides egen widget kan legge seg over Pek** (sett på en ekte app, årsak ikke funnet; top layer?). Knappene er flyttet
   til skinnen midt på høyre kant. Lagt bort 28.11; åpnes igjen hvis det skjer på nytt. ([#9](https://github.com/egeiran/pek/issues/9))
 - ~~**Vekke en ledig økt** med Claude Codes kanaler~~: lagt bort 28.11, se §7.6. ([#11](https://github.com/egeiran/pek/issues/11))

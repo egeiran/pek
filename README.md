@@ -35,7 +35,7 @@ Claude Code ── pek mcp  (verktøy: list_pins, get_pin, …) ──┤
 
 - **Extensionen** (WXT + React, overlay i Shadow DOM) endrer aldri sidens egen DOM. Hvor den kjører:
   - **Overlayet** (pins, prikker, økter) kjører bare på lokale dev-servere (`localhost`, `127.0.0.1`, `*.localhost`).
-  - **Fangingen av referanser** kjører på en annen side bare når du ber om det: **⌥⇧P** eller et klikk på Pek-ikonet
+  - **Fangingen av referanser** kjører på en annen side bare når du ber om det: **⌥⇧P** (Pek-modus) eller et klikk på Pek-ikonet
     laster den i den ene fanen. Selve fangingen viser ingenting av pinsene, øktene eller banken din.
   - **Biblioteket** (Pek-ikonet, eller «alle» i en pin) viser hele banken din som et panel over siden du står på, også
     på andres sider. Det er en egen extension-side i en iframe som siden ikke kan lese eller bygge inn selv, men den
@@ -102,11 +102,12 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 | **⌥ + dra** | Ny pin for et område (f.eks. avstanden mellom to kort) |
 | Hold **⌥**, klikk side-ikonet på skinnen til høyre | Ny pin for hele siden |
 | **⌥ + dobbeltklikk** på en tekst | Endre teksten |
+| Marker tekst med musa, så **⌥ + klikk** i markeringen | Ny pin på akkurat de ordene, med en lime merkepenn |
+| **⌥⇧P** | Pek-modus i fanen: pek uten å holde ⌥. Klikk et element, dra over tekst for ordene, eller dra fra tomrom for et område. På localhost blir det pins, på andre sider referanser. Siden får ingen klikk (scroll virker). **Esc** eller ⌥⇧P igjen avslutter |
 | **Enter** | Lagre pinen i repoets kø |
 | **⌘ + Enter** | Lagre og send til en Claude-økt (↑↓ velg, Tab bytter tillatelser for en ny økt, Esc lar den ligge i køen) |
 | **Esc** | Avbryt |
 | **⇧⌥ + klikk** (eller **⇧⌥ + dra**) | Lagre elementet (eller området) som referanse i banken. På localhost alltid; på andre sider etter ⌥⇧P, eller med «Fang på alle sider» |
-| **⌥⇧P** på en hvilken som helst side | Fangemodus i fanen: klikk et element (eller dra), Esc avbryter |
 | Klikk et bilde under «som denne» i pin-popoveren | Legg en referanse fra banken ved pinen (raden scroller sidelengs; «alle» åpner biblioteket) |
 | Klikk **Pek-ikonet** i verktøylinjen | Biblioteket: et flytende panel over siden, på hvilken som helst side |
 
@@ -116,6 +117,10 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 - **Prikkene** viser status: en ring som pulserer (åpen), fylt med fast ring (plukket opp: en Claude-økt har fått
   pinen), en bue som snurrer (agenten jobber), gul (venter på svar fra deg). Fiksede pins skjules; haken på skinnen viser dem. Pins som ikke finner elementet sitt etter en endring, ligger
   bak lenke-ikonet på skinnen.
+- **Markert tekst:** en tekstpin har en svak lime merkepenn på ordene og prikken ved slutten. Etter en reload finner Pek
+  ordene igjen (med litt tekst før og etter, så riktig forekomst velges); er de borte, havner pinen bak lenke-ikonet.
+  Agenten får ordene, teksten rundt og komponenten de står i. En **tekstreferanse** (dra over tekst i Pek-modus på en
+  annen side) lagrer også typografien: font, størrelse, vekt, linjehøyde, sperring og farge, til «typografi som dette».
 - **Kortet** på en prikk viser kommentaren, agentens notat og tråden, og har knapper for å sende pinen til en økt og
   fjerne den. For en sendt pin står det hvor den er og hva økten gjør nå («levert til «Pek #3» · jobber»). Har agenten spurt, klikker du i svarfeltet (eller «Svar» i toasten), skriver og trykker Enter.
 - **Biblioteket** er et flytende panel over siden (siden beholder bredden): dra det i toppen, slipp det nær en kant så
