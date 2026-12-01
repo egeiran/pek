@@ -235,13 +235,18 @@ Ved innlasting: for hver åpen pin, prøv `selector`; hvis treff har annen tekst
 hvis ingenting, vis pinen i listen bak lenke-ikonet på skinnen til høyre (pins uten element) i stedet for å plassere den feil.
 Det samme gjelder et element som finnes, men ikke vises (`display:none`, et lukket fanepanel): boksen er 0×0 i 0,0, og
 et område ble da tegnet på et fast sted på skjermen (gjennomgangen 29.11).
-- **Tekst som endrer seg** ([#8](https://github.com/egeiran/pek/issues/8), 1.12): en *stabil* selector (en `#id` eller
-  `[data-testid=…]`, eventuelt med klasser, men uten `:nth-of-type`) gjelder selv om teksten er en annen, siden den
-  navngir elementet. En posisjon gjør det ikke: forsvinner en lenke, glir neste inn på plassen, og pinen ville havnet
-  feil. I tillegg holder en pin som er satt i denne sidevisningen seg til sitt eget element så lenge det finnes
-  (en `WeakRef`), så et ord som roterer mens siden er åpen, ikke sender pinen til listen.
-- **Markert tekst** (§7.12) finnes igjen ved å søke etter ordene (`exact`) i elementet som holdt dem, og ellers på hele
-  siden; `prefix` og `suffix` velger riktig forekomst. Er ordene borte, går pinen i listen.
+- **Tekst som endrer seg** ([#8](https://github.com/egeiran/pek/issues/8), 1.12): en *stabil* selector gjelder selv om
+  teksten er en annen, siden den navngir elementet: elementets *egen* `#id` eller `[data-testid=…]` i siste ledd, uten
+  `:nth-of-type`. Ikke en som bare er avgrenset av en forelder (`[data-testid="kort"] button.rounded-lg` treffer på tag
+  og klasse, og en ny knapp foran ville tatt pinen), og ikke en posisjon (forsvinner en lenke, glir neste inn på
+  plassen). I tillegg holder en pin som er satt i denne sidevisningen seg til sitt eget element (en `WeakRef`) når
+  re-ankringen ellers ikke finner det, så lenge elementet finnes og har samme selector: et ord som roterer mens siden er
+  åpen, sender ikke pinen til listen, men en node React har gjenbrukt et annet sted, får ikke pinen (gjennomgangen 1.12).
+- **Markert tekst** (§7.12) finnes igjen ved å søke etter ordene (`exact`) på hele siden; den forekomsten der `prefix`
+  og `suffix` passer best, vinner, og ved likt den i elementet som holdt dem. Er ordene borte, går pinen i listen, og
+  den ser etter dem igjen annethvert sekund: tekst som vises med en inline-stil (et panel som åpnes), endrer ingenting
+  DOM-observatøren ser (den ser `class`, `id`, `data-testid`, `hidden` og `open`, ikke `style`, som animasjoner skriver
+  til hele tiden).
 
 ### 7.5 Status-oppdatering
 Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ved fokus (push med SSE er lagt bort 28.11, [#4](https://github.com/egeiran/pek/issues/4)). Prikker vises for aktive pins på samme path (open, in_progress, needs_input). `fixed` skjules (28.11): når agenten fikser en pin mens siden er åpen, kommer toasten «Pin #3 er fikset: <note>» med «Vis», og hake-knappen på skinnen til høyre viser dem til siden lastes på nytt. `verified` og `wontfix` vises aldri.
@@ -541,7 +546,9 @@ holde en tast. Besluttet 1.12 etter spørsmålene i issuen. Spike: `spikes/s11-t
   - Siden får ingen trykk, klikk, kontekstmeny eller drag mens modusen er på; scroll virker. Esc stoppes, så en modal
     på siden ikke lukkes av den samme Esc-en (testet i e2e).
   - Bare background (hurtigtasten) eller et ekte klikk på skinnen slår modusen på, aldri siden. Dobbeltklikk har ingen
-    egen betydning i modusen; tekstredigering er fortsatt ⌥ + dobbeltklikk (§7.7).
+    egen betydning i modusen; med ⌥ er det som utenfor modusen: ⌥ + dobbeltklikk redigerer teksten (§7.7).
+  - I linjen hooken og `list_pins` gir agenten, byttes « og » i sidens tekst (ordene, komponentnavn, selector) ut med
+    ‹ og ›: siden kan ikke lukke brukerens «kommentar» og lage noe som ser ut som en pin til (gjennomgangen 1.12).
 - **Pek bygger markeringen selv:** fra der en ekte peker gikk ned og kom opp (`caretPositionFromPoint`, reserve
   `caretRangeFromPoint`), aldri fra `getSelection()`, som siden kan sette. I modusen er trykket kansellert, så det finnes
   ingen vanlig markering: Pek tegner sin egen merkepenn mens du drar. «Starter på en bokstav» betyr at punktet ligger
@@ -551,8 +558,10 @@ holde en tast. Besluttet 1.12 etter spørsmålene i issuen. Spike: `spikes/s11-t
   ditt siste ekte drag uten tast; en markering siden lager selv, gir en vanlig elementpin (e2e). Dobbelt- og
   trippelklikk (ord og avsnitt) teller ikke i denne omgang.
 - **Hva en tekstpin husker** (`target.kind: "text"`, §5): ordene slik de står (`exact`, mellomrom slått sammen, maks 1000
-  tegn), 32 tegn før og etter (`prefix`/`suffix`, som W3C Web Annotation sin TextQuoteSelector), og elementet som rommer
-  hele markeringen (selector, `tagName`, komponentkjede). Går markeringen over flere elementer, er det nærmeste felles
+  tegn), 32 tegn før og etter (`prefix`/`suffix`, som W3C Web Annotation sin TextQuoteSelector) lest fra hele siden, ikke
+  bare elementet (en pris i et listepunkt eller en hel lenke hadde ellers ingen kontekst), og elementet som rommer hele
+  markeringen (selector, `tagName`, komponentkjede). Bare synlig tekst teller: `display: none`, `hidden` og
+  `visibility: hidden` er utelatt, så siden ikke kan smugle inn ord du aldri så markert (gjennomgangen 1.12). Går markeringen over flere elementer, er det nærmeste felles
   forelder; kanten mellom to blokkelementer leses som et mellomrom. Skjermbildet er markeringens boks med marg, og
   merkepennen tegnes inn i bildet av background (overlayet er skjult mens fanen fotograferes).
 - **Visning:** en svak lime merkepenn på ordene (`--highlight` i `lib/ui/tokens.css`) og prikken ved slutten av siste
@@ -744,8 +753,10 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
   til økten startes på nytt. Daemonen selv er sjekket med protokoll 6. Står i TESTING.
 - **Markering Pek ikke ser** (§7.12): tekst i sidens egne shadow roots (web components) og i iframes gir ingen caret
   fra dokumentet, så et drag der blir et område. Dobbelt- og trippelklikk (ord, avsnitt) gir ikke en tekstpin.
-- **Tekstpins og skjult tekst:** sitatet leses fra `textContent`, så tekst som er skjult med CSS i elementet, er med i
-  `prefix`/`suffix` (og i `exact` hvis du markerer over den). Det samme skjer ved re-ankring, så de er enige.
+- **Tekstpins og skjult tekst:** sitatet utelater tekst som ikke vises (`display: none`, `hidden`,
+  `visibility: hidden`), men tar med tekst som bare er klippet bort (`sr-only`), slik `innerText` gjør for en elementpin.
+- **Tekstpins koster litt på scroll:** merkepennen regnes ut i hver ramme. Målt 1.12 (én kjøring, headless): fire
+  tekstpins i tillegg til fire elementpins, tomgang 8,9 ms/s (10,5 uten dem, innenfor støyen), scroll 16,3 mot 11,2 ms/s.
 - **En sides egen widget kan legge seg over Pek** (sett på en ekte app, årsak ikke funnet; top layer?). Knappene er flyttet
   til skinnen midt på høyre kant. Lagt bort 28.11; åpnes igjen hvis det skjer på nytt. ([#9](https://github.com/egeiran/pek/issues/9))
 - ~~**Vekke en ledig økt** med Claude Codes kanaler~~: lagt bort 28.11, se §7.6. ([#11](https://github.com/egeiran/pek/issues/11))

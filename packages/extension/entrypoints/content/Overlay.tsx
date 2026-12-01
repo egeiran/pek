@@ -31,6 +31,8 @@ const POLL_MS = 2000;
 /** How often a dev page asks whether an agent wants you to pick references. */
 const PICK_POLL_MS = 3000;
 const SESSION_POLL_MS = 5000; // what the session of an open, sent pin's card does (#25)
+/** How often a text pin without its words looks again, without a DOM change (plan §7.12). */
+const LOOSE_TEXT_RETRY_MS = 2000;
 const POPOVER_WIDTH = SIZES.popoverWidth;
 const POPOVER_HEIGHT = 150;
 /** One row of «som denne» thumbnails with their captions (refs.css). */
@@ -263,15 +265,21 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const pickerElRef = useRef<HTMLDivElement>(null);
   /** Set by ⌥ + double-click before the draft for that element exists. */
   const editWanted = useRef<Element | null>(null);
+  /**
+   * The newest draft asked for. Starting one waits for the component chain and the repo, so two can be under way
+   * (both clicks of a double-click): only the newest may set the draft, or the first click's could land after
+   * the edit mode and turn it back into a comment.
+   */
+  const draftSeq = useRef(0);
   const hoverRef = useRef(hover);
   hoverRef.current = hover;
   const repoRef = useRef(repoState);
   repoRef.current = repoState;
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const chainCache = useRef(new WeakMap<Element, string[]>());
-  const anchorCache = useRef(new Map<string, { el: Element | null; range?: Range | null; version: number }>());
+  const anchorCache = useRef(new Map<string, { el: Element | null; range?: Range | null; version: number; at: number }>());
   /** The page's text, indexed once per DOM version for every text pin on it (plan §7.12). */
-  const pageIndex = useRef<{ version: number; index: TextIndex } | null>(null);
+  const pageIndex = useRef<{ version: number; at: number; index: TextIndex } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [theme, setTheme] = useState<Theme>(DEFAULT_LOOK.theme);
   const surfaceCache = useRef({ version: -1, map: new WeakMap<Element, Surface>() });
@@ -448,7 +456,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
       clearTimeout(timer);
       timer = setTimeout(() => setDomVersion((v) => v + 1), 300);
     });
-    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "data-testid"] });
+    // `hidden` and `open` show or hide text that text pins are found in (plan §7.12); `style` would be too noisy.
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "data-testid", "hidden", "open"] });
     // A theme switch on <html> (class="dark", data-theme, data-mode) changes what «Følger siden» sees. Its style
     // only when the colour scheme or background changes: pages write scroll state and scroll locks there often.
     const rootLook = () => {
@@ -544,10 +553,12 @@ export function Overlay({ host }: { host: HTMLElement }) {
         return;
       }
       setHover(null);
+      const seq = ++draftSeq.current;
       const selector = selectorFor(el);
       const rect = el.getBoundingClientRect();
       const chain = await chainOf(el);
       const state = await resolveRepo();
+      if (seq !== draftSeq.current) return; // a newer draft was asked for meanwhile
       // Both clicks of an ⌥ + double-click start a draft; the later one must not undo the edit mode.
       const latest = draftRef.current;
       if (latest && latest.el === el && latest.mode === "edit") return;
@@ -583,9 +594,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
         return;
       }
       setHover(null);
+      const seq = ++draftSeq.current;
       const container = wholePage ? document.body : containerFor(document, area, (el) => el === host || host.contains(el));
       const chain = wholePage ? [] : await chainOf(container);
       const state = await resolveRepo();
+      if (seq !== draftSeq.current) return;
       const name = chain.at(-1);
       setDraft({
         el: container,
@@ -620,9 +633,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
         return;
       }
       setHover(null);
+      const seq = ++draftSeq.current;
       const box = unionRect(textRects(selected.range));
       const chain = await chainOf(selected.holder);
       const state = await resolveRepo();
+      if (seq !== draftSeq.current) return;
       const name = chain.at(-1);
       const words = selected.quote.exact.length > 40 ? `${selected.quote.exact.slice(0, 39)}…` : selected.quote.exact;
       setDraft({
@@ -1293,14 +1308,19 @@ export function Overlay({ host }: { host: HTMLElement }) {
     const target = pin.target;
     const ignore = (candidate: Element) => candidate === host || host.contains(candidate);
     const cached = anchorCache.current.get(pin.id);
+    const now = Date.now();
     let el: Element | null;
     let range: Range | null | undefined;
-    if (cached && cached.version === domVersion && (!cached.el || cached.el.isConnected)) {
+    // A text pin without its words is looked for again every few seconds: text shown by an inline style (a panel
+    // opening) changes no attribute the DOM observer watches, and the page index leaves hidden text out.
+    const retryLoose = target.kind === "text" && cached?.range === null && now - cached.at >= LOOSE_TEXT_RETRY_MS;
+    if (cached && cached.version === domVersion && (!cached.el || cached.el.isConnected) && !retryLoose) {
       el = cached.el;
       range = cached.range;
     } else {
       if (target.kind === "text") {
-        if (pageIndex.current?.version !== domVersion) pageIndex.current = { version: domVersion, index: textIndex(document.body) };
+        const stale = pageIndex.current?.version !== domVersion || (retryLoose && now - (pageIndex.current?.at ?? 0) >= LOOSE_TEXT_RETRY_MS);
+        if (stale || !pageIndex.current) pageIndex.current = { version: domVersion, at: now, index: textIndex(document.body) };
         range = locateText(document, target, pageIndex.current.index);
         el = range ? holderOf(range) : null;
       } else if (target.kind === "element") {
@@ -1311,7 +1331,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         const own = el ? null : ownElements.current.get(pin.id)?.deref();
         if (own?.isConnected && selectorFor(own) === target.selector) el = own;
       } else el = locateArea(document, target, ignore)?.el ?? null;
-      anchorCache.current.set(pin.id, { el, range, version: domVersion });
+      anchorCache.current.set(pin.id, { el, range, version: domVersion, at: now });
     }
     // Not rendered (display:none, a closed tab panel): its box is 0×0 at 0,0, so the dot would sit at a
     // fixed spot on the screen. «Uten element» rather than placed wrong (plan §7.4).

@@ -35,21 +35,20 @@ export interface TextIndex {
 
 const isSpace = (char: string) => /\s/.test(char);
 
-type Visible = Element & { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean };
-
-/** Not rendered at all (display: none, `hidden`): nothing under it is on the screen. */
+/**
+ * Not rendered at all (display: none, `hidden`): nothing under it is on the screen. The computed display, not
+ * checkVisibility(): that is false for `display: contents` too (no box of its own), and its children are shown
+ * (Astro islands, Tailwind's `contents`, `<slot>`; review 1.12).
+ */
 function notRendered(el: Element): boolean {
   if ((el as HTMLElement).hidden === true) return true; // Chrome's UA style; asked directly, so it holds everywhere
-  const check = (el as Visible).checkVisibility;
-  if (typeof check === "function") return !check.call(el);
   return el.ownerDocument.defaultView?.getComputedStyle(el).display === "none";
 }
 
-/** Rendered but invisible (visibility: hidden). Per parent, since a child can be visible again. */
+/** Rendered but invisible. Inherited, so the text's own parent says it, under `display: contents` too. */
 function invisible(el: Element): boolean {
-  const check = (el as Visible).checkVisibility;
-  if (typeof check === "function") return !check.call(el, { visibilityProperty: true });
-  return el.ownerDocument.defaultView?.getComputedStyle(el).visibility === "hidden";
+  const visibility = el.ownerDocument.defaultView?.getComputedStyle(el).visibility;
+  return visibility === "hidden" || visibility === "collapse";
 }
 
 /**

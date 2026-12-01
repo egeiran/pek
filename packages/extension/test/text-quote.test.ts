@@ -30,6 +30,10 @@ describe("textIndex: one whitespace model", () => {
     expect(index.text).toBe("Vi brenner hver tirsdag.");
   });
 
+  it("keeps text under display: contents (no box of its own, but its children show)", () => {
+    expect(textIndex(html('<p>A <span style="display:contents">B tekst</span> C</p>')).text).toBe("A B tekst C");
+  });
+
   it("maps every character back to its text node and offset", () => {
     const root = html("<p>ab <b>cd</b></p>");
     const index = textIndex(root);
