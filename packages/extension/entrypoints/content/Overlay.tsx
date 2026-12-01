@@ -416,10 +416,25 @@ export function Overlay({ host }: { host: HTMLElement }) {
       timer = setTimeout(() => setDomVersion((v) => v + 1), 300);
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "data-testid"] });
-    // A theme switch on <html> (class="dark", data-theme, color-scheme in style) changes what «Følger siden» sees.
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme", "data-mode"] });
+    // A theme switch on <html> (class="dark", data-theme, data-mode) changes what «Følger siden» sees. Its style
+    // only when the colour scheme or background changes: pages write scroll state and scroll locks there often.
+    const rootLook = () => {
+      const style = getComputedStyle(document.documentElement);
+      return `${style.colorScheme}|${style.backgroundColor}`;
+    };
+    let lastRootLook = rootLook();
+    const rootObserver = new MutationObserver((records) => {
+      const now = rootLook();
+      const styleOnly = records.every((record) => record.attributeName === "style");
+      if (styleOnly && now === lastRootLook) return;
+      lastRootLook = now;
+      clearTimeout(timer);
+      timer = setTimeout(() => setDomVersion((v) => v + 1), 300);
+    });
+    rootObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme", "data-mode"] });
     return () => {
       observer.disconnect();
+      rootObserver.disconnect();
       clearTimeout(timer);
     };
   }, [host]);
@@ -1057,8 +1072,12 @@ export function Overlay({ host }: { host: HTMLElement }) {
   }, [draft?.el, draft?.saving, draft?.mode]);
 
   // A sent pin's card names the session (not its id) and says what it does now: «levert til «Pek #3» · jobber»
-  // (#25). Looked up when such a card opens, and every 5 s while it stays open in a visible tab. Only then:
-  // /sessions runs `claude agents`, so every tab polling it all the time would cost.
+  // (#25). Looked up when such a card opens or its pin is sent, and every 5 s while it stays open in a visible tab
+  // and the pin is still active (a fixed pin needs only the name). Only then: /sessions runs `claude agents`, so
+  // every tab polling it all the time would cost.
+  const openPinNow = openPin ? pins.find((p) => p.id === openPin) : undefined;
+  const openDeliverTo = openPinNow?.deliverTo;
+  const openActive = !!openPinNow && ACTIVE_STATUSES.includes(openPinNow.status);
   useEffect(() => {
     const pin = openPin ? pinsRef.current.find((p) => p.id === openPin) : undefined;
     if (!pin?.deliverTo) return;
@@ -1070,12 +1089,12 @@ export function Overlay({ host }: { host: HTMLElement }) {
       });
     };
     look();
-    const timer = setInterval(look, SESSION_POLL_MS);
+    const timer = openActive ? setInterval(look, SESSION_POLL_MS) : undefined;
     return () => {
       alive = false;
       clearInterval(timer);
     };
-  }, [openPin]);
+  }, [openPin, openDeliverTo, openActive]);
 
   // Rendered: the fields show what was taken, so nothing is pending any more.
   useLayoutEffect(() => {

@@ -21,14 +21,15 @@ function viewport() {
  * never clipped to the rounded corners: headless Chrome routes no clicks into an out-of-process
  * iframe inside a rounded clip (`overflow: hidden` + `border-radius`; spikes/s10-references/click.mjs).
  */
-export function BankPanel({ surfaceAt, capturing, theme }: { surfaceAt: (x: number, y: number) => Surface; capturing: boolean; theme: Theme }) {
+export function BankPanel({ groundAt, capturing, theme }: { groundAt: (x: number, y: number) => Surface; capturing: boolean; theme: Theme }) {
   const [open, setOpen] = useState(false);
   const openRef = useRef(open);
   openRef.current = open;
   const [hidden, setHidden] = useState(false);
   const [place, setPlace] = useState<PanelPlace | null>(null);
   const [src, setSrc] = useState<string | null>(null);
-  // The surface of the page under the panel, read when it opens: the frame matches the library inside it.
+  // The page under the panel, light or dark whatever the look, read when it opens. The frame and the library inside
+  // it use it only in «Følger siden», so switching to that look while the panel is open shows the right one (#26).
   const [surface, setSurface] = useState<Surface>("dark");
   const [dragging, setDragging] = useState(false);
   const [, setResized] = useState(0);
@@ -40,12 +41,12 @@ export function BankPanel({ surfaceAt, capturing, theme }: { surfaceAt: (x: numb
     void browser.storage.local.set({ [PANEL_KEY]: next });
   }, []);
 
-  // Open with the place it had last time; the surface (light or dark page) for the «auto» look is read once, there.
+  // Open with the place it had last time; the page under it (light or dark) is read once, there.
   const show = useCallback(async (pick?: string) => {
     const stored = await browser.storage.local.get(PANEL_KEY);
     const next = normalizePlace(stored[PANEL_KEY], viewport());
     const size = panelSize(viewport(), next.collapsed);
-    const surface = surfaceAt(next.x + size.width / 2, next.y + Math.min(size.height / 2, 120));
+    const surface = groundAt(next.x + size.width / 2, next.y + Math.min(size.height / 2, 120));
     // A one-time key: the library shows nothing without one, so another page cannot embed it (B1).
     const issued = await send("issuePanelKey", {});
     const key = issued.ok ? issued.data.key : "";
@@ -54,7 +55,7 @@ export function BankPanel({ surfaceAt, capturing, theme }: { surfaceAt: (x: numb
     // A pick opens the panel unfolded: it is waiting for you.
     setPlace(pick ? clampPlace({ ...next, collapsed: false }, viewport()) : next);
     setOpen(true);
-  }, [surfaceAt]);
+  }, [groundAt]);
 
   useEffect(
     () =>

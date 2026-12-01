@@ -629,6 +629,8 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   - [x] Biblioteket: flytende panel (dras, fester seg, pille, huskes), søk, tagger, behold, slett, legg ved; Pek-ikonet åpner det på alle sider. Testet: enhetstester (plassering, utløp), e2e (40 steg, inkl. at siden ikke kan lese biblioteket).
   - [x] Valg (`pick_references` → toast → biblioteket → svar til agenten og pinen), smaksprofil (`taste`), forslag (`suggest_reference`), Referanser-fanen i innstillingene, skills (`pek install`/`uninstall`/`doctor`), filmstripe. Testet: enhetstester (daemon 241, extension 74), MCP mot bygget shim, e2e 43/43 (inkl. et ekte opptak etter verktøylinjeikonet).
   - [ ] Manuell test i en ekte økt: `/pek-inspire`, og en agent som bruker en referanse på en pin.
+- [ ] Kommenteringsmodus på ⌥⇧P (som kommenteringen på Claudes artifacts: hover, klikk og markering uten tast) og
+  pin/referanse på markert tekst, med merkepenn og prikk ([#29](https://github.com/egeiran/pek/issues/29)).
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på

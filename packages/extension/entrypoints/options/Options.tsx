@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Children, useEffect, useState, type ReactNode } from "react";
 import { ERROR_TEXT } from "@/lib/messages";
 import { send } from "@/lib/send";
 import { LOOK_KEY, type Theme } from "@/lib/look";
@@ -257,8 +257,9 @@ export function Options() {
 }
 
 function Row({ icon, title, status, action, children }: { icon: ReactNode; title: string; status?: ReactNode; action?: ReactNode; children?: ReactNode }) {
-  // Conditional parts come as `false`: no body (and no gap under the head) when none of them shows.
-  const body = (Array.isArray(children) ? children : [children]).filter((child) => child !== false && child !== null && child !== undefined);
+  // Conditional parts come as `false`: no body (and no gap under the head) when none of them shows. toArray drops
+  // them and keys the rest.
+  const body = Children.toArray(children);
   return (
     <div className="pek-row">
       <div className="pek-row__head">

@@ -4,7 +4,7 @@
 // other site once the wake key or the idle listener loads it; there, nothing of your pins or
 // sessions is ever shown or fetched (background refuses it from those pages anyway).
 import { LIMITS } from "@pek/shared/limits";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import { containerFor, dragged, elementsInside, MIN_AREA, normalizeRect } from "@/lib/area";
 import { toRect } from "@/lib/capture";
 import type { Rect } from "@/lib/crop";
@@ -154,12 +154,19 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       if (!draftRef.current) return; // cancelled
     }
     setDraft((latest) => (latest ? { ...latest, motion: { state: "recording" } } : latest));
-    const latest = draftRef.current;
-    if (!latest) return;
+    if (!draftRef.current) return;
+    let cancelled = false;
     const result = await whileHidden(hidePek, async () => {
       await nextFrames(2);
-      return send("recordFilmstrip", { rect: rectOf(draftRef.current ?? latest), viewport: { width: innerWidth, height: innerHeight } });
+      // Cancelled while Pek was getting out of the picture: nothing to record.
+      const now = draftRef.current;
+      if (!now) {
+        cancelled = true;
+        return { ok: false as const, error: "unknown" as const, message: "cancelled" };
+      }
+      return send("recordFilmstrip", { rect: rectOf(now), viewport: { width: innerWidth, height: innerHeight } });
     });
+    if (cancelled) return;
     setDraft((now) =>
       now ? { ...now, motion: result.ok ? { state: "done", frames: result.data.frames } : { state: "error", error: result.error } } : now,
     );
@@ -334,9 +341,12 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     };
   }, [host, isOurs, elementAt, open, cancel, save, disarm]);
 
-  // The page under an element, whatever the look: the sight's wash is stronger on light pages.
+  // The page under an element, whatever the look: the sight's glow is stronger on light pages.
   const groundOf = (el: Element): Surface => surfaceFor(backgroundsOf(el), pagePrefersDark());
   const surfaceOf = (el: Element | null | undefined): Surface => (theme === "auto" && el ? groundOf(el) : "dark");
+  // Read once per element, not on every pointer move and scroll frame while capture is armed.
+  const drafting = !!draft;
+  const hoverGround = useMemo(() => (hover && !drafting ? groundOf(hover) : null), [hover, drafting]);
 
   /** The note counts only as your own typing: a page script cannot write «your» note (lib/field-guard.ts). */
   const onNote = (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -349,15 +359,15 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     setDraft({ ...current, note: next });
   };
 
-  const surfaceAt = (x: number, y: number): Surface =>
-    surfaceOf(document.elementsFromPoint(x, y).find((el) => el !== host && !host.contains(el)) ?? document.body);
+  const groundAt = (x: number, y: number): Surface =>
+    groundOf(document.elementsFromPoint(x, y).find((el) => el !== host && !host.contains(el)) ?? document.body);
+  const surfaceAt = (x: number, y: number): Surface => (theme === "auto" ? groundAt(x, y) : "dark");
 
   // The library is a sibling of the click-through layer, first in both branches so it keeps its state.
-  const panel = <BankPanel surfaceAt={surfaceAt} capturing={capturing} theme={theme} />;
+  const panel = <BankPanel groundAt={groundAt} capturing={capturing} theme={theme} />;
   if (capturing) return <>{panel}</>;
 
   const hoverRect = hover?.isConnected ? hover.getBoundingClientRect() : null;
-  const hoverGround = hover && hoverRect && !draft ? groundOf(hover) : null;
   const draftRect = draft ? (draft.area ? new DOMRect(draft.area.x, draft.area.y, draft.area.width, draft.area.height) : draft.el.isConnected ? draft.el.getBoundingClientRect() : draft.rect) : null;
   let popoverStyle: CSSProperties | undefined;
   if (draftRect) {

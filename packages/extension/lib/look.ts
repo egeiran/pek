@@ -131,7 +131,8 @@ export function surfaceFor(backgrounds: readonly (string | Background)[], prefer
 export function imageFillsBox(layer: { clip: string; size: string; repeat: string }, box: { width: number; height: number }): boolean {
   if (/\btext\b/.test(layer.clip)) return false;
   const [size = "auto", repeat = "repeat"] = [layer.size.split(",")[0]?.trim(), layer.repeat.split(",")[0]?.trim()];
-  if (!/no-repeat/.test(repeat) || /^(auto|cover|contain)/.test(size)) return true;
+  // Only a size that is auto both ways fills the box here: «auto 2px» is a 2 px stripe (part() reads auto as the box).
+  if (!/no-repeat/.test(repeat) || /^(auto|auto auto|cover|contain)$/.test(size)) return true;
   const [w = "auto", h = w] = size.split(/\s+/);
   const part = (value: string, of: number) => (value.endsWith("%") ? (parseFloat(value) / 100) * of : value.endsWith("px") ? parseFloat(value) : of);
   return part(w, box.width) >= box.width / 2 && part(h, box.height) >= box.height / 2;
