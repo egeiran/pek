@@ -325,10 +325,9 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     };
   }, [host, isOurs, elementAt, open, cancel, save, disarm]);
 
-  const surfaceOf = (el: Element | null | undefined): Surface => {
-    if (theme !== "auto" || !el) return "dark";
-    return surfaceFor(backgroundsOf(el), pagePrefersDark());
-  };
+  // The page under an element, whatever the look: the sight's wash is stronger on light pages.
+  const groundOf = (el: Element): Surface => surfaceFor(backgroundsOf(el), pagePrefersDark());
+  const surfaceOf = (el: Element | null | undefined): Surface => (theme === "auto" && el ? groundOf(el) : "dark");
 
   /** The note counts only as your own typing: a page script cannot write «your» note (lib/field-guard.ts). */
   const onNote = (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -349,6 +348,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   if (capturing) return <>{panel}</>;
 
   const hoverRect = hover?.isConnected ? hover.getBoundingClientRect() : null;
+  const hoverGround = hover && hoverRect && !draft ? groundOf(hover) : null;
   const draftRect = draft ? (draft.area ? new DOMRect(draft.area.x, draft.area.y, draft.area.width, draft.area.height) : draft.el.isConnected ? draft.el.getBoundingClientRect() : draft.rect) : null;
   let popoverStyle: CSSProperties | undefined;
   if (draftRect) {
@@ -362,16 +362,16 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     <>
     {panel}
     <div className="pek-layer" data-theme={theme} data-where={where}>
-      {hoverRect && !draft && (
+      {hoverRect && hoverGround && !draft && (
         <>
-          <div className="pek-outline pek-outline--ref" style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
-          <div className="pek-label pek-label--ref" data-surface={surfaceOf(hover)} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
+          <div className="pek-outline pek-outline--ref" data-ground={hoverGround} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
+          <div className="pek-label pek-label--ref" data-surface={theme === "auto" ? hoverGround : "dark"} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
             referanse · {labelOf(hover as Element)}
           </div>
         </>
       )}
       {marquee && <div className="pek-area pek-area--ref" style={{ top: marquee.y, left: marquee.x, width: marquee.width, height: marquee.height }} />}
-      {draftRect && <div className="pek-outline pek-outline--ref pek-outline--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />}
+      {draftRect && draft && <div className="pek-outline pek-outline--ref pek-outline--active" data-ground={groundOf(draft.el)} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />}
       {draft && (
         <div className="pek-popover pek-ref-popover pek-enter" data-surface={surfaceOf(draft.el)} style={popoverStyle} role="dialog" aria-label="Ny referanse">
           <div className="pek-popover__head">

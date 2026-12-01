@@ -219,7 +219,8 @@ spikes/              forsøk fra M0
 ```
 
 Landingssiden kan legges ut med GitHub Pages: Settings → Pages → «Deploy from a branch», `main`, mappen `/docs`.
-Den laster ingenting fra andre steder (CSP i siden) og har ingen skript. Fotoet i `docs/img/hand.jpg` er av Random
+Den laster ingenting fra andre steder (CSP i siden). Det eneste skriptet, `docs/demo.js`, sier fra om ⌥ er nede i
+demoen; uten det virker demoen som før. Fotoet i `docs/img/hand.jpg` er av Random
 Institute på Unsplash (Unsplash-lisensen). Fontene (Syne, Schibsted Grotesk, JetBrains Mono) er under SIL Open Font
 License; lisenstekstene ligger ved siden av dem.
 

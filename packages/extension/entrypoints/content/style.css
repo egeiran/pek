@@ -87,10 +87,14 @@
  * layers (no extra nodes, nothing to animate per frame), 4 px outside the element: content-box plus padding,
  * pulled back by the margin. The outline is remounted per element, so it never animates on hover; only a pin
  * that locks («--active») snaps in once.
+ *
+ * Under the corners a wash (--tint) shows what is aimed at, not only where: stronger on a light page (data-ground,
+ * the page under the element whatever the look), where lime is faint, and a little stronger on a locked pin.
  */
 .pek-outline {
   --corner: var(--lime);
   --corner-edge: var(--ink);
+  --tint: rgb(var(--lime-rgb) / 0.1);
   --arm: 14px;
   position: fixed;
   box-sizing: content-box;
@@ -113,12 +117,21 @@
     linear-gradient(var(--corner-edge) 0 0) left bottom / 4px calc(var(--arm) + 2px) no-repeat,
     linear-gradient(var(--corner-edge) 0 0) right bottom / calc(var(--arm) + 2px) 4px no-repeat,
     linear-gradient(var(--corner-edge) 0 0) right bottom / 4px calc(var(--arm) + 2px) no-repeat;
+  background-color: var(--tint);
   pointer-events: none;
 }
 
+.pek-outline[data-ground="light"] {
+  --tint: rgb(var(--lime-rgb) / 0.2);
+}
+
 .pek-outline--active {
-  background-color: rgb(var(--lime-rgb) / 0.08);
+  --tint: rgb(var(--lime-rgb) / 0.14);
   animation: pek-lock var(--dur) var(--ease-out) both;
+}
+
+.pek-outline--active[data-ground="light"] {
+  --tint: rgb(var(--lime-rgb) / 0.26);
 }
 
 .pek-label {

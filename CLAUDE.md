@@ -10,7 +10,7 @@ packages/shared      # pin.ts (zod) – eneste sannhetskilde for dataformatet
 packages/daemon      # pek start | pek mcp | pek hook – HTTP API, MCP-shim, hook, lagring
 packages/extension   # WXT + React Chrome-extension (overlay i Shadow DOM)
 examples/playground  # Next.js-app å teste mot
-docs/                # statisk landingsside (GitHub Pages fra /docs), ingen bygg, ingen skript
+docs/                # statisk landingsside (GitHub Pages fra /docs), ingen bygg, ett lite skript (demo.js)
 spikes/              # kast-scripts fra M0, ikke importer herfra
 ```
 

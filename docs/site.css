@@ -1,11 +1,12 @@
 /*
- * Pek's landing page (docs/, for GitHub Pages; no build, no scripts, no inline styles, nothing from other hosts).
+ * Pek's landing page (docs/, for GitHub Pages; no build, no inline styles, nothing from other hosts, one small script).
  * «Sikte» (plan §7.8): ink and paper, one lime signal, Syne for headings, Schibsted Grotesk for text, JetBrains
  * Mono for labels. Pek's own tokens and components (tokens.css, components.css) and fonts (fonts.css) come first.
  *
- * The hero demo works without a script: hold the pointer over the little page and Pek's sight follows (:hover),
- * click to pin (:focus) and the popover and Claude Code's line change with it (:has). Without hover (a phone),
- * it shows the finished state. Scroll reveals only where the browser has scroll timelines and motion is welcome.
+ * The hero demo is CSS: hold ⌥ and the pointer over the little page and Pek's sight follows (:hover), click to pin
+ * (:focus) and the popover and Claude Code's line change with it (:has). The only script, demo.js, says whether ⌥ is
+ * down (data-alt on <html>); without it the sight follows the pointer on its own. Without hover (a phone), it shows
+ * the finished state. Scroll reveals only where the browser has scroll timelines and motion is welcome.
  */
 
 :root {
@@ -189,7 +190,10 @@ h2 {
   min-width: 0;
 }
 
-/* The hint over the demo: ⌥ lights up while the pointer is on it, as if you held it. */
+/*
+ * The hint over the demo. ⌥ goes down while you hold yours (demo.js), and asks for it while you point at the page
+ * without. Without the script it lights up while the pointer is on the demo, as if you held it.
+ */
 .demo-hint {
   display: flex;
   align-items: center;
@@ -207,28 +211,62 @@ h2 {
   min-width: 30px;
   height: 30px;
   border: 1px solid rgb(var(--paper-rgb) / 0.2);
-  border-bottom: 3px solid #3a404b;
   border-radius: 8px;
   background: #1f242c;
+  box-shadow: 0 3px 0 #3a404b;
   color: var(--paper);
   font: 700 14px / 1 var(--mono);
-  transition: background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+  transition: transform 90ms var(--ease-out), box-shadow 90ms var(--ease-out), background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
 }
 
-.hero__demo:hover .demo-hint__key,
-.hero__demo:focus-within .demo-hint__key {
+:root:not([data-alt]) .hero__demo:is(:hover, :focus-within) .demo-hint__key,
+:root[data-alt="down"] .demo-hint__key {
   border-color: var(--lime);
-  border-bottom-color: #8fa83a;
   background: var(--lime);
+  box-shadow: 0 1px 0 #8fa83a;
   color: var(--ink);
+  transform: translateY(2px);
 }
 
+.demo-hint b {
+  color: var(--paper);
+  font-weight: 700;
+}
+
+.demo-hint__hold,
 .demo-hint__touch {
   display: none;
 }
 
+:root[data-alt] .demo-hint__hover {
+  display: none;
+}
+
+:root[data-alt] .demo-hint__hold {
+  display: inline;
+}
+
+@media (hover: hover) {
+  /* Pointing at the page without ⌥: the key asks for it. */
+  :root[data-alt="up"] .hero__demo:has(.demo:hover) .demo-hint {
+    color: var(--paper);
+  }
+
+  :root[data-alt="up"] .hero__demo:has(.demo:hover) .demo-hint__key {
+    border-color: var(--lime);
+    color: var(--lime);
+    animation: ask 1.4s var(--ease-out) infinite;
+  }
+}
+
+@keyframes ask {
+  0% { box-shadow: 0 3px 0 #3a404b, 0 0 0 0 rgb(var(--lime-rgb) / 0.55); }
+  70%, 100% { box-shadow: 0 3px 0 #3a404b, 0 0 0 7px rgb(var(--lime-rgb) / 0); }
+}
+
 @media (hover: none) {
-  .demo-hint__hover {
+  .demo-hint__hover,
+  .demo-hint__hold {
     display: none;
   }
 
@@ -385,10 +423,17 @@ span.t {
     linear-gradient(var(--ink) 0 0) left bottom / 4px calc(var(--arm) + 2px) no-repeat,
     linear-gradient(var(--ink) 0 0) right bottom / calc(var(--arm) + 2px) 4px no-repeat,
     linear-gradient(var(--ink) 0 0) right bottom / 4px calc(var(--arm) + 2px) no-repeat;
+  /* The wash, as in Pek: stronger on a light page, where lime is faint. */
+  background-color: rgb(var(--lime-rgb) / 0.2);
   opacity: 0;
   transform: scale(1.06);
   transition: opacity var(--dur-fast), transform var(--dur) var(--ease-out);
   pointer-events: none;
+}
+
+/* The button is dark: the wash Pek gives a dark ground. */
+.t-btn::before {
+  background-color: rgb(var(--lime-rgb) / 0.1);
 }
 
 .t::after {
@@ -539,21 +584,22 @@ span.t {
   transition: opacity var(--dur), transform var(--dur) var(--ease-out), visibility 0s;
 }
 
+/* The sight follows the pointer only while ⌥ is down (data-alt="up": demo.js runs and the key is up). */
 @media (hover: hover) {
-  .t:hover::before,
-  .t:hover::after {
+  :root:not([data-alt="up"]) .t:hover::before,
+  :root:not([data-alt="up"]) .t:hover::after {
     opacity: 1;
     transform: none;
   }
 
   /* Another element under the pointer: the pinned one and its popover step back until the pointer leaves it. */
-  .demo:has(.t:hover) .t:not(:hover)::before,
-  .demo:has(.t:hover) .t:not(:hover)::after {
+  :root:not([data-alt="up"]) .demo:has(.t:hover) .t:not(:hover)::before,
+  :root:not([data-alt="up"]) .demo:has(.t:hover) .t:not(:hover)::after {
     opacity: 0;
     transform: scale(1.06);
   }
 
-  .demo:has(.t:hover) .t:not(:hover) .pop {
+  :root:not([data-alt="up"]) .demo:has(.t:hover) .t:not(:hover) .pop {
     opacity: 0;
     visibility: hidden;
     transform: translateY(0.8cqw);
@@ -671,6 +717,7 @@ span.t {
     linear-gradient(var(--lime) 0 0) left 1px bottom 1px / 2px var(--arm) no-repeat,
     linear-gradient(var(--lime) 0 0) right 1px bottom 1px / var(--arm) 2px no-repeat,
     linear-gradient(var(--lime) 0 0) right 1px bottom 1px / 2px var(--arm) no-repeat;
+  background-color: rgb(var(--lime-rgb) / 0.1);
 }
 
 .aim__label {

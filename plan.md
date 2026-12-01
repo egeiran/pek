@@ -341,8 +341,9 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   Ingen glass og ingen gradienter: paneler er hel blekk, eller papir på lyse sider. Lime brukes bare som flate med blekk
   på (på papir har den ingen kontrast); linjer, ringer og fokus bruker `--mark`, som er lime på blekk og blekk på papir.
   Skissene (fem retninger, to runder) ligger i designartefakten «Pek – retninger for egen identitet».
-- **Siktet:** elementet under musen får fire hjørner (lime med blekkant, så de leses på hvit og svart side) og en lime
-  etikett; ingen ramme og ingen skimmer. Hjørnene smekker inn én gang når en pin låses, ikke når du sveiper med ⌥.
+- **Siktet:** elementet under musen får fire hjørner (lime med blekkant, så de leses på hvit og svart side), en svak
+  lime flate over seg (sterkere på lyse sider, der lime er blek, og litt sterkere på en låst pin) og en lime etikett;
+  ingen ramme og ingen skimmer. Flaten følger siden under elementet uansett utseende (`data-ground`). Hjørnene smekker inn én gang når en pin låses, ikke når du sveiper med ⌥.
   Et område har stiplet kant i lime og blekk. Referanser har de samme hjørnene i blått.
 - **Prikkene** er like på alle sider og i begge utseender, og skilles av mer enn farge: åpen er blekk med papirring,
   plukket opp er lime i dobbel ring, jobber har en lime bue som går rundt, venter på deg er oransje med en ring som puster,
@@ -384,10 +385,12 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   pseudo-elementer, så klikkbare bokser står stille.
 - Extensionen laster ingenting fra nettet: fontene ligger i den (`public/fonts`), og overlayet bruker systemfontene.
 - **Landingssiden** (`docs/`) har samme farger og fonter, men egen komposisjon (ikke en kopi av eivindgeiran.no): en
-  demo i heroen der du holder musa over en liten side og ser siktet, og klikker for å få popoveren og linjen Claude Code
-  får (bare CSS: `:hover`, `:focus` og `:has()`; uten hover vises den ferdige tilstanden), en scrollhistorie i tre steg,
+  demo i heroen der du holder ⌥ og musa over en liten side og ser siktet, og klikker for å få popoveren og linjen Claude
+  Code får (CSS: `:hover`, `:focus` og `:has()`; uten hover vises den ferdige tilstanden). ⌥ over demoen går ned når du
+  holder din; siktet følger musa bare da. Det krever et lite skript (`docs/demo.js`, setter bare `data-alt` på `<html>`),
+  og uten det følger siktet musa som før. Så en scrollhistorie i tre steg,
   hva agenten får (med et fritt foto fra Unsplash av en pekende hånd), tastene på et MacBook-tastatur, og oppsettet.
-  Ingen skript og ingen inline-stiler (CSP), deler som glir inn bare der nettleseren har scroll-tidslinjer.
+  Ingen inline-stiler og ingen andre skript (CSP), deler som glir inn bare der nettleseren har scroll-tidslinjer.
 
 ### 7.9 Område og hele siden (M2, 28.11)
 - **⌥ + dra** tegner et område (stiplet, med mål). Under 6 px bevegelse er det et vanlig ⌥-klikk, så et klikk som skjelver
@@ -625,8 +628,9 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   - [x] Valg (`pick_references` → toast → biblioteket → svar til agenten og pinen), smaksprofil (`taste`), forslag (`suggest_reference`), Referanser-fanen i innstillingene, skills (`pek install`/`uninstall`/`doctor`), filmstripe. Testet: enhetstester (daemon 241, extension 74), MCP mot bygget shim, e2e 43/43 (inkl. et ekte opptak etter verktøylinjeikonet).
   - [ ] Manuell test i en ekte økt: `/pek-inspire`, og en agent som bruker en referanse på en pin.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
-  - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten skript og uten noe fra andre
-    verter (CSP), med Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet bare i CSS.
+  - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
+    Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på
+    ⌥ med ett lite eget skript (`demo.js`); testen sjekker at det er det eneste og ikke henter noe.
     Ikke lagt ut: GitHub Pages slås på fra `/docs` når repoet er klart.
 - [x] Samle arbeidet på `main` og første push (28.11, [#7](https://github.com/egeiran/pek/issues/7))
 

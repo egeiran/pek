@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Pek – vis agenten din hva du mener</title>
 <meta name="description" content="Hold ⌥ og klikk et element på localhost, skriv hva du vil ha endret, og Claude Code får komponenten, selectoren, teksten og et utsnitt. Alt blir på maskinen din.">
 <meta name="color-scheme" content="dark">
@@ -13,6 +13,8 @@
 <link rel="stylesheet" href="components.css">
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="site.css">
+<!-- The demo's ⌥: tells site.css whether the key is down. The page works without it. -->
+<script src="demo.js" defer></script>
 </head>
 <body class="pek-layer pek-fonts" data-theme="auto">
 <header class="top">
@@ -40,8 +42,8 @@
       </div>
 
       <div class="hero__demo">
-        <p class="demo-hint"><kbd class="demo-hint__key">⌥</kbd><span class="demo-hint__hover">Hold musa over siden, og klikk for å peke.</span><span class="demo-hint__touch">Trykk på noe på siden.</span></p>
-        <div class="demo" role="group" aria-label="Prøv Pek på en liten nettside: hold over eller klikk et element, så ser du hva Pek sikter inn og hva Claude Code får.">
+        <p class="demo-hint"><kbd class="demo-hint__key">⌥</kbd><span class="demo-hint__hover">Hold musa over siden, og klikk for å peke.</span><span class="demo-hint__hold">Hold <b>⌥</b> og før musa over siden. Klikk for å peke.</span><span class="demo-hint__touch">Trykk på noe på siden.</span></p>
+        <div class="demo" role="group" aria-label="Prøv Pek på en liten nettside: hold ⌥ og før musa over et element, eller klikk det, så ser du hva Pek sikter inn og hva Claude Code får.">
           <div class="demo__bar"><i></i><i></i><i></i><span>localhost:3000</span></div>
           <div class="demo__page">
             <div class="demo__nav">

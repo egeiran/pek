@@ -1127,14 +1127,15 @@ export function Overlay({ host }: { host: HTMLElement }) {
 
   // «auto» look: paper or ink after what is behind each piece (cached per DOM version).
   if (surfaceCache.current.version !== domVersion) surfaceCache.current = { version: domVersion, map: new WeakMap() };
-  const surfaceOf = (el: Element | null | undefined): Surface => {
-    if (theme !== "auto" || !el) return "dark";
+  // The page under an element, whatever the look: the sight's wash is stronger on light pages, where lime is faint.
+  const groundOf = (el: Element): Surface => {
     const cached = surfaceCache.current.map.get(el);
     if (cached) return cached;
-    const surface = surfaceFor(backgroundsOf(el), pagePrefersDark());
-    surfaceCache.current.map.set(el, surface);
-    return surface;
+    const ground = surfaceFor(backgroundsOf(el), pagePrefersDark());
+    surfaceCache.current.map.set(el, ground);
+    return ground;
   };
+  const surfaceOf = (el: Element | null | undefined): Surface => (theme === "auto" && el ? groundOf(el) : "dark");
   const surfaceAt = (x: number, y: number): Surface =>
     theme === "auto" ? surfaceOf(document.elementsFromPoint(x, y).find((el) => el !== host && !host.contains(el)) ?? document.body) : "dark";
 
@@ -1231,8 +1232,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
     <div className="pek-layer" data-theme={theme}>
       {hoverRect && hover && (
         <>
-          {/* Keyed by element: a new element restarts the shimmer's delay. */}
-          <div key={hover.selector} className="pek-outline" style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
+          {/* Keyed by element: the sight never animates from one element to the next. */}
+          <div key={hover.selector} className="pek-outline" data-ground={groundOf(hover.el)} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
           <div className="pek-label" data-surface={surfaceOf(hover.el)} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
             {hover.label}
           </div>
@@ -1245,7 +1246,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         ) : draft?.area ? (
           <div className="pek-area pek-area--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
         ) : (
-          <div className="pek-outline pek-outline--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
+          <div className="pek-outline pek-outline--active" data-ground={draft ? groundOf(draft.el) : undefined} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
         ))}
 
       {marquee && (
