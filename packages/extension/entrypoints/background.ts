@@ -315,7 +315,7 @@ async function injectCapture(tabId: number, arm: boolean): Promise<void> {
 async function wake(tab: Browser.tabs.Tab | undefined): Promise<void> {
   if (tab?.id === undefined || tab.incognito) return;
   if (isDevUrl(tab.url ?? "")) {
-    // Your own page: Pek-modus for pins (plan §7.12). ⇧⌥ still captures a reference there.
+    // Your own page: Pek-modus for pins (plan §7.12). ⌥⇧ still captures a reference there.
     await browser.tabs.sendMessage(tab.id, { type: MODE_MESSAGE }).catch(() => {});
     return;
   }
@@ -326,17 +326,25 @@ async function wake(tab: Browser.tabs.Tab | undefined): Promise<void> {
   }
 }
 
-/** The toolbar icon: the library panel in this tab. Pages Pek cannot run on (chrome://, the Web Store) get the settings. */
-async function togglePanel(tab: Browser.tabs.Tab | undefined): Promise<void> {
+/** Which pin a tab should open once its page has loaded (the pin list, #30). */
+function openKey(tabId: number): string {
+  return `pek:open:${tabId}`;
+}
+
+/**
+ * The toolbar icon (#30): Pek-modus in this tab, as ⌥⇧P (it grants activeTab too). The library opens from the rail.
+ * Not set up yet: the settings (with the token field) are what you need first. Pages Pek cannot run on (chrome://,
+ * the Web Store) get the settings too.
+ */
+async function onToolbar(tab: Browser.tabs.Tab | undefined): Promise<void> {
   if (tab?.id === undefined || tab.incognito) return;
-  // Not set up yet: the settings (with the token field) are what you need first.
   if (!(await settings()).token) {
     await browser.runtime.openOptionsPage();
     return;
   }
   try {
-    if (!isDevUrl(tab.url ?? "")) await browser.scripting.executeScript({ target: { tabId: tab.id }, files: ["/content-scripts/ref-capture.js"] as never[] });
-    await browser.tabs.sendMessage(tab.id, { type: "pek:toggle-panel" });
+    if (isDevUrl(tab.url ?? "")) await browser.tabs.sendMessage(tab.id, { type: MODE_MESSAGE });
+    else await injectCapture(tab.id, true);
   } catch {
     await browser.runtime.openOptionsPage();
   }
@@ -345,7 +353,7 @@ async function togglePanel(tab: Browser.tabs.Tab | undefined): Promise<void> {
 const LISTENER_ID = "pek-ref-listener";
 
 /**
- * «Fang på alle sider» (off by default): a tiny listener on every page that does nothing until ⇧⌥.
+ * «Fang på alle sider» (off by default): a tiny listener on every page that does nothing until ⌥⇧.
  * Registered only with the setting on and `<all_urls>` granted; «aldri her» goes in excludeMatches.
  */
 let listenerSync: Promise<void> = Promise.resolve();
@@ -428,6 +436,22 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   openOptions: async () => {
     await browser.runtime.openOptionsPage();
     return null;
+  },
+  // The pin list on the rail (#30): which pin to open when the page it is on has loaded in this tab. Per tab, in the
+  // session store (the service worker may sleep during the navigation), and taken once.
+  openAfterLoad: async ({ id }, sender) => {
+    const tabId = sender.tab?.id;
+    if (tabId === undefined || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new PekError("not_allowed", "a pin id, from a tab");
+    await browser.storage.session.set({ [openKey(tabId)]: { id, at: Date.now() } });
+    return null;
+  },
+  takeOpenAfterLoad: async (_request, sender) => {
+    const tabId = sender.tab?.id;
+    if (tabId === undefined) return null;
+    const key = openKey(tabId);
+    const stored = (await browser.storage.session.get(key))[key] as { id?: unknown; at?: unknown } | undefined;
+    if (stored) await browser.storage.session.remove(key);
+    return stored && typeof stored.id === "string" && typeof stored.at === "number" && Date.now() - stored.at < 30_000 ? stored.id : null;
   },
 
   recordFilmstrip: async ({ rect, viewport }, sender) => {
@@ -679,5 +703,5 @@ export default defineBackground(() => {
     void browser.storage.session.remove(stripKey(tabId));
   });
   // The toolbar icon opens the library in this tab (and, being a click on the extension, grants activeTab there).
-  browser.action.onClicked.addListener((tab) => void togglePanel(tab));
+  browser.action.onClicked.addListener((tab) => void onToolbar(tab));
 });

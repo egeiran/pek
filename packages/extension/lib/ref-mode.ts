@@ -3,7 +3,7 @@
 // On other sites there is no overlay; the capture UI has this to itself.
 export const refMode = { armed: false, drafting: false };
 
-/** ⇧⌥ is «save as reference», ⌥ alone is «pin» (plan §7.11). */
+/** ⌥⇧ is «save as reference», ⌥ alone is «pin» (plan §7.11). */
 export function isReferenceGesture(event: { shiftKey: boolean; altKey: boolean }): boolean {
   return event.shiftKey && event.altKey;
 }
@@ -39,7 +39,7 @@ export function isArmMessage(message: unknown): boolean {
  * The library panel: «alle» in the pin popover (overlay) and the toolbar icon (via background) open
  * it in RefCapture's host. A request that comes before the UI has mounted is kept, as for «arm».
  */
-type PanelRequest = boolean | "toggle" | { pick: string };
+type PanelRequest = boolean | "toggle" | { pick: string } | { beside: true };
 let pendingPanel: PanelRequest | null = null;
 const panelSubscribers = new Set<(open: PanelRequest) => void>();
 

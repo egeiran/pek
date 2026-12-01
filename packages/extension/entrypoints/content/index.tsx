@@ -8,7 +8,7 @@ import { RefCapture } from "./RefCapture";
 import "./style.css";
 
 const HOST_NAME = "pek-overlay";
-/** «Gjør som dette» (⇧⌥) gets its own host: its keys and clicks never reach the overlay's handlers. */
+/** «Gjør som dette» (⌥⇧) gets its own host: its keys and clicks never reach the overlay's handlers. */
 const REFS_HOST_NAME = "pek-refs";
 
 export default defineContentScript({
@@ -32,6 +32,9 @@ export default defineContentScript({
       position: "inline",
       anchor: "body",
       append: "last",
+      // Closed (#30): the pin list shows every pin's comment in the repo, so a page script must not read the overlay.
+      // Open only for e2e, as the capture UI's host below.
+      mode: import.meta.env.MODE === "e2e" ? "open" : "closed",
       // Stop events from bubbling out of the overlay into the page's own handlers.
       isolateEvents: ["keydown", "keyup", "keypress", "input", "click", "pointerdown", "pointerup", "mousedown", "mouseup", "focusin", "focusout"],
       onMount(container, _shadow, host) {
