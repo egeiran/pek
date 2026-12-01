@@ -79,6 +79,9 @@ describe("look", () => {
     // A gradient underline: 0–100 % wide, 2 px high, not repeated.
     expect(imageFillsBox({ clip: "border-box", size: "100% 2px", repeat: "no-repeat" }, box)).toBe(false);
     expect(imageFillsBox({ clip: "border-box", size: "0px 2px", repeat: "no-repeat" }, box)).toBe(false);
+    expect(imageFillsBox({ clip: "border-box", size: "auto 2px", repeat: "no-repeat" }, box)).toBe(false); // an underline
+    expect(imageFillsBox({ clip: "border-box", size: "auto 100%", repeat: "no-repeat" }, box)).toBe(true);
+    expect(imageFillsBox({ clip: "border-box", size: "auto auto", repeat: "no-repeat" }, box)).toBe(true);
     // A full background that does not repeat, or one sized to cover, still counts.
     expect(imageFillsBox({ clip: "border-box", size: "cover", repeat: "no-repeat" }, box)).toBe(true);
     expect(imageFillsBox({ clip: "padding-box", size: "100% 100%", repeat: "no-repeat" }, box)).toBe(true);

@@ -581,13 +581,13 @@ async function main(): Promise<void> {
     await page.screenshot({ path: join(shotsDir, "3-fixed.png") });
   });
 
-  await step("the look follows the options page right away: always dark glass, then back to following the page", async () => {
+  await step("the look follows the options page right away: always ink, then back to following the page", async () => {
     const layer = page.locator("pek-overlay .pek-layer");
     assertEqual(await layer.getAttribute("data-theme"), "auto", "default look");
     assertEqual(await page.locator("pek-overlay .pek-card").getAttribute("data-surface"), "light", "card on the light header");
     const options = await context.newPage();
     await options.goto(`chrome-extension://${extensionId}/options.html`);
-    await options.getByLabel("Alltid mørkt glass med cyan").check();
+    await options.getByLabel("Alltid mørkt: blekk på alle sider").check();
     await page.bringToFront();
     await waitFor("dark look", async () => (await layer.getAttribute("data-theme")) === "dark");
     await page.screenshot({ path: join(shotsDir, "3-fixed-dark.png") });
@@ -806,7 +806,7 @@ async function main(): Promise<void> {
     const input = page.locator("pek-overlay .pek-inline textarea");
     await input.waitFor();
     assertEqual(await input.inputValue(), "Ukas bønner", "prefilled text");
-    // A textarea does not inherit the colour: it must not be the browser's black on our glass.
+    // A textarea does not inherit the colour: it must not be the browser's black on our ink.
     assertEqual(
       await input.evaluate((el) => getComputedStyle(el).color),
       await input.evaluate((el) => getComputedStyle(el.closest(".pek-inline") ?? el).color),
@@ -881,18 +881,18 @@ async function main(): Promise<void> {
     await popover.waitFor();
     assert(!(await page.locator("pek-overlay .pek-popover__label").textContent())?.startsWith("Område"), "jitter stays a click");
     await page.keyboard.press("Escape");
-    // «Følger siden»: a popover for something on a dark surface (the indigo button) is dark glass.
+    // «Følger siden»: a popover for something on a dark surface (the indigo button) is ink.
     await altClick(page, "nav a:has-text('Kom i gang')");
-    assertEqual(await popover.getAttribute("data-surface"), "dark", "dark glass on a dark button");
+    assertEqual(await popover.getAttribute("data-surface"), "dark", "ink on a dark button");
     await page.keyboard.type("mørk flate");
     await page.waitForTimeout(400); // past the entrance animation
     await page.screenshot({ path: join(shotsDir, "6-dark-surface.png") });
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await waitFor("popover closed", async () => (await popover.count()) === 0);
-    // #12: the hero's background is a gradient (no background-color): dark glass too, not the light page behind it.
+    // #12: the hero's background is a gradient (no background-color): dark glass too, not the light page behind it (ink, not paper).
     await altClick(page, "section h1");
-    assertEqual(await popover.getAttribute("data-surface"), "dark", "dark glass on the gradient hero");
+    assertEqual(await popover.getAttribute("data-surface"), "dark", "ink on the gradient hero");
     await page.keyboard.press("Escape");
     await waitFor("popover closed", async () => (await popover.count()) === 0);
     // Started on a link: no navigation, no download.

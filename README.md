@@ -142,8 +142,8 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 
 - **Extensionen** (tannhjulet nederst i biblioteket, eller høyreklikk Pek-ikonet → Alternativer):
   - «Generelt»: status for daemonen (med token og port bak «Endre», eller oppsettet når noe mangler), skjermbilder,
-    utseende («Følger siden» eller «Alltid mørkt», vist som to små bilder) og tastene. Siden selv er mørk med
-    «Alltid mørkt» og følger systemets lys/mørk-modus med «Følger siden».
+    utseende («Følger siden»: papir på lyse sider og blekk på mørke, eller «Alltid mørkt», vist som to små bilder) og
+    tastene. Siden selv er mørk med «Alltid mørkt» og følger systemets lys/mørk-modus med «Følger siden».
   - «Referanser»: «Fang på alle sider» med listen «aldri her», smaksprofilen og hele biblioteket.
   - Hurtigtasten ⌥⇧P endrer du på `chrome://extensions/shortcuts`.
 - **`~/.pek/config.json`** (valgfri):
@@ -214,13 +214,15 @@ packages/daemon      pek start | mcp | hook | install | doctor …
 packages/extension   WXT + React, overlay i Shadow DOM
 packages/e2e         hele løkken i ekte Chrome (Playwright), og med en ekte agent
 examples/playground  Next.js-app å teste mot
-docs/                landingssiden: statisk HTML og CSS, ingen bygg (kopier av tokens.css og components.css)
+docs/                landingssiden: statisk HTML og CSS, ingen bygg (kopier av tokens.css, components.css og fontene)
 spikes/              forsøk fra M0
 ```
 
 Landingssiden kan legges ut med GitHub Pages: Settings → Pages → «Deploy from a branch», `main`, mappen `/docs`.
-Den laster ingenting fra andre steder (CSP i siden) og har ingen skript. Bildene i `docs/img/` er fra
-`pnpm --filter e2e shots`.
+Den laster ingenting fra andre steder (CSP i siden). Det eneste skriptet, `docs/demo.js`, sier fra om ⌥ er nede i
+demoen; uten det virker demoen som før. Fotoet i `docs/img/hand.jpg` er av Random
+Institute på Unsplash (Unsplash-lisensen). Fontene (Syne, Schibsted Grotesk, JetBrains Mono) er under SIL Open Font
+License; lisenstekstene ligger ved siden av dem.
 
 ```bash
 pnpm -r build

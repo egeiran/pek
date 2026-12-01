@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Children, useEffect, useState, type ReactNode } from "react";
 import { ERROR_TEXT } from "@/lib/messages";
 import { send } from "@/lib/send";
 import { LOOK_KEY, type Theme } from "@/lib/look";
@@ -14,7 +14,7 @@ const VERSION = browser.runtime.getManifest().version;
 /**
  * Pek's settings (plan §7.8, #26): status first (daemon, screenshots, look), the setup steps only while something
  * is missing, and the keys as keycaps. In the overlay's tokens and components, following the chosen look:
- * «Alltid mørkt» is dark, «Følger siden» follows the system.
+ * «Alltid mørkt» is ink, «Følger siden» follows the system. One width for both tabs, so the header never moves.
  */
 export function Options() {
   const [settings, setSettings] = useState<Settings>({ token: "", port: DEFAULT_PORT });
@@ -103,10 +103,10 @@ export function Options() {
     );
 
   return (
-    <div className="pek-layer pek-page" data-theme={theme} data-surface={surface}>
-      <main className={tab === "references" ? "pek-page__main pek-page__main--wide" : "pek-page__main"}>
+    <div className="pek-layer pek-fonts pek-page" data-theme={theme} data-surface={surface}>
+      <main className="pek-page__main">
         <header className="pek-page__head">
-          <img className="pek-page__logo" src="/icon/48.png" alt="" width={28} height={28} />
+          <img className="pek-page__logo" src="/icon/48.png" alt="" width={30} height={30} />
           <h1>Pek</h1>
           <span className="pek-page__version" data-testid="version" title="Versjonen av extensionen">
             {VERSION}
@@ -124,7 +124,7 @@ export function Options() {
         {tab === "references" ? (
           libraryKey !== null && <iframe className="references" src={`/bank.html?mode=settings&key=${libraryKey}`} title="Pek – referanser" />
         ) : (
-          <>
+          <div className="pek-general">
             <section className="pek-card-box" aria-label="Status">
               <Row
                 icon={<PlugIcon />}
@@ -220,11 +220,11 @@ export function Options() {
                     theme="auto"
                     chosen={theme === "auto"}
                     name="Følger siden"
-                    hint="Lyst eller mørkt glass etter siden"
-                    label="Følger siden: lyst glass på lyse sider, mørkt på mørke, blå–lilla aksent"
+                    hint="Papir på lyse sider, blekk på mørke"
+                    label="Følger siden: papir på lyse sider, blekk på mørke"
                     onChoose={() => void chooseTheme("auto")}
                   />
-                  <LookTile theme="dark" chosen={theme === "dark"} name="Alltid mørkt" hint="Mørkt glass med cyan" label="Alltid mørkt glass med cyan" onChoose={() => void chooseTheme("dark")} />
+                  <LookTile theme="dark" chosen={theme === "dark"} name="Alltid mørkt" hint="Blekk på alle sider" label="Alltid mørkt: blekk på alle sider" onChoose={() => void chooseTheme("dark")} />
                 </div>
               </Row>
             </section>
@@ -249,7 +249,7 @@ export function Options() {
                 {shortcut === "" && " Hurtigtasten for å fange er ikke satt: velg den på chrome://extensions/shortcuts."}
               </p>
             </section>
-          </>
+          </div>
         )}
       </main>
     </div>
@@ -257,8 +257,9 @@ export function Options() {
 }
 
 function Row({ icon, title, status, action, children }: { icon: ReactNode; title: string; status?: ReactNode; action?: ReactNode; children?: ReactNode }) {
-  // Conditional parts come as `false`: no body (and no gap under the head) when none of them shows.
-  const body = (Array.isArray(children) ? children : [children]).filter((child) => child !== false && child !== null && child !== undefined);
+  // Conditional parts come as `false`: no body (and no gap under the head) when none of them shows. toArray drops
+  // them and keys the rest.
+  const body = Children.toArray(children);
   return (
     <div className="pek-row">
       <div className="pek-row__head">

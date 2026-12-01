@@ -255,7 +255,7 @@ export function Bank() {
 }
 
 function Library() {
-  // The look follows the settings live (#26). In the panel, the glass is the page's under it (?surface=, read
+  // The look follows the settings live (#26). In the panel, the surface is the page's under it (?surface=, read
   // once by the overlay); in the settings, it follows the system, like the settings page around it.
   const theme = useLook();
   const pageSurface = usePageSurface(theme);
@@ -353,7 +353,7 @@ function Library() {
 
   if (pickId) {
     return (
-      <div className="pek-layer pek-lib" data-theme={theme} data-surface={surface}>
+      <div className="pek-layer pek-fonts pek-lib" data-theme={theme} data-surface={surface}>
         <PickView
           id={pickId}
           onDone={(sent) => {
@@ -367,7 +367,7 @@ function Library() {
   }
 
   return (
-    <div className="pek-layer pek-lib" data-theme={theme} data-surface={surface} data-mode={SETTINGS ? "settings" : "panel"}>
+    <div className="pek-layer pek-fonts pek-lib" data-theme={theme} data-surface={surface} data-mode={SETTINGS ? "settings" : "panel"}>
       {SETTINGS && <SettingsView />}
 
       {picks.map((pick) => (

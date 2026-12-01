@@ -416,10 +416,25 @@ export function Overlay({ host }: { host: HTMLElement }) {
       timer = setTimeout(() => setDomVersion((v) => v + 1), 300);
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "data-testid"] });
-    // A theme switch on <html> (class="dark", data-theme, color-scheme in style) changes what «Følger siden» sees.
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme", "data-mode"] });
+    // A theme switch on <html> (class="dark", data-theme, data-mode) changes what «Følger siden» sees. Its style
+    // only when the colour scheme or background changes: pages write scroll state and scroll locks there often.
+    const rootLook = () => {
+      const style = getComputedStyle(document.documentElement);
+      return `${style.colorScheme}|${style.backgroundColor}`;
+    };
+    let lastRootLook = rootLook();
+    const rootObserver = new MutationObserver((records) => {
+      const now = rootLook();
+      const styleOnly = records.every((record) => record.attributeName === "style");
+      if (styleOnly && now === lastRootLook) return;
+      lastRootLook = now;
+      clearTimeout(timer);
+      timer = setTimeout(() => setDomVersion((v) => v + 1), 300);
+    });
+    rootObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme", "data-mode"] });
     return () => {
       observer.disconnect();
+      rootObserver.disconnect();
       clearTimeout(timer);
     };
   }, [host]);
@@ -1057,8 +1072,12 @@ export function Overlay({ host }: { host: HTMLElement }) {
   }, [draft?.el, draft?.saving, draft?.mode]);
 
   // A sent pin's card names the session (not its id) and says what it does now: «levert til «Pek #3» · jobber»
-  // (#25). Looked up when such a card opens, and every 5 s while it stays open in a visible tab. Only then:
-  // /sessions runs `claude agents`, so every tab polling it all the time would cost.
+  // (#25). Looked up when such a card opens or its pin is sent, and every 5 s while it stays open in a visible tab
+  // and the pin is still active (a fixed pin needs only the name). Only then: /sessions runs `claude agents`, so
+  // every tab polling it all the time would cost.
+  const openPinNow = openPin ? pins.find((p) => p.id === openPin) : undefined;
+  const openDeliverTo = openPinNow?.deliverTo;
+  const openActive = !!openPinNow && ACTIVE_STATUSES.includes(openPinNow.status);
   useEffect(() => {
     const pin = openPin ? pinsRef.current.find((p) => p.id === openPin) : undefined;
     if (!pin?.deliverTo) return;
@@ -1070,12 +1089,12 @@ export function Overlay({ host }: { host: HTMLElement }) {
       });
     };
     look();
-    const timer = setInterval(look, SESSION_POLL_MS);
+    const timer = openActive ? setInterval(look, SESSION_POLL_MS) : undefined;
     return () => {
       alive = false;
       clearInterval(timer);
     };
-  }, [openPin]);
+  }, [openPin, openDeliverTo, openActive]);
 
   // Rendered: the fields show what was taken, so nothing is pending any more.
   useLayoutEffect(() => {
@@ -1125,16 +1144,17 @@ export function Overlay({ host }: { host: HTMLElement }) {
     else loose.push(pin);
   }
 
-  // «auto» look: light or dark glass after what is behind each piece (cached per DOM version).
+  // «auto» look: paper or ink after what is behind each piece (cached per DOM version).
   if (surfaceCache.current.version !== domVersion) surfaceCache.current = { version: domVersion, map: new WeakMap() };
-  const surfaceOf = (el: Element | null | undefined): Surface => {
-    if (theme !== "auto" || !el) return "dark";
+  // The page under an element, whatever the look: the sight's wash is stronger on light pages, where lime is faint.
+  const groundOf = (el: Element): Surface => {
     const cached = surfaceCache.current.map.get(el);
     if (cached) return cached;
-    const surface = surfaceFor(backgroundsOf(el), pagePrefersDark());
-    surfaceCache.current.map.set(el, surface);
-    return surface;
+    const ground = surfaceFor(backgroundsOf(el), pagePrefersDark());
+    surfaceCache.current.map.set(el, ground);
+    return ground;
   };
+  const surfaceOf = (el: Element | null | undefined): Surface => (theme === "auto" && el ? groundOf(el) : "dark");
   const surfaceAt = (x: number, y: number): Surface =>
     theme === "auto" ? surfaceOf(document.elementsFromPoint(x, y).find((el) => el !== host && !host.contains(el)) ?? document.body) : "dark";
 
@@ -1232,7 +1252,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
       {hoverRect && hover && (
         <>
           {/* Keyed by element: a new element restarts the shimmer's delay. */}
-          <div key={hover.selector} className="pek-outline" style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
+          <div key={hover.selector} className="pek-outline" data-ground={groundOf(hover.el)} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
           <div className="pek-label" data-surface={surfaceOf(hover.el)} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
             {hover.label}
           </div>
@@ -1245,7 +1265,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         ) : draft?.area ? (
           <div className="pek-area pek-area--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
         ) : (
-          <div className="pek-outline pek-outline--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
+          <div className="pek-outline pek-outline--active" data-ground={draft ? groundOf(draft.el) : undefined} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
         ))}
 
       {marquee && (

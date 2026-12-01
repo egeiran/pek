@@ -10,15 +10,17 @@
 .pek-kbd {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   box-sizing: border-box;
+  min-width: 18px;
   height: 18px;
   padding: 0 var(--space-2);
-  border: 1px solid rgb(var(--accent-rgb) / 0.32);
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
   border-radius: var(--radius-xs);
-  background: rgb(var(--accent-rgb) / 0.1);
-  box-shadow: inset 0 -1px 0 rgb(var(--accent-rgb) / 0.22);
-  color: var(--accent-text);
-  font: 600 var(--fs-xs) / 1 var(--mono);
+  background: var(--field);
+  color: var(--text);
+  font: 700 var(--fs-xs) / 1 var(--mono);
   white-space: nowrap;
 }
 
@@ -31,25 +33,25 @@
   height: var(--control);
   min-width: var(--control);
   margin: 0;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--hairline);
+  padding: 0 var(--space-5);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--chip);
-  color: var(--muted);
+  background: transparent;
+  color: var(--text);
   font: 600 var(--fs-md) / 1 var(--sans);
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--dur-fast), background-color var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast);
+  transition: color var(--dur-fast), background-color var(--dur-fast), border-color var(--dur-fast);
 }
 
 .pek-button:hover {
-  color: var(--text);
-  border-color: rgb(var(--accent-rgb) / 0.35);
+  border-color: rgb(var(--mark-rgb) / 0.45);
+  background: var(--chip);
 }
 
 .pek-button:focus-visible {
-  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
+  outline: 2px solid rgb(var(--mark-rgb) / 0.75);
   outline-offset: 2px;
 }
 
@@ -64,33 +66,28 @@
   height: 15px;
 }
 
+/* Lime with ink on it; on paper it gets an ink edge, since lime alone does not stand out from paper. */
 .pek-button--primary {
-  color: var(--accent-text);
-  border-color: rgb(var(--accent-rgb) / 0.38);
-  background: rgb(var(--accent-rgb) / 0.12);
+  border-color: var(--accent-edge);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 800;
 }
 
 .pek-button--primary:hover {
-  color: var(--accent-text);
-  box-shadow: 0 0 18px -4px rgb(var(--accent-rgb) / 0.55);
-}
-
-.pek-layer[data-theme="auto"] .pek-button--primary {
-  color: var(--on-accent);
-  border-color: transparent;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-color: var(--accent-edge);
+  background: var(--accent-hover);
 }
 
 .pek-button--soft {
   border-color: transparent;
-  background: rgb(var(--accent-rgb) / 0.14);
+  background: rgb(var(--mark-rgb) / 0.12);
   color: var(--accent-text);
 }
 
 .pek-button--soft:hover {
   border-color: transparent;
-  background: rgb(var(--accent-rgb) / 0.24);
-  color: var(--accent-text);
+  background: rgb(var(--mark-rgb) / 0.2);
 }
 
 /* In the library and the capture UI, references keep their own hue (plan §7.11). */
@@ -98,34 +95,37 @@
   border-color: transparent;
   background: var(--ref);
   color: var(--on-ref);
+  font-weight: 800;
 }
 
 .pek-button--ref:hover {
   border-color: transparent;
-  box-shadow: 0 0 18px -4px rgb(var(--ref-rgb) / 0.6);
-  color: var(--on-ref);
+  background: var(--ref);
+  filter: brightness(1.1);
 }
 
 .pek-button--ghost {
   border-color: transparent;
   background: transparent;
+  color: var(--muted);
 }
 
 .pek-button--ghost:hover {
   border-color: transparent;
   background: var(--chip);
+  color: var(--text);
 }
 
 .pek-button--danger:hover,
 .pek-button--danger[data-confirm="true"] {
   color: var(--danger);
-  border-color: rgb(var(--danger-rgb) / 0.4);
+  border-color: rgb(var(--danger-rgb) / 0.45);
 }
 
 .pek-button--sm {
   height: var(--control-sm);
   min-width: var(--control-sm);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-4);
   border-radius: var(--radius-sm);
   font-size: var(--fs-sm);
 }
@@ -148,18 +148,20 @@
   border-radius: var(--radius-pill);
 }
 
-/* A pin's state: «Agenten jobber», «Venter på deg», «Plukket opp» … */
+/* A pin's state: «Jobber», «Venter på deg», «Plukket opp» … small mono capitals with a dot. */
 .pek-state {
   --c: var(--accent-text);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 20px;
   padding: 0 var(--space-4);
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--c) 14%, transparent);
+  background: color-mix(in srgb, var(--c) 13%, transparent);
   color: var(--c);
-  font: 600 var(--fs-xs) / 1 var(--mono);
+  font: 700 var(--fs-micro) / 1 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -195,13 +197,13 @@
   width: 100%;
   margin: 0;
   padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
   outline: none;
-  background: var(--chip);
+  background: var(--field);
   color: var(--text);
   font: var(--fs-base) / 1.45 var(--sans);
-  caret-color: var(--accent);
+  caret-color: var(--mark);
 }
 
 .pek-field::placeholder {
@@ -209,6 +211,6 @@
 }
 
 .pek-field:focus {
-  border-color: rgb(var(--accent-rgb) / 0.55);
-  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.14);
+  border-color: rgb(var(--mark-rgb) / 0.6);
+  box-shadow: 0 0 0 3px rgb(var(--mark-rgb) / 0.14);
 }

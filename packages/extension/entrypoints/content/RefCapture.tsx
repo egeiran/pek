@@ -4,7 +4,7 @@
 // other site once the wake key or the idle listener loads it; there, nothing of your pins or
 // sessions is ever shown or fetched (background refuses it from those pages anyway).
 import { LIMITS } from "@pek/shared/limits";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import { containerFor, dragged, elementsInside, MIN_AREA, normalizeRect } from "@/lib/area";
 import { toRect } from "@/lib/capture";
 import type { Rect } from "@/lib/crop";
@@ -56,6 +56,15 @@ function nextFrames(count: number): Promise<void> {
 
 function realPointerClick(event: { isTrusted: boolean; detail: number }): boolean {
   return event.isTrusted && event.detail > 0;
+}
+
+// A key per element, so the sight remounts when the pointer moves on and its shimmer waits again (as for a pin).
+const elementKeys = new WeakMap<Element, number>();
+let lastElementKey = 0;
+function keyOf(el: Element): number {
+  let key = elementKeys.get(el);
+  if (key === undefined) elementKeys.set(el, (key = ++lastElementKey));
+  return key;
 }
 
 function labelOf(el: Element): string {
@@ -145,12 +154,19 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       if (!draftRef.current) return; // cancelled
     }
     setDraft((latest) => (latest ? { ...latest, motion: { state: "recording" } } : latest));
-    const latest = draftRef.current;
-    if (!latest) return;
+    if (!draftRef.current) return;
+    let cancelled = false;
     const result = await whileHidden(hidePek, async () => {
       await nextFrames(2);
-      return send("recordFilmstrip", { rect: rectOf(draftRef.current ?? latest), viewport: { width: innerWidth, height: innerHeight } });
+      // Cancelled while Pek was getting out of the picture: nothing to record.
+      const now = draftRef.current;
+      if (!now) {
+        cancelled = true;
+        return { ok: false as const, error: "unknown" as const, message: "cancelled" };
+      }
+      return send("recordFilmstrip", { rect: rectOf(now), viewport: { width: innerWidth, height: innerHeight } });
     });
+    if (cancelled) return;
     setDraft((now) =>
       now ? { ...now, motion: result.ok ? { state: "done", frames: result.data.frames } : { state: "error", error: result.error } } : now,
     );
@@ -325,10 +341,12 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     };
   }, [host, isOurs, elementAt, open, cancel, save, disarm]);
 
-  const surfaceOf = (el: Element | null | undefined): Surface => {
-    if (theme !== "auto" || !el) return "dark";
-    return surfaceFor(backgroundsOf(el), pagePrefersDark());
-  };
+  // The page under an element, whatever the look: the sight's glow is stronger on light pages.
+  const groundOf = (el: Element): Surface => surfaceFor(backgroundsOf(el), pagePrefersDark());
+  const surfaceOf = (el: Element | null | undefined): Surface => (theme === "auto" && el ? groundOf(el) : "dark");
+  // Read once per element, not on every pointer move and scroll frame while capture is armed.
+  const drafting = !!draft;
+  const hoverGround = useMemo(() => (hover && !drafting ? groundOf(hover) : null), [hover, drafting]);
 
   /** The note counts only as your own typing: a page script cannot write «your» note (lib/field-guard.ts). */
   const onNote = (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -341,11 +359,12 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     setDraft({ ...current, note: next });
   };
 
-  const surfaceAt = (x: number, y: number): Surface =>
-    surfaceOf(document.elementsFromPoint(x, y).find((el) => el !== host && !host.contains(el)) ?? document.body);
+  const groundAt = (x: number, y: number): Surface =>
+    groundOf(document.elementsFromPoint(x, y).find((el) => el !== host && !host.contains(el)) ?? document.body);
+  const surfaceAt = (x: number, y: number): Surface => (theme === "auto" ? groundAt(x, y) : "dark");
 
   // The library is a sibling of the click-through layer, first in both branches so it keeps its state.
-  const panel = <BankPanel surfaceAt={surfaceAt} capturing={capturing} theme={theme} />;
+  const panel = <BankPanel groundAt={groundAt} capturing={capturing} theme={theme} />;
   if (capturing) return <>{panel}</>;
 
   const hoverRect = hover?.isConnected ? hover.getBoundingClientRect() : null;
@@ -362,16 +381,16 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     <>
     {panel}
     <div className="pek-layer" data-theme={theme} data-where={where}>
-      {hoverRect && !draft && (
+      {hover && hoverRect && hoverGround && !draft && (
         <>
-          <div className="pek-outline pek-outline--ref" style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
-          <div className="pek-label pek-label--ref" data-surface={surfaceOf(hover)} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
+          <div key={keyOf(hover)} className="pek-outline pek-outline--ref" data-ground={hoverGround} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
+          <div className="pek-label pek-label--ref" data-surface={theme === "auto" ? hoverGround : "dark"} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
             referanse · {labelOf(hover as Element)}
           </div>
         </>
       )}
       {marquee && <div className="pek-area pek-area--ref" style={{ top: marquee.y, left: marquee.x, width: marquee.width, height: marquee.height }} />}
-      {draftRect && <div className="pek-outline pek-outline--ref pek-outline--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />}
+      {draftRect && draft && <div className="pek-outline pek-outline--ref pek-outline--active" data-ground={groundOf(draft.el)} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />}
       {draft && (
         <div className="pek-popover pek-ref-popover pek-enter" data-surface={surfaceOf(draft.el)} style={popoverStyle} role="dialog" aria-label="Ny referanse">
           <div className="pek-popover__head">

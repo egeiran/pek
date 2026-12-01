@@ -1,9 +1,11 @@
 /*
- * The settings page (#26): the overlay's tokens and components on a page of its own. «Alltid mørkt» is dark,
- * «Følger siden» follows the system (lib/ui/use-look.ts). Layout: one column of cards, status first.
+ * The settings page (#26, «Sikte»): the overlay's tokens and components on a page of its own, with Pek's own
+ * fonts. «Alltid mørkt» is ink, «Følger siden» follows the system (lib/ui/use-look.ts). One width, 960 px, for
+ * both tabs: status and keys side by side on «Generelt», the library on «Referanser», the header never moves.
  */
 @import "../../lib/ui/tokens.css";
 @import "../../lib/ui/components.css";
+@import "../../lib/ui/fonts.css";
 
 html,
 body {
@@ -16,7 +18,11 @@ html {
 
 .pek-page {
   min-height: 100vh;
-  background: var(--ground);
+  background-color: var(--ground);
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--text) 4%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--text) 4%, transparent) 1px, transparent 1px);
+  background-size: 48px 48px;
   color: var(--text);
   font: var(--fs-base) / 1.5 var(--sans);
   -webkit-font-smoothing: antialiased;
@@ -25,58 +31,56 @@ html {
 .pek-page__main {
   display: flex;
   flex-direction: column;
-  gap: var(--space-7);
-  max-width: 680px;
+  gap: 28px;
+  max-width: 960px;
   margin: 0 auto;
-  padding: 40px var(--space-8) 64px;
-}
-
-.pek-page__main--wide {
-  max-width: 1140px;
+  padding: 48px var(--space-8) 64px;
 }
 
 .pek-page__head {
   display: flex;
   align-items: center;
-  gap: var(--space-5);
+  gap: var(--space-6);
 }
 
 .pek-page__logo {
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
 }
 
+/* Quiet: the icon carries the brand, the name is just a label beside it. */
 .pek-page h1 {
   margin: 0;
-  font: 650 20px / 1 var(--sans);
+  font: 700 17px / 1 var(--sans);
   letter-spacing: -0.01em;
 }
 
 .pek-page__version {
-  padding: 3px 7px;
-  border: 1px solid var(--hairline);
+  padding: 3px 8px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   color: var(--muted);
-  font: 500 var(--fs-xs) / 1 var(--mono);
+  font: 400 var(--fs-xs) / 1 var(--mono);
+  letter-spacing: 0.08em;
 }
 
 .pek-tabs {
   display: flex;
-  gap: 2px;
   margin-left: auto;
   padding: 3px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--chip);
 }
 
 .pek-tabs button {
-  height: 28px;
-  padding: 0 14px;
-  border: 0;
+  height: 30px;
+  padding: 0 16px;
+  border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
-  font: 600 var(--fs-md) / 1 var(--sans);
+  font: 700 var(--fs-xs) / 1 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   cursor: pointer;
   transition: color var(--dur-fast), background-color var(--dur-fast);
 }
@@ -86,28 +90,35 @@ html {
 }
 
 .pek-tabs button[aria-selected="true"] {
-  background: var(--panel-solid);
-  color: var(--text);
-  box-shadow: 0 1px 2px rgb(var(--shadow-rgb) / 0.2), inset 0 0 0 1px var(--hairline);
+  border-color: var(--accent-edge);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .pek-tabs button:focus-visible,
 .pek-look:focus-within {
-  outline: 2px solid rgb(var(--accent-rgb) / 0.7);
+  outline: 2px solid rgb(var(--mark-rgb) / 0.7);
   outline-offset: 2px;
 }
 
-/* ---- cards and rows ---- */
+/* ---- «Generelt»: status on the left, keys on the right ---- */
+
+.pek-general {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
 
 .pek-card-box {
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 16px;
   background: var(--panel-solid);
-  box-shadow: inset 0 1px 0 var(--hi), 0 1px 3px rgb(var(--shadow-rgb) / 0.08);
+  box-shadow: inset 0 1px 0 var(--hi);
 }
 
 .pek-row {
-  padding: 14px var(--space-7);
+  padding: 18px 22px;
 }
 
 .pek-row + .pek-row {
@@ -126,21 +137,20 @@ html {
   display: grid;
   flex: none;
   place-items: center;
-  width: var(--control);
-  height: var(--control);
-  border-radius: var(--radius-md);
-  background: rgb(var(--accent-rgb) / 0.1);
-  color: var(--accent-text);
+  color: var(--muted);
 }
 
 .pek-row__icon svg {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .pek-row__title {
   margin: 0;
-  font: 600 var(--fs-lg) / 1.2 var(--sans);
+  color: var(--muted);
+  font: 400 var(--fs-xs) / 1.2 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
 .pek-row__action {
@@ -151,7 +161,7 @@ html {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  margin: var(--space-5) 0 0 40px;
+  margin: var(--space-5) 0 0;
 }
 
 .pek-row__hint {
@@ -178,6 +188,12 @@ html {
   border-color: rgb(var(--danger-rgb) / 0.35);
   background: rgb(var(--danger-rgb) / 0.08);
   color: var(--danger);
+}
+
+/* «Tilkoblet» gets the lime dot: Pek is on. */
+.pek-state[data-testid="connection"][data-status="ok"]::before {
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-edge);
 }
 
 .pek-page code {
@@ -212,11 +228,13 @@ html {
   flex-direction: column;
   gap: var(--space-2);
   color: var(--muted);
-  font: 600 var(--fs-sm) / 1.2 var(--sans);
+  font: 400 var(--fs-xs) / 1.2 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 
 .pek-setup__token {
-  flex: 1 1 240px;
+  flex: 1 1 220px;
 }
 
 .pek-setup__port {
@@ -240,25 +258,26 @@ html {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--chip);
+  background: var(--field);
   cursor: pointer;
-  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+  transition: border-color var(--dur-fast);
 }
 
 .pek-look:hover {
-  border-color: rgb(var(--accent-rgb) / 0.35);
+  border-color: rgb(var(--mark-rgb) / 0.45);
 }
 
 .pek-look[data-chosen="true"] {
-  border-color: rgb(var(--accent-rgb) / 0.65);
-  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.14);
+  border-color: var(--mark);
+  box-shadow: inset 0 0 0 1px var(--mark);
 }
 
 .pek-look__scene {
   display: flex;
   height: 92px;
+  overflow: hidden; /* the little popover's shadow stays inside its picture */
 }
 
 .pek-look__ground {
@@ -271,11 +290,11 @@ html {
 
 /* A light page and a dark page behind the little popover (fixed colours: they are pages, not Pek). */
 .pek-look__ground[data-ground="light"] {
-  background: linear-gradient(160deg, #f8fafc, #e2e8f0);
+  background: linear-gradient(160deg, #ffffff, #e9e6dd);
 }
 
 .pek-look__ground[data-ground="dark"] {
-  background: linear-gradient(160deg, #1e1b4b, #0f172a);
+  background: linear-gradient(160deg, #1a1b1f, #0f1012);
 }
 
 .pek-look__mini {
@@ -289,7 +308,7 @@ html {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel);
-  box-shadow: inset 0 1px 0 var(--hi), var(--shadow);
+  box-shadow: var(--shadow);
   color: var(--text);
 }
 
@@ -304,9 +323,9 @@ html {
 .pek-look__field {
   overflow: hidden;
   padding: 4px 6px;
-  border: 1px solid rgb(var(--accent-rgb) / 0.55);
+  border: 1px solid rgb(var(--mark-rgb) / 0.5);
   border-radius: 6px;
-  background: var(--chip);
+  background: var(--field);
   font: 9.5px / 1.2 var(--sans);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -334,12 +353,12 @@ html {
 
 .pek-look__text input {
   margin: 0;
-  accent-color: var(--accent);
+  accent-color: var(--mark);
 }
 
 .pek-look__text strong {
   display: block;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .pek-look__text small {
@@ -358,29 +377,34 @@ html {
 /* ---- keys ---- */
 
 .pek-keys-box {
-  padding: 14px var(--space-7);
+  padding: 18px 22px 8px;
 }
 
 .pek-keys-box h2 {
-  margin: var(--space-2) 0 var(--space-4);
+  margin: 0 0 var(--space-4);
   color: var(--muted);
-  font: 600 var(--fs-xs) / 1 var(--sans);
-  letter-spacing: 0.08em;
+  font: 400 var(--fs-xs) / 1.2 var(--mono);
+  letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 
 .pek-keymap {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4) var(--space-7);
+  display: flex;
+  flex-direction: column;
   margin: 0 0 var(--space-7);
 }
 
 .pek-keymap__row {
   display: flex;
   align-items: center;
-  gap: var(--space-5);
+  gap: var(--space-6);
   min-width: 0;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.pek-keymap__row:last-child {
+  border-bottom: 0;
 }
 
 .pek-keymap dt {
@@ -388,7 +412,7 @@ html {
   flex: none;
   align-items: center;
   gap: var(--space-2);
-  min-width: 104px;
+  min-width: 108px;
 }
 
 .pek-keymap dd {
@@ -399,18 +423,31 @@ html {
 
 .pek-keymap__word {
   color: var(--muted);
-  font: 500 var(--fs-xs) / 1 var(--mono);
+  font: 400 var(--fs-xs) / 1 var(--mono);
 }
 
-/* ---- «Referanser»: the library page in settings mode ---- */
+.pek-keymap .pek-kbd {
+  min-width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: var(--fs-sm);
+}
+
+/* ---- «Referanser»: the library page in settings mode, the same width ---- */
 
 iframe.references {
   display: block;
   width: 100%;
-  height: calc(100vh - 150px);
+  height: calc(100vh - 160px);
   min-height: 520px;
   border: 0;
   background: transparent;
+}
+
+@media (max-width: 820px) {
+  .pek-general {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 560px) {
@@ -426,12 +463,7 @@ iframe.references {
     flex-wrap: wrap;
   }
 
-  .pek-row__body {
-    margin-left: 0;
-  }
-
-  .pek-looks,
-  .pek-keymap {
+  .pek-looks {
     grid-template-columns: minmax(0, 1fr);
   }
 }
