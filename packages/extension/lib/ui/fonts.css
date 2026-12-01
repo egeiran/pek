@@ -1,0 +1,34 @@
+/*
+ * Pek's own fonts (plan §7.8, «Sikte»), shipped in the extension (public/fonts, SIL Open Font License, licence
+ * texts beside them): Syne for headings, Schibsted Grotesk for text, JetBrains Mono for labels and code. Only
+ * Pek's own pages use them (settings, the library); the overlay lives on other people's pages and keeps the system
+ * fonts. Family names are Pek's own, so a page that loads the same font under its usual name never mixes in.
+ * A root opts in with .pek-fonts next to .pek-layer.
+ */
+
+@font-face {
+  font-family: "Pek Syne";
+  src: url("/fonts/syne.woff2") format("woff2");
+  font-weight: 400 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pek Schibsted";
+  src: url("/fonts/schibsted-grotesk.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pek Mono";
+  src: url("/fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+.pek-layer.pek-fonts {
+  --sans: "Pek Schibsted", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Pek Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --display: "Pek Syne", "Pek Schibsted", system-ui, sans-serif;
+}

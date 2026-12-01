@@ -1,7 +1,7 @@
 // Which pins show as dots, what «Fjern» sets, and the «Pin #3 er fikset» toast (plan §7.5).
 import type { Pin, PinStatus } from "@pek/shared";
 import { describe, expect, it } from "vitest";
-import { askToast, fixedToast, newlyAsking, newlyFixed, removedStatus, shownOnPage } from "@/lib/status";
+import { askToast, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
 
 const pin = (number: number, status: PinStatus, statusNote?: string) => ({ id: `p${number}`, number, status, statusNote }) as Pin;
 
@@ -43,5 +43,17 @@ describe("questions from the agent", () => {
     expect(newlyAsking(before, after).map((p) => p.number)).toEqual([1]);
     expect(newlyAsking([asking(1, ["a"])], [asking(1, ["a", "svar", "b"])]).map((p) => p.number)).toEqual([1]); // a follow-up
     expect(askToast(asking(1, ["Tallet eller hele kortet?"]))).toBe("#1: Tallet eller hele kortet?");
+  });
+
+  it("says when the hook has handed a pin to a session, before the agent says it works on it (#25)", () => {
+    expect(pickedUp({ status: "open", delivered: true })).toBe(true);
+    expect(pinStateLabel({ status: "open", delivered: true })).toBe("Plukket opp");
+    // A queue pin (never delivered), and the states the agent sets itself, keep their own words.
+    expect(pinStateLabel({ status: "open", delivered: false })).toBe("Åpen");
+    expect(pinStateLabel({ status: "in_progress", delivered: true })).toBe("Agenten jobber");
+    expect(pinStateLabel({ status: "needs_input", delivered: true })).toBe("Venter på deg");
+    expect(pinStateLabel({ status: "fixed", delivered: true })).toBe("Fikset");
+    // An answer from the page puts the pin back in play, undelivered: open again until the hook brings it.
+    expect(pickedUp({ status: "open", delivered: false })).toBe(false);
   });
 });

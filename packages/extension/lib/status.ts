@@ -1,4 +1,5 @@
 import type { Pin, PinStatus } from "@pek/shared";
+import type { PekErrorCode } from "./messages";
 
 export const STATUS_LABEL: Record<PinStatus, string> = {
   open: "Åpen",
@@ -8,6 +9,33 @@ export const STATUS_LABEL: Record<PinStatus, string> = {
   verified: "Verifisert",
   wontfix: "Avvist",
 };
+
+/**
+ * #25: the hook has handed the pin to a Claude session (it is in a prompt there), but the agent has not said it
+ * works on it yet. Only sent pins are ever delivered; a queue pin is just mentioned (plan §7.6). An answer from the
+ * page puts the pin back in play, undelivered, until the hook or get_replies brings it.
+ */
+export function pickedUp(pin: Pick<Pin, "status" | "delivered">): boolean {
+  return pin.status === "open" && pin.delivered;
+}
+
+/** The pin's state in words, for the dot's tooltip, the card's chip and the lists on the rail. */
+export function pinStateLabel(pin: Pick<Pin, "status" | "delivered">): string {
+  return pickedUp(pin) ? "Plukket opp" : STATUS_LABEL[pin.status];
+}
+
+/** Errors that mean Pek cannot reach its daemon at all, as opposed to one request going wrong. */
+const DAEMON_PROBLEMS: readonly PekErrorCode[] = ["daemon_down", "no_token", "bad_token", "old_daemon"];
+
+/**
+ * What the overlay should warn about after a call to the daemon (#26): a daemon problem from a failed call,
+ * nothing after a call that worked, and no change after any other error (one bad request says nothing about
+ * the daemon).
+ */
+export function daemonProblemAfter(current: PekErrorCode | null, result: { ok: true } | { ok: false; error: PekErrorCode }): PekErrorCode | null {
+  if (result.ok) return null;
+  return DAEMON_PROBLEMS.includes(result.error) ? result.error : current;
+}
 
 /** Statuses that keep the page polling (plan §7.5). */
 export const ACTIVE_STATUSES: readonly PinStatus[] = ["open", "in_progress", "needs_input"];

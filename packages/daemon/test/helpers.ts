@@ -9,6 +9,8 @@ import type { Resolver } from "../src/resolve.js";
 import { createPekServer, type Launcher } from "../src/server.js";
 import type { SessionDirectory } from "../src/sessions.js";
 import type { TextEdits } from "../src/text-edit.js";
+import { pinAttacher, Picks } from "../src/picks.js";
+import { RefStore, type BankLimits } from "../src/refs.js";
 import { PinStore } from "../src/store.js";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -42,6 +44,7 @@ export interface TestDaemon {
   token: string;
   home: string;
   store: PinStore;
+  refs: RefStore;
   close(): Promise<void>;
   headers(extra?: Record<string, string>): Record<string, string>;
   env(): Record<string, string>;
@@ -54,6 +57,9 @@ export async function startDaemon(options: {
   sessions?: SessionDirectory;
   launcher?: Launcher;
   textEdits?: TextEdits;
+  /** Fake clock for the bank's expiry, and small limits to test the backstop. */
+  now?: () => number;
+  bankLimits?: BankLimits;
 }): Promise<TestDaemon> {
   const home = options.home ?? tempDir("pek-home-");
   const token = "test-token-0123456789";
@@ -61,8 +67,17 @@ export async function startDaemon(options: {
   writeFileSync(join(home, "token"), `${token}\n`);
   const store = new PinStore(home);
   await store.init();
+  const refs = new RefStore(home, () => {}, options.now, options.bankLimits);
+  const picks = new Picks(
+    refs,
+    pinAttacher(store, refs),
+    options.now,
+  );
   const server = createPekServer({
     store,
+    refs,
+    picks,
+    home,
     resolver: options.resolver,
     token,
     version: "test",
@@ -88,6 +103,7 @@ export async function startDaemon(options: {
     token,
     home,
     store,
+    refs,
     close,
     headers: (extra = {}) => ({ "x-pek-token": token, "content-type": "application/json", ...extra }),
     env: () => ({ PEK_HOME: home, PEK_PORT: String(port) }),

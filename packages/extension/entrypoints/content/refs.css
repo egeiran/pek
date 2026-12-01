@@ -1,0 +1,453 @@
+/* «Gjør som dette» (plan §7.11): the capture UI (RefCapture) and references on a pin draft. */
+
+/*
+ * A reference is blue through and through (#26): the capture's popover and pill take the references' hue as
+ * their accent and their mark, so focus rings, keycaps and buttons match the badge. Specific enough to win over
+ * the paper surface. Blue reads on ink and on paper, so the mark stays blue on both.
+ */
+.pek-layer[data-theme] :is(.pek-ref-popover, .pek-ref-armed)[data-surface],
+.pek-layer[data-theme][data-where] .pek-toast[data-surface] {
+  --accent: var(--ref);
+  --accent-rgb: var(--ref-rgb);
+  --accent-hover: var(--ref);
+  --accent-edge: transparent;
+  --accent-text: var(--ref-text);
+  --on-accent: var(--on-ref);
+  --mark: var(--ref);
+  --mark-rgb: var(--ref-rgb);
+}
+
+/* The same sight as a pin, in the references' blue (two classes: style.css comes after this file). */
+.pek-outline.pek-outline--ref {
+  --corner: var(--ref);
+  --tint: rgb(var(--ref-rgb) / 0.05);
+  --glow: rgb(var(--ref-rgb) / 0.45);
+  --glint: rgb(var(--ref-rgb) / 0.28);
+}
+
+.pek-outline.pek-outline--ref[data-ground="light"] {
+  --tint: rgb(var(--ref-rgb) / 0.04);
+  --glow: rgb(var(--ref-rgb) / 0.4);
+  --glint: rgb(var(--ref-rgb) / 0.22);
+}
+
+.pek-outline.pek-outline--ref.pek-outline--active {
+  --tint: rgb(var(--ref-rgb) / 0.08);
+  --glow: rgb(var(--ref-rgb) / 0.55);
+}
+
+.pek-outline.pek-outline--ref.pek-outline--active[data-ground="light"] {
+  --tint: rgb(var(--ref-rgb) / 0.06);
+  --glow: rgb(var(--ref-rgb) / 0.5);
+}
+
+.pek-label.pek-label--ref {
+  background: var(--ref);
+  color: var(--on-ref);
+}
+
+.pek-area.pek-area--ref {
+  --dash: var(--ref);
+  background-color: rgb(var(--ref-rgb) / 0.06);
+}
+
+.pek-ref-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  margin-right: 4px;
+  border-radius: var(--radius-xs);
+  font: 600 var(--fs-xs)/1 var(--mono);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ref-text);
+  background: rgb(var(--ref-rgb) / 0.12);
+  border: 1px solid rgb(var(--ref-rgb) / 0.32);
+}
+
+.pek-ref-attach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--chip);
+  color: var(--text);
+  font: 500 var(--fs-md)/1.3 var(--sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pek-ref-attach__box {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgb(var(--ref-rgb) / 0.5);
+  color: var(--on-ref);
+}
+
+.pek-ref-attach__box svg {
+  width: 11px;
+  height: 11px;
+}
+
+.pek-ref-attach[aria-pressed="true"] .pek-ref-attach__box {
+  background: var(--ref);
+  border-color: var(--ref);
+}
+
+.pek-ref-armed {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid rgb(var(--ref-rgb) / 0.45);
+  box-shadow: inset 0 1px 0 var(--hi), var(--shadow);
+  font: 500 var(--fs-md)/1 var(--sans);
+  pointer-events: none;
+}
+
+/* Motion: «Ta opp bevegelse» in the reference popover (a filmstrip, plan §7.11). */
+
+.pek-ref-motion {
+  margin-top: 8px;
+}
+
+.pek-ref-motion__record,
+.pek-ref-motion__done {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--chip);
+  color: var(--text);
+  font: 500 var(--fs-sm)/1.2 var(--sans);
+}
+
+.pek-ref-motion__record {
+  cursor: pointer;
+}
+
+.pek-ref-motion__record:disabled {
+  cursor: default;
+  color: var(--ref-text);
+}
+
+.pek-ref-motion__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  box-shadow: 0 0 0 3px rgb(var(--danger-rgb) / 0.18);
+}
+
+.pek-ref-motion__done {
+  color: var(--ref-text);
+  border-color: rgb(var(--ref-rgb) / 0.45);
+}
+
+.pek-ref-motion__x {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.pek-ref-motion__x:hover {
+  background: var(--chip);
+  color: var(--text);
+}
+
+.pek-ref-motion__x svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* «Som denne» on a pin draft: what is attached first, then the latest from the bank, four to a row. */
+
+.pek-refs {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.pek-refs__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+
+.pek-refs__title {
+  font: 600 var(--fs-sm)/1 var(--sans);
+  letter-spacing: 0.02em;
+  color: var(--ref-text);
+}
+
+.pek-refs__hint {
+  font: 500 var(--fs-xs)/1 var(--sans);
+  color: var(--muted);
+}
+
+/* A row that scrolls sideways: four in view, the newest 24 in all, then «alle» (the library). */
+.pek-refs__strip {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: calc((100% - 3 * 7px) / 4);
+  gap: 7px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--ref-rgb) / 0.35) transparent;
+  padding-bottom: 6px;
+}
+
+.pek-refs__strip > .pek-ref-chip {
+  scroll-snap-align: start;
+}
+
+.pek-ref-chip--all .pek-ref-chip__frame {
+  color: var(--ref-text);
+  border-style: dashed;
+  border-color: rgb(var(--ref-rgb) / 0.45);
+  background: rgb(var(--ref-rgb) / 0.06);
+}
+
+.pek-ref-chip--all .pek-ref-chip__frame svg {
+  width: 20px;
+  height: 20px;
+}
+
+.pek-ref-chip--all:hover .pek-ref-chip__frame {
+  background: rgb(var(--ref-rgb) / 0.12);
+}
+
+.pek-ref-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.pek-ref-chip__frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  /* A quiet checkerboard: a capture with transparent edges still reads as a picture. */
+  background:
+    conic-gradient(var(--chip) 25%, transparent 0 50%, var(--chip) 0 75%, transparent 0) 0 0 / 10px 10px,
+    var(--chip);
+  transition: border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
+}
+
+.pek-ref-chip__frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-xs);
+}
+
+.pek-ref-chip__none {
+  font: 600 var(--fs-xs)/1.2 var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.pek-ref-chip__mark {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: var(--radius-pill);
+  font: 700 var(--fs-md)/1 var(--sans);
+  color: var(--on-ref);
+  background: var(--ref);
+  box-shadow: 0 1px 4px rgb(var(--shadow-rgb) / 0.3);
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.pek-ref-chip__mark svg {
+  width: 11px;
+  height: 11px;
+}
+
+.pek-ref-chip__host {
+  overflow: hidden;
+  font: 500 var(--fs-micro)/1.1 var(--mono);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pek-ref-chip[data-attached="true"] .pek-ref-chip__frame {
+  border-color: var(--ref);
+  box-shadow: 0 0 0 1.5px rgb(var(--ref-rgb) / 0.55), 0 4px 14px -4px rgb(var(--ref-rgb) / 0.5);
+}
+
+.pek-ref-chip[data-attached="true"] .pek-ref-chip__host {
+  color: var(--ref-text);
+}
+
+.pek-ref-chip[data-attached="true"] .pek-ref-chip__mark,
+.pek-ref-chip:hover .pek-ref-chip__mark {
+  opacity: 1;
+  transform: none;
+}
+
+.pek-ref-chip[data-attached="false"] .pek-ref-chip__frame {
+  opacity: 0.72;
+}
+
+.pek-ref-chip[data-attached="false"]:hover .pek-ref-chip__frame {
+  opacity: 1;
+  border-color: rgb(var(--ref-rgb) / 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pek-ref-chip__frame,
+  .pek-ref-chip__mark {
+    transition: none;
+  }
+}
+
+/* The library: a floating panel over the page (never beside it), dragged by its bar (plan §7.11). */
+
+/* Its own root: `.pek-layer` gives the tokens, but not its full-screen, click-through box. */
+.pek-layer.pek-bank {
+  inset: auto;
+  pointer-events: auto;
+}
+
+.pek-bank {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  /* No overflow: hidden here (see BankPanel): the iframe sits 5 px in, inside the rounded corners. */
+  padding: 0 5px 5px;
+  border: 1px solid rgb(var(--ref-rgb) / 0.35);
+  border-radius: var(--radius);
+  background: var(--panel-solid);
+  box-shadow: inset 0 1px 0 var(--hi), var(--shadow);
+  pointer-events: auto;
+}
+
+.pek-bank[data-dragging="true"] {
+  box-shadow: inset 0 1px 0 var(--hi), 0 30px 70px -18px rgb(var(--shadow-rgb) / 0.55), 0 0 0 1.5px rgb(var(--ref-rgb) / 0.5);
+}
+
+/* While dragging, the iframe must not swallow the pointer. */
+.pek-bank[data-dragging="true"] .pek-bank__frame {
+  pointer-events: none;
+}
+
+.pek-bank__bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  margin: 0 -5px;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--hairline);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.pek-bank[data-dragging="true"] .pek-bank__bar {
+  cursor: grabbing;
+}
+
+.pek-bank__grip {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.pek-bank__grip svg {
+  width: 14px;
+  height: 14px;
+}
+
+.pek-bank__title {
+  flex: 1;
+  font: 600 var(--fs-md)/1 var(--sans);
+  letter-spacing: 0.02em;
+  color: var(--ref-text);
+}
+
+.pek-bank__frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: var(--panel-solid);
+}
+
+.pek-bank--pill {
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 4px 0 2px;
+  border-radius: var(--radius-pill);
+}
+
+.pek-bank__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--ref-text);
+  font: 600 var(--fs-md)/1 var(--sans);
+  cursor: grab;
+  touch-action: none;
+}
+
+.pek-bank__pill svg {
+  width: 14px;
+  height: 14px;
+}

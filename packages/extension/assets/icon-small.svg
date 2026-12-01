@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- The 16 and 32 px icon: the sight without its ticks, which would only blur at this size. -->
+  <rect width="16" height="16" rx="3.5" fill="#d9ff63"/>
+  <circle cx="8" cy="8" r="3.9" fill="none" stroke="#0c0e11" stroke-width="1.7"/>
+  <circle cx="8" cy="8" r="1.25" fill="#0c0e11"/>
+</svg>

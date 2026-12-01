@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Pek («Sikte», plan §7.8): an ink sight on a lime square. The 16 and 32 px version is icon-small.svg. -->
+  <rect width="128" height="128" rx="28" fill="#d9ff63"/>
+  <circle cx="64" cy="64" r="25" fill="none" stroke="#0c0e11" stroke-width="9"/>
+  <circle cx="64" cy="64" r="7.5" fill="#0c0e11"/>
+  <path d="M64 16 V31 M64 97 V112 M16 64 H31 M97 64 H112" stroke="#0c0e11" stroke-width="9" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,480 @@
+/* The library page inside the floating panel (plan §7.11). Same tokens and components as the overlay (#26), with
+   Pek's own fonts (it is Pek's page, even inside the panel). */
+@import "../../lib/ui/tokens.css";
+@import "../../lib/ui/components.css";
+@import "../../lib/ui/fonts.css";
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+}
+
+.pek-lib {
+  box-sizing: border-box;
+  /* 100vh, not 100%: React's #root has no height, so a percentage left the panel's lower part empty. */
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px 0;
+  color: var(--text);
+  background: var(--panel-solid);
+  font: var(--fs-base)/1.4 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Zero specificity: Pek's buttons (components.css) keep their own font and colour. */
+:where(.pek-lib) :where(button, input) {
+  font: inherit;
+  color: inherit;
+}
+
+.pek-lib__search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--field);
+}
+
+.pek-lib__search svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  flex: none;
+}
+
+.pek-lib__search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+}
+
+.pek-lib__search input::placeholder {
+  color: var(--muted);
+}
+
+.pek-lib__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.pek-lib__tag {
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--chip);
+  font: 500 var(--fs-sm)/1.2 var(--mono);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.pek-lib__tag[aria-pressed="true"] {
+  color: var(--ref-text);
+  border-color: rgb(var(--ref-rgb) / 0.55);
+  background: rgb(var(--ref-rgb) / 0.12);
+}
+
+.pek-lib__draft {
+  margin: 10px 0 8px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.pek-lib__draft[data-open="true"] {
+  color: var(--ref-text);
+}
+
+.pek-lib__error {
+  margin: 8px 0;
+  color: var(--danger);
+  font-size: var(--fs-md);
+}
+
+.pek-lib__empty {
+  margin: 24px 4px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.pek-lib__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.pek-lib-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pek-lib-card__thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  padding: 6px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background:
+    conic-gradient(var(--chip) 25%, transparent 0 50%, var(--chip) 0 75%, transparent 0) 0 0 / 12px 12px,
+    var(--chip);
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.pek-lib-card__thumb:disabled {
+  cursor: default;
+}
+
+.pek-lib-card__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-xs);
+}
+
+.pek-lib-card__none {
+  font: 600 var(--fs-sm)/1.2 var(--mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.pek-lib-card__thumb:not(:disabled):hover {
+  border-color: rgb(var(--ref-rgb) / 0.55);
+}
+
+.pek-lib-card[data-attached="true"] .pek-lib-card__thumb {
+  border-color: var(--ref);
+  box-shadow: 0 0 0 1.5px rgb(var(--ref-rgb) / 0.55), 0 6px 18px -6px rgb(var(--ref-rgb) / 0.55);
+}
+
+.pek-lib-card__mark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  color: var(--on-ref);
+  background: var(--ref);
+  font: 700 var(--fs-lg)/1 var(--sans);
+  box-shadow: 0 1px 4px rgb(var(--shadow-rgb) / 0.3);
+  opacity: 0;
+  transform: scale(0.85);
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.pek-lib-card__mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+.pek-lib-card[data-attached="true"] .pek-lib-card__mark,
+.pek-lib-card__thumb:not(:disabled):hover .pek-lib-card__mark {
+  opacity: 1;
+  transform: none;
+}
+
+.pek-lib-card__meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font: 500 var(--fs-xs)/1.2 var(--mono);
+  color: var(--muted);
+}
+
+.pek-lib-card__host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pek-lib-card__expiry {
+  flex: none;
+}
+
+.pek-lib-card__expiry[data-soon="true"] {
+  color: var(--warn);
+}
+
+.pek-lib-card__note,
+.pek-lib-card__desc,
+.pek-lib-card__tags {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--fs-md);
+}
+
+.pek-lib-card__desc {
+  color: var(--muted);
+}
+
+.pek-lib-card__tags {
+  font: 500 var(--fs-xs)/1.3 var(--mono);
+  color: var(--ref-text);
+}
+
+.pek-lib-card__actions {
+  display: flex;
+  gap: 4px;
+}
+
+/* «Behold» on a card: pressed, it takes the references' hue. The buttons themselves are components.css's. */
+.pek-lib__keep[aria-pressed="true"] {
+  color: var(--ref-text);
+  border-color: rgb(var(--ref-rgb) / 0.5);
+  background: rgb(var(--ref-rgb) / 0.12);
+}
+
+.pek-lib__more {
+  display: block;
+  width: 100%;
+  margin: 12px 0 0;
+  padding: 8px;
+  border: 1px dashed rgb(var(--ref-rgb) / 0.45);
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--ref-text);
+  cursor: pointer;
+}
+
+.pek-lib__foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: auto -12px 0; /* auto: at the bottom also when the list is short (.pek-lib is a column) */
+  padding: 8px 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--panel-solid);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+/* ---- «Velg referanser»: the agent's question and your pick ---- */
+
+.pek-lib__ask,
+.pek-lib__banner {
+  display: block;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  border: 1px solid rgb(var(--ref-rgb) / 0.45);
+  border-radius: var(--radius-md);
+  background: rgb(var(--ref-rgb) / 0.1);
+  text-align: left;
+  font: 500 var(--fs-base)/1.35 var(--sans);
+}
+
+.pek-lib__banner {
+  cursor: pointer;
+}
+
+.pek-lib__banner:hover {
+  background: rgb(var(--ref-rgb) / 0.16);
+}
+
+.pek-lib__ask-label {
+  display: block;
+  margin-bottom: 3px;
+  font: 700 var(--fs-xs)/1 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ref-text);
+}
+
+.pek-lib__pick-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  margin: 12px -12px 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--panel-solid);
+}
+
+.pek-lib__notice {
+  margin: 0 0 10px;
+  color: var(--ok);
+  font-size: var(--fs-md);
+}
+
+/* ---- the agent's suggestions: an address and why ---- */
+
+.pek-lib__suggestions {
+  margin-top: 10px;
+}
+
+.pek-lib__suggestions-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ref-text);
+  font: 600 var(--fs-md)/1.2 var(--sans);
+  cursor: pointer;
+}
+
+.pek-lib__suggestions-toggle svg {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+  transition: transform var(--dur-fast);
+}
+
+.pek-lib__suggestions-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.pek-lib__suggestion-list {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pek-lib__suggestion {
+  padding: 8px 10px;
+  border: 1px dashed rgb(var(--ref-rgb) / 0.4);
+  border-radius: var(--radius-md);
+}
+
+.pek-lib__suggestion p {
+  margin: 3px 0 6px;
+  font-size: var(--fs-md);
+}
+
+/* ---- the References tab in the settings ---- */
+
+/* On the settings page the library sits on the page's ground, its sections as the page's cards (#26). */
+.pek-lib[data-mode="settings"] {
+  padding: 0 2px;
+  background: transparent;
+}
+
+.pek-lib[data-mode="settings"] .pek-lib__search {
+  background: var(--panel-solid);
+}
+
+.pek-lib[data-mode="settings"] .pek-lib__foot {
+  margin: 12px 0 0;
+  padding: 10px 2px;
+  background: var(--ground);
+}
+
+.pek-lib[data-mode="settings"] .pek-lib__grid {
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
+}
+
+.pek-lib__section {
+  margin-bottom: 16px;
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel-solid);
+  box-shadow: inset 0 1px 0 var(--hi);
+}
+
+.pek-lib__section h2,
+.pek-lib__heading {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font: 400 var(--fs-xs)/1.2 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.pek-lib__heading {
+  margin: 4px 0 10px;
+}
+
+.pek-lib__section p {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+
+.pek-lib__check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.pek-lib__check input {
+  margin-top: 3px;
+  accent-color: var(--ref);
+}
+
+.pek-lib__field {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: var(--fs-md);
+  color: var(--muted);
+}
+
+.pek-lib textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--panel-solid);
+  color: var(--text);
+  font: var(--fs-md)/1.45 var(--mono);
+  resize: vertical;
+}
+
+.pek-lib__taste-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.pek-lib code {
+  font: var(--fs-md) var(--mono);
+  color: var(--ref-text);
+}
+
+
+.pek-lib__locked {
+  margin: 24px;
+  font: 13px/1.4 system-ui, sans-serif;
+  color: #64748b; /* outside .pek-layer: no tokens here */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pek-lib-card__thumb,
+  .pek-lib-card__mark {
+    transition: none;
+  }
+}

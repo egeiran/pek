@@ -8,6 +8,7 @@ import {
   summarizePin,
   type PinCreate,
   type PinMessage,
+  type PinReference,
   type PinStatus,
   type PinUpdate,
 } from "@pek/shared";
@@ -16,6 +17,7 @@ import { join } from "node:path";
 import { writeFileAtomic } from "./fs-util.js";
 import { ensureExcluded } from "./git.js";
 import { isValidPinId, newPinId } from "./ids.js";
+import type { ReferenceCopy } from "./refs.js";
 import { findRepoRoot } from "./repo-root.js";
 
 /** A session that has not prompted for this long is forgotten (it is told about the queue again). */
@@ -41,7 +43,7 @@ export const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
 
 export class StoreError extends Error {
   constructor(
-    readonly code: "not_found" | "bad_screenshot" | "bad_repo" | "thread_full",
+    readonly code: "not_found" | "bad_screenshot" | "bad_repo" | "thread_full" | "too_many_references",
     message: string,
   ) {
     super(message);
@@ -114,7 +116,11 @@ export class PinStore {
     return pin;
   }
 
-  async create(repo: string, input: PinCreate): Promise<Pin> {
+  /**
+   * `copies`: the references from the bank, already copied by the server (plan §7.11). Their images
+   * go to shots/<id>.ref<n>.png, so the pin keeps them whatever the bank does later.
+   */
+  async create(repo: string, input: PinCreate, copies: readonly ReferenceCopy[] = []): Promise<Pin> {
     let png: Buffer | null = null;
     if (input.screenshotPngBase64) {
       png = Buffer.from(input.screenshotPngBase64, "base64");
@@ -138,6 +144,8 @@ export class PinStore {
         await mkdir(this.shotsDir(repo), { recursive: true });
         await writeFileAtomic(this.shotFile(repo, id), png);
       }
+      const references: PinReference[] = [];
+      for (const copy of copies.slice(0, LIMITS.references)) references.push(await this.storeReference(repo, id, references.length + 1, copy));
       const now = new Date().toISOString();
       const pin = Pin.parse({
         schemaVersion: PIN_SCHEMA_VERSION,
@@ -151,7 +159,7 @@ export class PinStore {
         target: input.target,
         page: input.page,
         lazy: { ...input.lazy, hasScreenshot: png !== null },
-        references: input.references,
+        references,
         thread: [],
         createdAt: now,
         updatedAt: now,
@@ -161,6 +169,42 @@ export class PinStore {
       this.log(`pin #${pin.number} (${pin.id}) i ${repo}: «${pin.comment}»`);
       return pin;
     });
+  }
+
+  /** «Legg ved utkastet»/the bank: one more reference on a pin that is already saved. */
+  async addReference(id: string, copy: ReferenceCopy): Promise<Pin> {
+    const repo = isValidPinId(id) ? await this.repoOf(id) : null;
+    if (!repo) throw new StoreError("not_found", `pin ${id} not found`);
+    return this.withLock(repo, async () => {
+      await this.assertPekDirSafe(repo);
+      const pin = await this.readPin(repo, id);
+      if (!pin) throw new StoreError("not_found", `pin ${id} not found`);
+      if (copy.reference.bankId && pin.references.some((ref) => ref.bankId === copy.reference.bankId)) return pin; // already on it
+      if (pin.references.length >= LIMITS.references) {
+        throw new StoreError("too_many_references", `#${pin.number} har allerede ${LIMITS.references} referanser`);
+      }
+      const reference = await this.storeReference(repo, id, pin.references.length + 1, copy);
+      const next = Pin.parse({ ...pin, references: [...pin.references, reference], updatedAt: new Date().toISOString() });
+      await this.writePin(next);
+      await this.writeQueue(repo);
+      return next;
+    });
+  }
+
+  /** The image of reference n (1-based) on a pin, or its filmstrip. Found by position, never by the file's own field. */
+  async referenceImage(id: string, n: number, filmstrip = false): Promise<Buffer | null> {
+    const pin = await this.get(id);
+    const reference = pin?.references[n - 1];
+    if (!pin || !reference || !Number.isInteger(n)) return null;
+    if (!(filmstrip ? reference.filmstripFile : reference.screenshotFile)) return null;
+    const path = join(this.shotsDir(pin.repo), `${pin.id}.ref${n}${filmstrip ? ".strip" : ""}.png`);
+    try {
+      if ((await lstat(path)).isSymbolicLink()) return null;
+      const png = await readFile(path);
+      return png.subarray(0, 8).equals(PNG_MAGIC) ? png : null;
+    } catch {
+      return null;
+    }
   }
 
   async update(id: string, update: PinUpdate): Promise<Pin> {
@@ -301,6 +345,21 @@ export class PinStore {
   }
 
   // ---- internals ----
+
+  /** Writes a reference's images next to the pin's own screenshot and returns the pin's copy. */
+  private async storeReference(repo: string, id: string, n: number, copy: ReferenceCopy): Promise<PinReference> {
+    const reference: PinReference = { ...copy.reference, tags: copy.reference.tags ?? [] };
+    if (copy.image || copy.filmstrip) await mkdir(this.shotsDir(repo), { recursive: true });
+    if (copy.image) {
+      await writeFileAtomic(join(this.shotsDir(repo), `${id}.ref${n}.png`), copy.image);
+      reference.screenshotFile = `shots/${id}.ref${n}.png`;
+    }
+    if (copy.filmstrip) {
+      await writeFileAtomic(join(this.shotsDir(repo), `${id}.ref${n}.strip.png`), copy.filmstrip);
+      reference.filmstripFile = `shots/${id}.ref${n}.strip.png`;
+    }
+    return reference;
+  }
 
   private async mutate(id: string, change: (pin: Pin) => Pin): Promise<Pin> {
     const repo = isValidPinId(id) ? await this.repoOf(id) : null;

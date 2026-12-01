@@ -8,21 +8,31 @@ import { describePage, describeTarget, lazyDetails, toRect } from "@/lib/capture
 import { dotPosition } from "@/lib/dot";
 import type { Rect } from "@/lib/crop";
 import { hoverLabel, toComponentChain } from "@/lib/component-chain";
-import { ERROR_TEXT, type PekErrorCode, type PinDraft } from "@/lib/messages";
+import { ERROR_TEXT, type PekErrorCode, type PinDraft, type ReferenceChip } from "@/lib/messages";
+import { isReferenceGesture, onHide, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { editableText, fallbackComment, fallbackReason, sameText } from "@/lib/text-edit";
 import { deliveryLabel, nextPermission, PERMISSION_LABEL, pickerOptions, sessionMeta, sessionPrompt, sessionTitle, type PickerOption } from "@/lib/picker";
 import { requestChainEntries } from "@/lib/probe-client";
 import { reanchor } from "@/lib/reanchor";
 import { selectorFor } from "@/lib/selector";
-import { send } from "@/lib/send";
-import { ACTIVE_STATUSES, askToast, fixedToast, newlyAsking, newlyFixed, removedStatus, shownOnPage, STATUS_LABEL } from "@/lib/status";
-import { DEFAULT_LOOK, LOOK_KEY, normalizeLook, surfaceFor, type Surface, type Theme } from "@/lib/look";
-import { CheckIcon, CloseIcon, Kbd, PageIcon, PagePlusIcon, PenIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "./icons";
+import { send, whileHidden } from "@/lib/send";
+import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
+import { plainText, Rich } from "@/lib/ui/rich";
+import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
+import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
+import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PageIcon, PagePlusIcon, PenIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon, UnlinkIcon } from "@/lib/ui/icons";
 
 const POLL_MS = 2000;
-const POPOVER_WIDTH = 320;
+/** How often a dev page asks whether an agent wants you to pick references. */
+const PICK_POLL_MS = 3000;
+const SESSION_POLL_MS = 5000; // what the session of an open, sent pin's card does (#25)
+const POPOVER_WIDTH = SIZES.popoverWidth;
 const POPOVER_HEIGHT = 150;
+/** One row of «som denne» thumbnails with their captions (refs.css). */
+const REFS_ROW_HEIGHT = 84;
+/** How many of the newest references the popover's strip offers; the rest are in the library. */
+const RECENT_REFS = 24;
 
 /** Mouse/pointer events that an ⌥-click must never deliver to the page. */
 const BLOCKED_POINTER_EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick"] as const;
@@ -53,6 +63,8 @@ interface Draft {
   notice?: string;
   /** ⌥ + drag or «hele siden» (plan §7.9): `el` is then the smallest element around the area. */
   area?: { offset: Rect; wholePage: boolean };
+  /** «Gjør som dette» (plan §7.11): references from the bank to put on the pin. */
+  references: ReferenceChip[];
 }
 
 interface Toast {
@@ -152,6 +164,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [capturing, setCapturing] = useState(false);
+  /** Whether anything is placed on the page (dots, a draft, a card, a hover, the picker): only then follow layout. */
+  const anchored = useRef(false);
   const [pins, setPins] = useState<Pin[]>([]);
   const [repoState, setRepoState] = useState<RepoState | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -159,7 +173,14 @@ export function Overlay({ host }: { host: HTMLElement }) {
   /** A dot's card and a draft with text can both be open: the one clicked last is on top. */
   const [front, setFront] = useState<"card" | "draft">("draft");
   /** Which list the rail has open: pins without an element, or pins for the whole page. */
-  const [list, setList] = useState<"loose" | "page" | null>(null);
+  const [list, setList] = useState<"loose" | "page" | "daemon" | null>(null);
+  /** Pek cannot reach its daemon (down, no token, wrong token, too old): a warning on the rail (#26). */
+  const [daemonProblem, setDaemonProblem] = useState<PekErrorCode | null>(null);
+  const noteDaemon = useCallback((result: { ok: true } | { ok: false; error: PekErrorCode }) => {
+    setDaemonProblem((current) => daemonProblemAfter(current, result));
+    // Back in contact: the panel about it closes too, or it would pop open by itself the next time.
+    if (result.ok) setList((open) => (open === "daemon" ? null : open));
+  }, []);
   /** ⌥ is down (or was a moment ago): the rail offers «pin for hele siden». */
   const [altHeld, setAltHeld] = useState(false);
   const altTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -192,10 +213,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const pendingEdits = useRef(new Map<string, { from: string; to: string }>());
   /** Who a pin was sent to from this tab, by pin id: the card says «i kø hos «Pek #3»» instead of an id. */
   const [sentTo, setSentTo] = useState<Record<string, string>>({});
-  /** The repo's running sessions by id → name, fetched when a card for a sent pin opens. */
-  const [sessionNames, setSessionNames] = useState<{ at: number; names: Record<string, string> } | null>(null);
-  const sessionNamesRef = useRef(sessionNames);
-  sessionNamesRef.current = sessionNames;
+  /** The sessions a sent pin's card talks about: their names (never ids) and what they do now (#25). */
+  const [sessionInfo, setSessionInfo] = useState<{ at: number; byId: Record<string, { title: string; status?: SessionInfo["status"] }> } | null>(null);
   /** Fixed pins are hidden until the user asks to see them (plan §7.5). */
   const [showFixed, setShowFixed] = useState(false);
   const pinsRef = useRef(pins);
@@ -239,7 +258,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const showToast = useCallback((text: string, action?: Toast["action"]) => {
     const next: Toast = { text, action };
     setToast(next);
-    setTimeout(() => setToast((current) => (current === next ? null : current)), action ? 10_000 : 2500);
+    setTimeout(() => setToast((current) => (current === next ? null : current)), action ? TOAST_MS.action : TOAST_MS.plain);
   }, []);
 
   // ---- repo + pins ----
@@ -252,18 +271,20 @@ export function Overlay({ host }: { host: HTMLElement }) {
     const current = repoRef.current;
     if (current?.repo || (!force && current && Date.now() - current.checkedAt < 2000)) return current;
     const result = await send("resolve", { origin: location.origin });
+    noteDaemon(result);
     const next: RepoState = result.ok
       ? { repo: result.data.repo, error: result.data.repo ? undefined : "no_repo", checkedAt: Date.now() }
       : { repo: null, error: result.error, checkedAt: Date.now() };
     repoRef.current = next;
     setRepoState(next);
     return next;
-  }, []);
+  }, [noteDaemon]);
 
   const refreshPins = useCallback(async () => {
     const repo = repoRef.current?.repo;
     if (!repo) return;
     const result = await send("listPins", { repo });
+    noteDaemon(result);
     if (!result.ok) return;
     // The agent just finished one on this page: say so, since its dot is hidden from now on.
     const here = (pin: Pin) => pathOf(pin.page.url) === location.pathname;
@@ -283,7 +304,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         },
       });
     } else if (fixed.length && !showFixedRef.current) showToast(fixedToast(fixed), { label: "Vis", run: () => setShowFixed(true) });
-  }, [showToast]);
+  }, [showToast, noteDaemon]);
 
   /** Send the answer typed under the agent's question. */
   const sendReply = useCallback(
@@ -332,6 +353,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
   }, [resolveRepo, refreshPins]);
 
   const samePath = pins.filter((pin) => pathOf(pin.page.url) === path);
+  anchored.current = samePath.length > 0 || draft !== null || openPin !== null || hover !== null || picker !== null;
   const pagePins = samePath.filter((pin) => shownOnPage(pin.status, showFixed));
   const fixedHere = samePath.filter((pin) => pin.status === "fixed").length;
   const hasActive = pagePins.some((pin) => ACTIVE_STATUSES.includes(pin.status));
@@ -344,6 +366,30 @@ export function Overlay({ host }: { host: HTMLElement }) {
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [hasActive, refreshPins]);
+
+  // «Velg referanser» (plan §7.11): when an agent in this repo asks you to pick, say so with a toast
+  // whose «Velg» opens the library on the pick. Checked every 3 s while the tab is visible.
+  const repoKnown = repoState?.repo ?? null;
+  const seenPicks = useRef(new Set<string>());
+  useEffect(() => {
+    if (!repoKnown) return;
+    const check = async () => {
+      if (document.visibilityState !== "visible") return;
+      const result = await send("openPicks", { repo: repoKnown });
+      // A daemon from before picks (M3) has no /picks: that is «no picks», not a problem with the daemon (pins
+      // and the rest work there), or the warning would blink between this poll and the pin poll.
+      if (result.ok || result.error !== "old_daemon") noteDaemon(result);
+      if (!result.ok) return;
+      for (const pick of result.data) {
+        if (seenPicks.current.has(pick.id)) continue;
+        seenPicks.current.add(pick.id);
+        showToast(`Agenten vil at du velger: «${pick.question}»`, { label: "Velg", run: () => requestPanel({ pick: pick.id }) });
+      }
+    };
+    void check();
+    const timer = setInterval(() => void check(), PICK_POLL_MS);
+    return () => clearInterval(timer);
+  }, [repoKnown, showToast, noteDaemon]);
 
   useEffect(() => {
     const onFocus = () => void refreshPins();
@@ -370,17 +416,36 @@ export function Overlay({ host }: { host: HTMLElement }) {
       timer = setTimeout(() => setDomVersion((v) => v + 1), 300);
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "id", "data-testid"] });
+    // A theme switch on <html> (class="dark", data-theme, data-mode) changes what «Følger siden» sees. Its style
+    // only when the colour scheme or background changes: pages write scroll state and scroll locks there often.
+    const rootLook = () => {
+      const style = getComputedStyle(document.documentElement);
+      return `${style.colorScheme}|${style.backgroundColor}`;
+    };
+    let lastRootLook = rootLook();
+    const rootObserver = new MutationObserver((records) => {
+      const now = rootLook();
+      const styleOnly = records.every((record) => record.attributeName === "style");
+      if (styleOnly && now === lastRootLook) return;
+      lastRootLook = now;
+      clearTimeout(timer);
+      timer = setTimeout(() => setDomVersion((v) => v + 1), 300);
+    });
+    rootObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "data-theme", "data-mode"] });
     return () => {
       observer.disconnect();
+      rootObserver.disconnect();
       clearTimeout(timer);
     };
   }, [host]);
 
-  // Keep dots and popover glued to their elements while scrolling/resizing.
+  // Keep dots and popover glued to their elements while scrolling/resizing. Only while something is anchored
+  // to the page: on a page without pins, a draft, a card or a hover, there is nothing to move (it used to
+  // re-render the whole overlay every second anyway).
   useEffect(() => {
     let scheduled = false;
     const schedule = () => {
-      if (scheduled) return;
+      if (scheduled || !anchored.current) return;
       scheduled = true;
       requestAnimationFrame(() => {
         scheduled = false;
@@ -463,6 +528,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         saving: false,
         error: state.repo ? undefined : state.error,
         editable: editableText(el),
+        references: [],
         mode: editWanted.current === el && editableText(el) !== null ? "edit" : "comment",
         ...(editWanted.current === el && editableText(el) !== null ? { text: editableText(el) ?? "" } : {}),
       });
@@ -498,6 +564,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         saving: false,
         error: state.repo ? undefined : state.error,
         editable: null,
+        references: [],
         mode: "comment",
         area: { offset: offsetIn(container.getBoundingClientRect(), area), wholePage },
       });
@@ -634,6 +701,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
     [showToast],
   );
 
+  const hidePek = useCallback((hidden: boolean) => {
+    setCapturing(hidden);
+    requestHide(hidden);
+  }, []);
+
   const save = useCallback(
     async (thenPick: boolean) => {
       const current = draftRef.current;
@@ -644,28 +716,29 @@ export function Overlay({ host }: { host: HTMLElement }) {
         return;
       }
       setDraft({ ...current, saving: true, error: undefined });
-      // Hide the overlay so the screenshot shows the page as the user sees it.
-      setCapturing(true);
-      await nextFrames(2);
-      const el = current.el.isConnected ? current.el : null;
-      const rect = liveRect(current);
-      const ignore = (node: Element) => node === host || host.contains(node);
-      const pinDraft: PinDraft = {
-        comment: current.text.trim(),
-        sendNow: false, // set by the daemon when the pin is actually sent somewhere
-        target: current.area
-          ? describeArea(document, current.el, current.chain, rect, { wholePage: current.area.wholePage, ignore, scroll: { x: scrollX, y: scrollY } })
-          : describeTarget(current.el, current.selector, current.chain, rect),
-        page: describePage(),
-        references: [],
-        ...(el && !current.area ? { lazy: lazyDetails(el) } : {}),
-      };
-      const result = await send("createPin", {
-        draft: pinDraft,
-        // A whole-page shot is scaled down: the agent needs the layout, not every pixel.
-        crop: { rect: toRect(rect), viewport: { width: innerWidth, height: innerHeight }, ...(current.area?.wholePage ? { maxWidth: 1600 } : {}) },
+      // Hide the overlay (and the library panel) so the screenshot shows the page as the user sees it.
+      let rect = liveRect(current);
+      const result = await whileHidden(hidePek, async () => {
+        await nextFrames(2);
+        const el = current.el.isConnected ? current.el : null;
+        rect = liveRect(current);
+        const ignore = (node: Element) => node === host || host.contains(node);
+        const pinDraft: PinDraft = {
+          comment: current.text.trim(),
+          sendNow: false, // set by the daemon when the pin is actually sent somewhere
+          target: current.area
+            ? describeArea(document, current.el, current.chain, rect, { wholePage: current.area.wholePage, ignore, scroll: { x: scrollX, y: scrollY } })
+            : describeTarget(current.el, current.selector, current.chain, rect),
+          page: describePage(),
+          references: current.references.map((ref) => ({ bankId: ref.id })),
+          ...(el && !current.area ? { lazy: lazyDetails(el) } : {}),
+        };
+        return send("createPin", {
+          draft: pinDraft,
+          // A whole-page shot is scaled down: the agent needs the layout, not every pixel.
+          crop: { rect: toRect(rect), viewport: { width: innerWidth, height: innerHeight }, ...(current.area?.wholePage ? { maxWidth: 1600 } : {}) },
+        });
       });
-      setCapturing(false);
       if (result.ok) {
         setPins((list) => [...list.filter((pin) => pin.id !== result.data.id), result.data]);
         setDraft(null);
@@ -677,7 +750,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         setDraft({ ...latest, saving: false, error: result.error, errorDetail: result.message });
       }
     },
-    [resolveRepo, showToast, openPicker, host],
+    [resolveRepo, showToast, openPicker, host, hidePek],
   );
 
   /** Keys while the picker has focus: ↑↓ choose, Tab permission mode, Enter send, Esc close. */
@@ -710,6 +783,87 @@ export function Overlay({ host }: { host: HTMLElement }) {
     },
     [closePicker, sendFromPicker],
   );
+
+  // A reference's screenshot on this page (RefCapture, another host): the dots and the rail stay out of it.
+  useEffect(() => onHide(setCapturing), []);
+
+  // ---- «gjør som dette» (plan §7.11): references on the draft ----
+
+  const draftOpen = draft !== null && draft.mode === "comment";
+  const [recentRefs, setRecentRefs] = useState<ReferenceChip[]>([]);
+  useEffect(() => {
+    // Tell background a draft is open here: a ⇧⌥-capture on another site can then attach to it.
+    void send("setDraftTarget", { open: draftOpen });
+    if (!draftOpen) return;
+    let live = true;
+    void send("recentReferences", { limit: RECENT_REFS }).then((result) => {
+      if (live) setRecentRefs(result.ok ? result.data : []);
+    });
+    return () => {
+      live = false;
+    };
+  }, [draftOpen]);
+  useEffect(() => () => void send("setDraftTarget", { open: false }), []);
+
+  const toggleReference = useCallback((chip: ReferenceChip) => {
+    setDraft((current) => {
+      if (!current) return current;
+      const attached = current.references.some((ref) => ref.id === chip.id);
+      if (attached) return { ...current, references: current.references.filter((ref) => ref.id !== chip.id) };
+      if (current.references.length >= LIMITS.references) return current;
+      return { ...current, references: [...current.references, chip] };
+    });
+  }, []);
+
+  // From background: a capture elsewhere was attached to this draft («Legg ved utkastet»).
+  useEffect(() => {
+    const onMessage = (message: unknown, _sender: unknown, sendResponse: (answer: boolean | string[] | null) => void) => {
+      const data = message as { type?: string; chip?: ReferenceChip } | null;
+      if (data?.type === "pek:has-draft") {
+        sendResponse(draftRef.current?.mode === "comment");
+        return;
+      }
+      // The library panel: which references the draft has, and add or remove one.
+      if (data?.type === "pek:draft-refs") {
+        const current = draftRef.current;
+        sendResponse(current?.mode === "comment" ? current.references.map((ref) => ref.id) : null);
+        return;
+      }
+      if (data?.type === "pek:toggle-reference" && data.chip) {
+        const current = draftRef.current;
+        if (!current || current.mode !== "comment") {
+          sendResponse(null);
+          return;
+        }
+        const chip = data.chip;
+        const attached = current.references.some((ref) => ref.id === chip.id);
+        const references = attached
+          ? current.references.filter((ref) => ref.id !== chip.id)
+          : current.references.length >= LIMITS.references
+            ? current.references
+            : [...current.references, chip];
+        draftRef.current = { ...current, references };
+        setDraft((latest) => (latest ? { ...latest, references } : latest));
+        if (!attached) setRecentRefs((list) => [chip, ...list.filter((ref) => ref.id !== chip.id)].slice(0, RECENT_REFS));
+        sendResponse(references.map((ref) => ref.id));
+        return;
+      }
+      if (data?.type !== "pek:attach-reference" || !data.chip) return;
+      const chip = data.chip;
+      if (!draftRef.current || draftRef.current.mode !== "comment") {
+        sendResponse(false);
+        return;
+      }
+      setDraft((current) => {
+        if (!current || current.references.some((ref) => ref.id === chip.id) || current.references.length >= LIMITS.references) return current;
+        return { ...current, references: [...current.references, chip] };
+      });
+      setRecentRefs((list) => [chip, ...list.filter((ref) => ref.id !== chip.id)].slice(0, RECENT_REFS));
+      sendResponse(true);
+    };
+    browser.runtime.onMessage.addListener(onMessage);
+    return () => browser.runtime.onMessage.removeListener(onMessage);
+  }, []);
 
   // ---- window listeners (capture phase, so we run before the page's own handlers) ----
 
@@ -750,6 +904,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
         }
         return;
       }
+      // ⇧⌥ is «save as reference» (RefCapture, its own host): not ours, and neither is anything while it is armed or open.
+      if (isReferenceGesture(event) || refMode.armed || refMode.drafting) return;
       if (event.type === "pointerdown") {
         if (gesture.current) endGesture(); // a leftover from a gesture without a click
         pagePress.current = !event.altKey && !isOurs(event);
@@ -799,6 +955,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
     const onMove = (event: MouseEvent) => {
       pointer.current = { x: event.clientX, y: event.clientY };
       if (gesture.current?.moved) return;
+      if (isReferenceGesture(event) || refMode.armed || refMode.drafting) {
+        if (hoverRef.current) setHover(null);
+        return;
+      }
       if (!event.altKey || draftRef.current) {
         if (hoverRef.current && !event.altKey) setHover(null);
         return;
@@ -836,6 +996,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
         }
         return;
       }
+      if (isReferenceGesture(event) || refMode.armed || refMode.drafting) {
+        if (hoverRef.current) setHover(null);
+        return;
+      }
       if (event.key === "Alt") {
         clearTimeout(altTimer.current);
         if (event.isTrusted) setAltHeld(true);
@@ -850,6 +1014,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
     const onKeyUp = (event: KeyboardEvent) => {
       if (isOurs(event)) {
         event.stopImmediatePropagation();
+        return;
+      }
+      // ⇧ let go while ⌥ is still held: from «referanse» back to «pin», without waiting for the mouse to move.
+      if (event.key === "Shift" && event.altKey && event.isTrusted && !refMode.armed && !refMode.drafting && !draftRef.current) {
+        hoverElement(elementAtPointer());
         return;
       }
       if (event.key === "Alt") {
@@ -902,16 +1071,30 @@ export function Overlay({ host }: { host: HTMLElement }) {
     if (draft.mode === "edit") textareaRef.current?.select(); // type to replace, arrows to adjust
   }, [draft?.el, draft?.saving, draft?.mode]);
 
-  // A sent pin's card names the session (not its id): look the names up when such a card opens.
+  // A sent pin's card names the session (not its id) and says what it does now: «levert til «Pek #3» · jobber»
+  // (#25). Looked up when such a card opens or its pin is sent, and every 5 s while it stays open in a visible tab
+  // and the pin is still active (a fixed pin needs only the name). Only then: /sessions runs `claude agents`, so
+  // every tab polling it all the time would cost.
+  const openPinNow = openPin ? pins.find((p) => p.id === openPin) : undefined;
+  const openDeliverTo = openPinNow?.deliverTo;
+  const openActive = !!openPinNow && ACTIVE_STATUSES.includes(openPinNow.status);
   useEffect(() => {
     const pin = openPin ? pinsRef.current.find((p) => p.id === openPin) : undefined;
     if (!pin?.deliverTo) return;
-    const cached = sessionNamesRef.current;
-    if (cached && Date.now() - cached.at < 10_000) return;
-    void send("listSessions", { repo: pin.repo }).then((result) => {
-      if (result.ok) setSessionNames({ at: Date.now(), names: Object.fromEntries(result.data.map((s) => [s.sessionId, sessionTitle(s)])) });
-    });
-  }, [openPin]);
+    let alive = true;
+    const look = () => {
+      if (document.visibilityState !== "visible") return;
+      void send("listSessions", { repo: pin.repo }).then((result) => {
+        if (alive && result.ok) setSessionInfo({ at: Date.now(), byId: Object.fromEntries(result.data.map((s) => [s.sessionId, { title: sessionTitle(s), status: s.status }])) });
+      });
+    };
+    look();
+    const timer = openActive ? setInterval(look, SESSION_POLL_MS) : undefined;
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [openPin, openDeliverTo, openActive]);
 
   // Rendered: the fields show what was taken, so nothing is pending any more.
   useLayoutEffect(() => {
@@ -961,34 +1144,34 @@ export function Overlay({ host }: { host: HTMLElement }) {
     else loose.push(pin);
   }
 
-  // «auto» look: light or dark glass after what is behind each piece (cached per DOM version).
+  // «auto» look: paper or ink after what is behind each piece (cached per DOM version).
   if (surfaceCache.current.version !== domVersion) surfaceCache.current = { version: domVersion, map: new WeakMap() };
-  const surfaceOf = (el: Element | null | undefined): Surface => {
-    if (theme !== "auto" || !el) return "dark";
+  // The page under an element, whatever the look: the sight's wash is stronger on light pages, where lime is faint.
+  const groundOf = (el: Element): Surface => {
     const cached = surfaceCache.current.map.get(el);
     if (cached) return cached;
-    const backgrounds: string[] = [];
-    for (let node: Element | null = el; node && backgrounds.length < 40; node = node.parentElement) {
-      backgrounds.push(getComputedStyle(node).backgroundColor);
-    }
-    const scheme = getComputedStyle(document.documentElement).colorScheme;
-    const prefersDark = scheme.includes("dark") && (scheme.trim() === "dark" || matchMedia("(prefers-color-scheme: dark)").matches);
-    const surface = surfaceFor(backgrounds, prefersDark);
-    surfaceCache.current.map.set(el, surface);
-    return surface;
+    const ground = surfaceFor(backgroundsOf(el), pagePrefersDark());
+    surfaceCache.current.map.set(el, ground);
+    return ground;
   };
+  const surfaceOf = (el: Element | null | undefined): Surface => (theme === "auto" && el ? groundOf(el) : "dark");
   const surfaceAt = (x: number, y: number): Surface =>
     theme === "auto" ? surfaceOf(document.elementsFromPoint(x, y).find((el) => el !== host && !host.contains(el)) ?? document.body) : "dark";
 
   const hoverRect = hover?.el.isConnected ? hover.el.getBoundingClientRect() : null;
   const draftRect = draft ? liveRect(draft) : null;
 
+  // «Som denne» (plan §7.11): what is attached first, then the latest from the bank; a full row of 4 at least.
+  const refChips = draft ? [...draft.references, ...recentRefs.filter((chip) => !draft.references.some((ref) => ref.id === chip.id))] : [];
+  const showRefs = !!draft && draft.mode === "comment" && !draft.saving && refChips.length > 0;
+  const popoverHeight = POPOVER_HEIGHT + (showRefs ? REFS_ROW_HEIGHT + 26 : 0);
+
   let popoverStyle: CSSProperties | undefined;
   if (draftRect && draft?.area?.wholePage) {
     popoverStyle = { top: 16, left: Math.max(8, (innerWidth - POPOVER_WIDTH) / 2), width: POPOVER_WIDTH };
   } else if (draftRect) {
-    const below = draftRect.bottom + 8 + POPOVER_HEIGHT < innerHeight;
-    const top = below ? draftRect.bottom + 8 : Math.max(8, draftRect.top - 8 - POPOVER_HEIGHT);
+    const below = draftRect.bottom + 8 + popoverHeight < innerHeight;
+    const top = below ? draftRect.bottom + 8 : Math.max(8, draftRect.top - 8 - popoverHeight);
     const left = Math.min(Math.max(8, draftRect.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
     popoverStyle = { top, left, width: POPOVER_WIDTH };
   }
@@ -1058,7 +1241,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
       )}
     </>
   );
-  const railShown = altHeld || loose.length > 0 || fixedHere > 0 || wholePagePins.length > 0;
+  // A daemon problem shows with ⌥, or when the page has dots (they may be stale): not on pages where you don't use Pek.
+  // The rail stays while the daemon panel beside it is open (closed with its ×, or when contact is back).
+  const railShown =
+    altHeld || loose.length > 0 || fixedHere > 0 || wholePagePins.length > 0 || (daemonProblem !== null && (pagePins.length > 0 || list === "daemon"));
   const railSurface = railShown ? surfaceAt(innerWidth - 28, innerHeight / 2) : "dark";
 
   return (
@@ -1066,7 +1252,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
       {hoverRect && hover && (
         <>
           {/* Keyed by element: a new element restarts the shimmer's delay. */}
-          <div key={hover.selector} className="pek-outline" style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
+          <div key={hover.selector} className="pek-outline" data-ground={groundOf(hover.el)} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
           <div className="pek-label" data-surface={surfaceOf(hover.el)} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
             {hover.label}
           </div>
@@ -1079,7 +1265,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
         ) : draft?.area ? (
           <div className="pek-area pek-area--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
         ) : (
-          <div className="pek-outline pek-outline--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
+          <div className="pek-outline pek-outline--active" data-ground={draft ? groundOf(draft.el) : undefined} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
         ))}
 
       {marquee && (
@@ -1100,9 +1286,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
           type="button"
           className="pek-dot"
           data-status={pin.status}
+          data-delivered={pickedUp(pin) || undefined}
           data-pin-id={pin.id}
           data-surface={surfaceOf(el)}
-          title={`#${pin.number} ${pin.comment} – ${STATUS_LABEL[pin.status]}`}
+          title={`#${pin.number} ${pin.comment} – ${pinStateLabel(pin)}`}
           style={dotPosition(rect, { width: document.documentElement.clientWidth || innerWidth, height: innerHeight })}
           tabIndex={-1}
           onClick={(event) => {
@@ -1122,15 +1309,15 @@ export function Overlay({ host }: { host: HTMLElement }) {
         <div
           className="pek-card pek-enter"
           data-surface={surfaceOf(openPlaced?.el)}
-          style={{ top: openPinRect.top + 16, left: Math.min(openPinRect.right - 10, innerWidth - 292), zIndex: front === "card" ? 2 : 1 }}
+          style={{ top: openPinRect.top + 16, left: Math.min(openPinRect.right - 10, innerWidth - SIZES.cardWidth - 12), zIndex: front === "card" ? 2 : 1 }}
           onPointerDown={() => setFront("card")}
         >
           <div className="pek-card__head">
             <span className="pek-card__num">#{openPinData.number}</span>
-            <span className="pek-state" data-status={openPinData.status}>
-              {STATUS_LABEL[openPinData.status]}
+            <span className="pek-state" data-status={openPinData.status} data-delivered={pickedUp(openPinData) || undefined}>
+              {pinStateLabel(openPinData)}
             </span>
-            <button type="button" className="pek-close" aria-label="Lukk" tabIndex={-1} onClick={() => setOpenPin(null)}>
+            <button type="button" className="pek-close pek-button pek-button--ghost pek-button--sm pek-button--icon" aria-label="Lukk" tabIndex={-1} onClick={() => setOpenPin(null)}>
               <CloseIcon />
             </button>
           </div>
@@ -1142,6 +1329,19 @@ export function Overlay({ host }: { host: HTMLElement }) {
             </p>
           )}
           {thread(openPinData)}
+          {openPinData.deliverTo && (
+            <p className="pek-card__meta">
+              <TerminalIcon />
+              <span>
+                {deliveryLabel(
+                  openPinData.delivered,
+                  sentTo[openPinData.id] ?? sessionInfo?.byId[openPinData.deliverTo]?.title,
+                  !!sessionInfo,
+                  sessionInfo?.byId[openPinData.deliverTo]?.status,
+                )}
+              </span>
+            </p>
+          )}
           <div className="pek-card__actions">
             {ACTIVE_STATUSES.includes(openPinData.status) && (
               <button
@@ -1171,11 +1371,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
             >
               <TrashIcon />
             </button>
-            {openPinData.deliverTo && (
-              <span className="pek-card__meta">
-                {deliveryLabel(openPinData.delivered, sentTo[openPinData.id] ?? sessionNames?.names[openPinData.deliverTo], !!sessionNames)}
-              </span>
-            )}
+
           </div>
         </div>
       )}
@@ -1189,6 +1385,24 @@ export function Overlay({ host }: { host: HTMLElement }) {
           onPointerEnter={() => (railHovered.current = true)}
           onPointerLeave={() => (railHovered.current = false)}
         >
+          {daemonProblem && (
+            <button
+              type="button"
+              className="pek-rail__btn"
+              data-kind="daemon"
+              data-testid="daemon-status"
+              data-problem={daemonProblem}
+              aria-expanded={list === "daemon"}
+              aria-label={plainText(ERROR_TEXT[daemonProblem])}
+              title={plainText(ERROR_TEXT[daemonProblem])}
+              tabIndex={-1}
+              onClick={(event) => {
+                if (realPointerClick(event)) setList((v) => (v === "daemon" ? null : "daemon"));
+              }}
+            >
+              <OfflineIcon />
+            </button>
+          )}
           <button
             type="button"
             className="pek-rail__btn"
@@ -1259,6 +1473,62 @@ export function Overlay({ host }: { host: HTMLElement }) {
           )}
         </div>
       )}
+      {list === "daemon" && daemonProblem && (
+        <div className="pek-loose__list pek-daemon" data-surface={railSurface} role="status" data-testid="daemon-panel">
+          <p className="pek-daemon__title">
+            <OfflineIcon />
+            {daemonProblem === "daemon_down" ? "Ingen kontakt med Pek" : daemonProblem === "old_daemon" ? "Daemonen er utdatert" : "Pek trenger tokenet"}
+            <button
+              type="button"
+              className="pek-close pek-button pek-button--ghost pek-button--sm pek-button--icon"
+              aria-label="Lukk"
+              tabIndex={-1}
+              onClick={(event) => {
+                if (realPointerClick(event)) setList(null);
+              }}
+            >
+              <CloseIcon />
+            </button>
+          </p>
+          <p className="pek-daemon__text">
+            <Rich text={ERROR_TEXT[daemonProblem]} />
+          </p>
+          <div className="pek-daemon__actions">
+            {daemonProblem === "no_token" || daemonProblem === "bad_token" ? (
+              <button
+                type="button"
+                className="pek-button pek-button--primary pek-button--sm"
+                tabIndex={-1}
+                onClick={(event) => {
+                  if (realPointerClick(event)) void send("openOptions", {});
+                }}
+              >
+                Åpne innstillinger
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="pek-button pek-button--sm"
+                tabIndex={-1}
+                onClick={(event) => {
+                  if (!realPointerClick(event)) return;
+                  void send("health", {}).then((result) => {
+                    noteDaemon(result);
+                    if (result.ok) {
+                      setList(null);
+                      void resolveRepo(true).then((state) => {
+                        if (state.repo) void refreshPins();
+                      });
+                    }
+                  });
+                }}
+              >
+                Prøv igjen
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {listed.length > 0 && (
         <ul className="pek-loose__list" data-surface={railSurface} data-list={list ?? undefined}>
           {listed.map((pin) => (
@@ -1275,8 +1545,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
               )}
               {thread(pin)}
               <div className="pek-card__actions">
-                <span className="pek-state" data-status={pin.status}>
-                  {STATUS_LABEL[pin.status]}
+                <span className="pek-state" data-status={pin.status} data-delivered={pickedUp(pin) || undefined}>
+                  {pinStateLabel(pin)}
                 </span>
                 <span style={{ marginLeft: "auto" }} />
                 {ACTIVE_STATUSES.includes(pin.status) && (
@@ -1364,7 +1634,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
             {draft.editable !== null && !draft.notice && !draft.text.trim() && !draft.saving && (
               <button
                 type="button"
-                className="pek-button pek-popover__edit"
+                className="pek-button pek-button--sm pek-popover__edit"
                 title="Rediger teksten direkte (⌥ + dobbeltklikk)"
                 tabIndex={-1}
                 onClick={(event) => {
@@ -1392,12 +1662,68 @@ export function Overlay({ host }: { host: HTMLElement }) {
               if (text !== null) setDraft((current) => (current ? { ...current, text } : current));
             }}
           />
+          {showRefs && (
+            <div className="pek-refs" aria-label="Referanser">
+              <div className="pek-refs__head">
+                <span className="pek-refs__title">Som denne</span>
+                <span className="pek-refs__hint">{draft.references.length ? `${draft.references.length} lagt ved` : "klikk for å legge ved"}</span>
+              </div>
+              <div className="pek-refs__strip" data-testid="refs-strip">
+                {refChips.map((chip) => {
+                  const attached = draft.references.some((ref) => ref.id === chip.id);
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      className="pek-ref-chip"
+                      data-attached={attached}
+                      tabIndex={-1}
+                      title={`${chip.host}${chip.note ? ` – ${chip.note}` : ""}${attached ? " (klikk for å ta bort)" : " (klikk for å legge ved)"}`}
+                      aria-pressed={attached}
+                      onClick={(event) => {
+                        if (realPointerClick(event)) toggleReference(chip);
+                      }}
+                    >
+                      <span className="pek-ref-chip__frame">
+                        {chip.thumb ? <img src={chip.thumb} alt="" /> : <span className="pek-ref-chip__none">{chip.host.slice(0, 12)}</span>}
+                        <span className="pek-ref-chip__mark" aria-hidden="true">{attached ? <CheckIcon /> : "+"}</span>
+                      </span>
+                      <span className="pek-ref-chip__host">{chip.host}</span>
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  className="pek-ref-chip pek-ref-chip--all"
+                  data-testid="refs-all"
+                  tabIndex={-1}
+                  title="Åpne biblioteket: søk, tagger og alt du har lagret"
+                  onClick={(event) => {
+                    if (realPointerClick(event)) requestPanel(true);
+                  }}
+                >
+                  <span className="pek-ref-chip__frame">
+                    <LibraryIcon />
+                  </span>
+                  <span className="pek-ref-chip__host">alle</span>
+                </button>
+              </div>
+            </div>
+          )}
           {draft.error && (
             <div className="pek-popover__error">
-              {ERROR_TEXT[draft.error]}
+              <Rich text={ERROR_TEXT[draft.error]} />
               {draft.error === "no_repo" && <> ({location.origin})</>}
               {(draft.error === "no_token" || draft.error === "bad_token") && (
-                <button type="button" className="pek-link" onClick={() => void send("openOptions", {})}>
+                <button
+                  type="button"
+                  className="pek-link"
+                  tabIndex={-1}
+                  onClick={(event) => {
+                    // Only a real click (plan §7.6): a page script must not be able to open the settings through us.
+                    if (realPointerClick(event)) void send("openOptions", {});
+                  }}
+                >
                   Åpne innstillinger
                 </button>
               )}
@@ -1490,11 +1816,13 @@ export function Overlay({ host }: { host: HTMLElement }) {
 
       {toast && (
         <div className="pek-toast" data-surface={surfaceAt(innerWidth / 2, innerHeight - 44)} role="status">
-          <span className="pek-toast__text">{toast.text}</span>
+          <span className="pek-toast__text">
+            <Rich text={toast.text} />
+          </span>
           {toast.action && (
             <button
               type="button"
-              className="pek-toast__action"
+              className="pek-toast__action pek-button pek-button--soft pek-button--sm pek-button--round"
               tabIndex={-1}
               onClick={(event) => {
                 if (!realPointerClick(event)) return;

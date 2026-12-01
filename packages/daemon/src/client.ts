@@ -1,7 +1,7 @@
 // HTTP client for the daemon, used by `pek mcp` and `pek hook`. No zod here: the hook
 // imports this on every prompt and must stay light. Responses come from our own daemon,
 // which validates everything it stores.
-import type { Pin, PinMessage, PinStatus, PinUpdate, SessionInfo } from "@pek/shared";
+import type { BankReference, BankReferenceUpdate, Pick, PickCreate, Pin, PinMessage, PinStatus, PinUpdate, ReferenceSuggestion, SessionInfo } from "@pek/shared";
 import { daemonUrl, readToken } from "./config.js";
 
 export class DaemonError extends Error {
@@ -9,6 +9,8 @@ export class DaemonError extends Error {
     readonly kind: "down" | "no_token" | "http",
     message: string,
     readonly status?: number,
+    /** The daemon's own code (`not_found`, `no_route`, `no_image` …), when it sent one. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -55,13 +57,15 @@ export class DaemonClient {
     }
     if (!response.ok) {
       let detail = "";
+      let code: string | undefined;
       try {
         const json = (await response.json()) as { error?: string; message?: string };
         detail = json.message ?? json.error ?? "";
+        code = json.error;
       } catch {
         // not JSON
       }
-      throw new DaemonError("http", `${method} ${path} → ${response.status} ${detail}`.trim(), response.status);
+      throw new DaemonError("http", `${method} ${path} → ${response.status} ${detail}`.trim(), response.status, code);
     }
     return response;
   }
@@ -104,8 +108,54 @@ export class DaemonClient {
     return this.json("POST", `/pins/${encodeURIComponent(id)}/replies`);
   }
 
-  async screenshot(id: string): Promise<Buffer> {
-    const response = await this.request("GET", `/pins/${encodeURIComponent(id)}/screenshot`);
+  /** The pin's own screenshot, or with `reference` (1-based) that reference's image or filmstrip. */
+  async screenshot(id: string, reference?: { n: number; filmstrip?: boolean }): Promise<Buffer> {
+    const query = reference ? `?${new URLSearchParams({ reference: String(reference.n), ...(reference.filmstrip ? { filmstrip: "1" } : {}) })}` : "";
+    const response = await this.request("GET", `/pins/${encodeURIComponent(id)}/screenshot${query}`);
+    return Buffer.from(await response.arrayBuffer());
+  }
+
+  // ---- the reference bank (plan §7.11) ----
+
+  /** `repos`: rank references used in these first (a session's repo and its worktree family). */
+  listRefs(filter: { q?: string; tag?: string; state?: "saved" | "suggested"; repos?: readonly string[]; limit?: number } = {}): Promise<BankReference[]> {
+    const query = new URLSearchParams();
+    const { repos, ...rest } = filter;
+    for (const [key, value] of Object.entries(rest)) if (value !== undefined && value !== "") query.set(key, String(value));
+    for (const repo of repos ?? []) query.append("repo", repo);
+    return this.json("GET", `/refs?${query}`);
+  }
+
+  getRef(id: string): Promise<BankReference> {
+    return this.json("GET", `/refs/${encodeURIComponent(id)}`);
+  }
+
+  updateRef(id: string, update: BankReferenceUpdate): Promise<BankReference> {
+    return this.json("PATCH", `/refs/${encodeURIComponent(id)}`, update);
+  }
+
+  suggestRef(suggestion: ReferenceSuggestion): Promise<BankReference> {
+    return this.json("POST", "/refs/suggestions", suggestion);
+  }
+
+  createPick(input: PickCreate): Promise<Pick> {
+    return this.json("POST", "/picks", input);
+  }
+
+  getPick(id: string): Promise<Pick> {
+    return this.json("GET", `/picks/${encodeURIComponent(id)}`);
+  }
+
+  getTaste(): Promise<{ markdown: string; updatedAt: string | null }> {
+    return this.json("GET", "/taste");
+  }
+
+  putTaste(markdown: string): Promise<{ markdown: string; updatedAt: string | null }> {
+    return this.json("PUT", "/taste", { markdown });
+  }
+
+  async refImage(id: string, variant: "image" | "thumb" | "filmstrip"): Promise<Buffer> {
+    const response = await this.request("GET", `/refs/${encodeURIComponent(id)}/image?variant=${variant}`);
     return Buffer.from(await response.arrayBuffer());
   }
 

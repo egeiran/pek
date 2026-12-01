@@ -1,0 +1,73 @@
+// Shared by the overlay and the capture UI in the same content script (dev pages): while the
+// capture UI is armed (⌥⇧P) or has a reference open, the overlay leaves the pointer and keys alone.
+// On other sites there is no overlay; the capture UI has this to itself.
+export const refMode = { armed: false, drafting: false };
+
+/** ⇧⌥ is «save as reference», ⌥ alone is «pin» (plan §7.11). */
+export function isReferenceGesture(event: { shiftKey: boolean; altKey: boolean }): boolean {
+  return event.shiftKey && event.altKey;
+}
+
+/**
+ * The wake key's «arm» message comes right after background injects the script, before React has
+ * mounted the capture UI. The content script registers its message listener synchronously and
+ * calls requestArm; the UI picks a pending request up when it mounts (onArm).
+ */
+let pendingArm = false;
+const armSubscribers = new Set<() => void>();
+
+export function requestArm(): void {
+  if (armSubscribers.size === 0) pendingArm = true;
+  else for (const subscriber of armSubscribers) subscriber();
+}
+
+export function onArm(subscriber: () => void): () => void {
+  armSubscribers.add(subscriber);
+  if (pendingArm) {
+    pendingArm = false;
+    subscriber();
+  }
+  return () => armSubscribers.delete(subscriber);
+}
+
+/** For the content scripts: the listener that must exist before anything async happens. */
+export function isArmMessage(message: unknown): boolean {
+  return (message as { type?: string } | null)?.type === "pek:arm-capture";
+}
+
+/**
+ * The library panel: «alle» in the pin popover (overlay) and the toolbar icon (via background) open
+ * it in RefCapture's host. A request that comes before the UI has mounted is kept, as for «arm».
+ */
+type PanelRequest = boolean | "toggle" | { pick: string };
+let pendingPanel: PanelRequest | null = null;
+const panelSubscribers = new Set<(open: PanelRequest) => void>();
+
+export function requestPanel(open: PanelRequest = true): void {
+  if (panelSubscribers.size === 0) pendingPanel = open;
+  else for (const subscriber of panelSubscribers) subscriber(open);
+}
+
+export function onPanel(subscriber: (open: PanelRequest) => void): () => void {
+  panelSubscribers.add(subscriber);
+  if (pendingPanel !== null) {
+    const open = pendingPanel;
+    pendingPanel = null;
+    subscriber(open);
+  }
+  return () => panelSubscribers.delete(subscriber);
+}
+
+/** The overlay hides itself for a pin's screenshot; the panel (another host) must hide too. */
+const hideSubscribers = new Set<(hidden: boolean) => void>();
+export function requestHide(hidden: boolean): void {
+  for (const subscriber of hideSubscribers) subscriber(hidden);
+}
+export function onHide(subscriber: (hidden: boolean) => void): () => void {
+  hideSubscribers.add(subscriber);
+  return () => hideSubscribers.delete(subscriber);
+}
+
+export function isPanelMessage(message: unknown): boolean {
+  return (message as { type?: string } | null)?.type === "pek:toggle-panel";
+}

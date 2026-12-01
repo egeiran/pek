@@ -60,7 +60,7 @@ describe("pek doctor", () => {
     expect(failed).toHaveLength(4);
     expect(failed[0]).toMatch(/^Token: mangler/);
     expect(failed[1]).toMatch(/^Daemon: svarer ikke .*pek start/);
-    expect(failed[2]).toMatch(/^MCP: ikke registrert .*pek setup/);
+    expect(failed[2]).toMatch(/^MCP: ikke registrert .*pek install/);
     expect(failed[3]).toMatch(/^Hook: ikke registrert/);
   });
 

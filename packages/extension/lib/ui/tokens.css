@@ -1,0 +1,123 @@
+/*
+ * Pek's design tokens (plan §7.8, #26): the one place for the colours, sizes, radii, type and motion of
+ * everything Pek shows: the overlay, the capture UI on other sites, the library panel and the settings page.
+ * Only variables here; the shared components are in components.css.
+ *
+ * The look is «Sikte» (plan §7.8): ink and paper, one lime signal, blue for references. The bare .pek-layer block
+ * is ink (also «Alltid mørkt»); with «Følger siden» a panel on a light page says data-surface="light" (on itself or
+ * on the root) and turns to paper. Lime is only ever a fill, with ink on it: on paper it has no contrast. Lines,
+ * rings, focus and tints use --mark instead, which is lime on ink and ink on paper.
+ */
+
+.pek-layer {
+  /* ---- scales: the same in every look ---- */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 16px;
+  --space-8: 24px;
+
+  --radius-xs: 4px; /* keycaps, thumbnails inside a frame, labels */
+  --radius-sm: 6px; /* small controls */
+  --radius-md: 9px; /* buttons, fields, rows */
+  --radius-lg: 12px; /* nested boxes */
+  --radius: 14px; /* panels */
+  --radius-pill: 999px;
+
+  --fs-micro: 9.5px; /* counts on badges */
+  --fs-xs: 10.5px; /* mono meta, keycaps, chips */
+  --fs-sm: 11.5px; /* labels, hints */
+  --fs-md: 12.5px; /* secondary text, buttons */
+  --fs-base: 13px; /* body */
+  --fs-lg: 14px; /* what the user wrote */
+
+  --control-sm: 24px;
+  --control: 30px;
+  --control-lg: 34px;
+
+  --dur-fast: 120ms;
+  --dur: 180ms;
+  --dur-slow: 220ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* System fonts in the overlay (it lives on other people's pages); Pek's own pages load Syne, Schibsted Grotesk
+     and JetBrains Mono from the extension (fonts.css) and set these three. */
+  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --display: var(--sans);
+
+  /* ---- the palette: the same in every look ---- */
+  --ink: #0c0e11;
+  --ink-rgb: 12 14 17;
+  --paper: #f4f1e8;
+  --paper-rgb: 244 241 232;
+  --lime: #d9ff63;
+  --lime-rgb: 217 255 99;
+  --orange: #ff8f5a;
+  --orange-rgb: 255 143 90;
+
+  /* ---- colours on ink ---- */
+  --accent: #d9ff63; /* a fill, always with --on-accent on it */
+  --accent-rgb: 217 255 99;
+  --accent-hover: #e6ff8f;
+  --on-accent: #0c0e11;
+  --accent-edge: transparent; /* a lime fill on paper needs an ink edge */
+  --accent-text: #d9ff63;
+  --mark: #d9ff63; /* lines, rings, focus, tints */
+  --mark-rgb: 217 255 99;
+  /* References («gjør som dette», plan §7.11) are blue, so a capture never looks like a pin. */
+  --ref: #2a7fff;
+  --ref-rgb: 42 127 255;
+  --ref-text: #7fb0ff;
+  --on-ref: #0c0e11;
+  --panel: #12151a;
+  --panel-solid: #12151a;
+  --ground: #0c0e11; /* behind the cards on Pek's own pages (settings) */
+  --field: #0c0e11;
+  --border: rgb(244 241 232 / 0.12);
+  --hi: rgb(244 241 232 / 0.04);
+  --text: #f4f1e8;
+  --muted: #a8a59d;
+  --chip: rgb(244 241 232 / 0.06);
+  --hairline: rgb(244 241 232 / 0.09);
+  --shadow: 0 24px 56px -20px rgb(0 0 0 / 0.75), 0 2px 8px rgb(0 0 0 / 0.3);
+  --shadow-rgb: 0 0 0;
+  /* «Fikset» is paper on the dots, so «ok» is quiet here; lime means «Pek has it». */
+  --ok: #f4f1e8;
+  --ok-rgb: 244 241 232;
+  --warn: #ff8f5a;
+  --warn-rgb: 255 143 90;
+  --danger: #ff5d73;
+  --danger-rgb: 255 93 115;
+}
+
+/* «Følger siden», on a light surface: paper. On the root itself (the library and settings pages) or on a panel. */
+.pek-layer[data-theme="auto"][data-surface="light"],
+.pek-layer[data-theme="auto"] [data-surface="light"] {
+  --accent-edge: #0c0e11;
+  --accent-text: #4e6b00;
+  --mark: #0c0e11;
+  --mark-rgb: 12 14 17;
+  --ref-text: #1f5fd1;
+  --panel: #f4f1e8;
+  --panel-solid: #f4f1e8;
+  --ground: #ebe7dc;
+  --field: #ffffff;
+  --border: rgb(12 14 17 / 0.14);
+  --hi: rgb(255 255 255 / 0.6);
+  --text: #0c0e11;
+  --muted: #5e5b54;
+  --chip: rgb(12 14 17 / 0.05);
+  --hairline: rgb(12 14 17 / 0.1);
+  --shadow: 0 24px 48px -20px rgb(12 14 17 / 0.4), 0 2px 8px rgb(12 14 17 / 0.08);
+  --shadow-rgb: 12 14 17;
+  --ok: #0c0e11;
+  --ok-rgb: 12 14 17;
+  --warn: #a8481a;
+  --warn-rgb: 168 72 26;
+  --danger: #b3261e;
+  --danger-rgb: 179 38 30;
+}

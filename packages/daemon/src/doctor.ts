@@ -7,8 +7,10 @@ import { join } from "node:path";
 import { summarizePin, type Pin } from "@pek/shared";
 import { DaemonClient, DaemonError } from "./client.js";
 import { daemonUrl, pekHome, readToken, tokenPath } from "./config.js";
+import { markLine } from "./marks.js";
 import { findRepoRoot } from "./repo-root.js";
 import { PROTOCOL } from "./server.js";
+import { SKILLS, skillState } from "./skills.js";
 import { pekHookCli, thisCli } from "./setup.js";
 import { currentBuild, VERSION } from "./version.js";
 
@@ -142,7 +144,7 @@ export function findHookRegistrations(
 
 /** `isStale`: the registration runs another cli.js than this one. */
 function registrationCheck(name: string, registrations: Registration[], cli: string, isStale: (r: Registration) => boolean): Check {
-  if (registrations.length === 0) return { state: "fail", label: `${name}: ikke registrert i Claude Code – se \`pek setup\`` };
+  if (registrations.length === 0) return { state: "fail", label: `${name}: ikke registrert i Claude Code – kjør \`pek install\` (eller se \`pek setup\`)` };
   const stale = registrations.filter(isStale);
   const lines = registrations.map((r) => `${r.where}: ${r.command}`);
   if (stale.length) return { state: "warn", label: `${name}: peker på en annen cli.js enn denne (${cli})`, lines };
@@ -189,6 +191,18 @@ export async function diagnose(env: DoctorEnv, url?: string): Promise<Check[]> {
     stop.length
       ? registrationCheck("Stop-hook", stop, env.cli, (r) => pekHookCli(r.command, env.cli) !== env.cli)
       : { state: "warn", label: "Stop-hook: ikke registrert – kjør `pek install`, så plukker en opptatt økt opp pins du sender den, uten at du skriver noe" },
+  );
+
+  // Skills (plan §7.11): optional, but `pek install` puts them in.
+  const skillStates = await Promise.all(SKILLS.map(async (skill) => ({ name: skill.name, state: await skillState(env.claudeDir, skill) })));
+  const needsInstall = skillStates.filter((s) => s.state === "missing" || s.state === "outdated");
+  const foreign = skillStates.filter((s) => s.state === "foreign");
+  checks.push(
+    foreign.length
+      ? { state: "warn", label: `Skills: ${foreign.map((s) => s.name).join(", ")} finnes, men er ikke Pek sine` }
+      : needsInstall.length
+        ? { state: "warn", label: `Skills: ${needsInstall.map((s) => `${s.name} ${s.state === "missing" ? "mangler" : "er utdatert"}`).join(", ")} – kjør \`pek install\`` }
+        : { state: "ok", label: `Skills: ${SKILLS.map((s) => s.name).join(", ")}` },
   );
 
   let repo = cwdRepo;
@@ -249,10 +263,8 @@ function deliveryState(pin: Pin): string {
   return pin.delivered ? "levert" : "i køen";
 }
 
-const ICON: Record<CheckState, string> = { ok: "✓", warn: "!", fail: "✗", info: "•" };
-
 export function formatReport(checks: Check[], header = `pek doctor ${VERSION} · node ${process.version}`): string {
-  const body = checks.map((c) => [`${ICON[c.state]} ${c.label}`, ...(c.lines ?? []).map((l) => `    ${l}`)].join("\n"));
+  const body = checks.map((c) => markLine(c.state, c.label, c.lines));
   return `${header}\n\n${body.join("\n")}\n`;
 }
 

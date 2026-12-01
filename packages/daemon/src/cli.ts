@@ -16,6 +16,8 @@ const USAGE = `pek – pek på nettsiden, la agenten fikse det
   pek setup   skriv ut kommandoene som registrerer MCP og hook
   pek doctor [url]
               sjekk daemon, token, MCP, hook og pins (lim inn rapporten når noe ikke virker)
+  pek --version
+              skriv ut versjonen
 `;
 
 switch (command) {
@@ -43,7 +45,20 @@ switch (command) {
   case "doctor":
     await (await import("./doctor.js")).runDoctor(rest[0]);
     break;
-  default:
+  case "version":
+  case "--version":
+  case "-v": {
+    const { VERSION } = await import("./version.js");
+    process.stdout.write(`pek ${VERSION}\n`);
+    break;
+  }
+  case undefined:
+  case "help":
+  case "--help":
+  case "-h":
     process.stdout.write(USAGE);
-    process.exitCode = command && command !== "help" && command !== "--help" ? 1 : 0;
+    break;
+  default:
+    process.stderr.write(`Ukjent kommando: ${command}\n\n${USAGE}`);
+    process.exitCode = 1;
 }

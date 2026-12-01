@@ -10,7 +10,9 @@ import { dirname, join } from "node:path";
 import { pekHome as defaultPekHome, ensureToken, readToken, tokenPath } from "./config.js";
 import { claudePaths, findMcpRegistrations, isRecord } from "./doctor.js";
 import { writeFileAtomic } from "./fs-util.js";
+import { markLine } from "./marks.js";
 import { findClaudeBin } from "./sessions.js";
+import { removeSkill, SKILLS, skillState, writeSkill } from "./skills.js";
 import { HOOK_EVENTS, pekHookCli, setupCommands, thisCli } from "./setup.js";
 
 export interface InstallEnv {
@@ -50,10 +52,8 @@ export interface Outcome {
   summary: string;
 }
 
-const MARK: Record<StepMark, string> = { ok: "✓", change: "→", fail: "✗" };
-
 export function formatOutcome(outcome: Outcome): string {
-  const steps = outcome.steps.map((s) => [`${MARK[s.mark]} ${s.text}`, ...(s.lines ?? []).map((l) => `    ${l}`)].join("\n"));
+  const steps = outcome.steps.map((s) => markLine(s.mark, s.text, s.lines));
   return `${[...steps, outcome.summary].join("\n")}\n`;
 }
 
@@ -383,7 +383,30 @@ export async function install(env: InstallEnv, options: { dryRun?: boolean } = {
     }
   }
 
-  // 3. Token
+  // 3. Skills (plan §7.11): ours are written or updated; a skill of the user's own with the same name stays.
+  for (const skill of SKILLS) {
+    const state = await skillState(env.claudeDir, skill);
+    const where = short(join(env.claudeDir, "skills", skill.name, "SKILL.md"));
+    if (state === "current") steps.push({ mark: "ok", text: `Skill ${skill.name}: står i ${where}` });
+    else if (state === "foreign") {
+      steps.push({
+        mark: "fail",
+        text: `Skill ${skill.name}: ${where} er en annen skill med samme navn (eller en Pek ikke kan lese), så Pek lar den stå`,
+        lines: [`Gi din egen et annet navn, eller slett den, og kjør \`pek install\` igjen.`],
+      });
+    }
+    else if (dryRun) steps.push({ mark: "change", text: `Skill ${skill.name}: ${state === "missing" ? "legges i" : "oppdateres i"} ${where}` });
+    else {
+      try {
+        await writeSkill(env.claudeDir, skill);
+        steps.push({ mark: "ok", changed: true, text: `Skill ${skill.name}: ${state === "missing" ? "lagt i" : "oppdatert i"} ${where}` });
+      } catch (error) {
+        steps.push({ mark: "fail", text: `Skill ${skill.name}: ${message(error)}` });
+      }
+    }
+  }
+
+  // 4. Token
   const paste = "Kjør `pek token` og lim det inn i extensionens innstillinger.";
   const tokenFile = short(tokenPath(env.pekHome));
   if (token) {
@@ -469,7 +492,24 @@ export async function uninstall(env: InstallEnv, options: { dryRun?: boolean } =
     }
   }
 
-  // 3. The token and ~/.pek stay: pins and the extension's token survive a reinstall.
+  // 3. Skills: only ours (the marker), never a skill of the user's own with the same name.
+  for (const skill of SKILLS) {
+    const state = await skillState(env.claudeDir, skill);
+    if (state === "missing") continue;
+    const where = short(join(env.claudeDir, "skills", skill.name));
+    if (state === "foreign") steps.push({ mark: "ok", text: `Skill ${skill.name}: ${where} er ikke Pek sin, så den står` });
+    else if (dryRun) steps.push({ mark: "change", text: `Skill ${skill.name}: fjernes fra ${where}` });
+    else {
+      try {
+        await removeSkill(env.claudeDir, skill);
+        steps.push({ mark: "ok", changed: true, text: `Skill ${skill.name}: fjernet fra ${where}` });
+      } catch (error) {
+        steps.push({ mark: "fail", text: `Skill ${skill.name}: ${message(error)}` });
+      }
+    }
+  }
+
+  // 4. The token and ~/.pek stay: pins and the extension's token survive a reinstall.
   steps.push({ mark: "ok", text: `Token og ${short(env.pekHome)} står igjen (slett mappen selv om du vil)` });
 
   return summarize(steps, dryRun, "uninstall");
