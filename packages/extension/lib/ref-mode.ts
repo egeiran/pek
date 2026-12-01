@@ -67,7 +67,3 @@ export function onHide(subscriber: (hidden: boolean) => void): () => void {
   hideSubscribers.add(subscriber);
   return () => hideSubscribers.delete(subscriber);
 }
-
-export function isPanelMessage(message: unknown): boolean {
-  return (message as { type?: string } | null)?.type === "pek:toggle-panel";
-}

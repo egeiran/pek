@@ -259,14 +259,31 @@ function claimKey(key: string, sender: Browser.runtime.MessageSender): boolean {
   return true;
 }
 
-/** References a tab saved in the last two minutes: the only ones its «Angre» may delete. */
-const recentByTab = new Map<number, Map<string, number>>();
-function rememberRecent(tabId: number, id: string): void {
+/**
+ * References a tab saved in the last two minutes: the only ones its «Angre» may delete (plan §7.11). In the session
+ * store with the time of each save, not in memory: the service worker sleeps after ~30 s on another site, and a map
+ * in memory then forgot them well inside the two minutes; and the age is checked at delete time (review 1.12).
+ */
+const UNDO_MS = 120_000;
+function recentKey(tabId: number): string {
+  return `pek:recent:${tabId}`;
+}
+async function rememberRecent(tabId: number, id: string): Promise<void> {
   const now = Date.now();
-  const ids = recentByTab.get(tabId) ?? new Map<string, number>();
-  for (const [key, at] of ids) if (now - at > 120_000) ids.delete(key);
-  ids.set(id, now);
-  recentByTab.set(tabId, ids);
+  const key = recentKey(tabId);
+  const ids = ((await browser.storage.session.get(key))[key] ?? {}) as Record<string, number>;
+  const kept = Object.fromEntries(Object.entries(ids).filter(([, at]) => typeof at === "number" && now - at <= UNDO_MS));
+  await browser.storage.session.set({ [key]: { ...kept, [id]: now } });
+}
+/** Whether this tab saved `id` in the last two minutes; once asked, it is forgotten. */
+async function takeRecent(tabId: number, id: string): Promise<boolean> {
+  const key = recentKey(tabId);
+  const ids = ((await browser.storage.session.get(key))[key] ?? {}) as Record<string, number>;
+  const at = ids[id];
+  if (typeof at !== "number") return false;
+  delete ids[id];
+  await browser.storage.session.set({ [key]: ids });
+  return Date.now() - at <= UNDO_MS;
 }
 
 /** "example.com": for captions, without port or www. */
@@ -500,7 +517,7 @@ const handlers: { [K in RequestType]: Handler<K> } = {
         capturedOn: senderKind(sender) === "dev" ? "dev" : "other",
       }),
     });
-    rememberRecent(tab.id, ref.id);
+    await rememberRecent(tab.id, ref.id);
     let attachedTo: string | null = null;
     if (attach) {
       const target = await newestDraft();
@@ -515,9 +532,8 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   deleteReference: async ({ id }, sender) => {
     // A page's «Angre» may only delete what that tab just saved; the panel and settings may delete anything.
     if (senderKind(sender) !== "extension") {
-      const recent = sender.tab?.id !== undefined ? recentByTab.get(sender.tab.id) : undefined;
-      if (!recent?.has(id)) throw new PekError("not_allowed", "only a reference this tab just saved");
-      recent.delete(id);
+      const tabId = sender.tab?.id;
+      if (tabId === undefined || !(await takeRecent(tabId, id))) throw new PekError("not_allowed", "only a reference this tab saved in the last two minutes");
     }
     await daemon(`/refs/${encodeURIComponent(id)}`, { method: "DELETE" });
     return null;
@@ -684,7 +700,7 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener((details) => {
     void injectIntoOpenTabs();
     void syncListener();
-    // A new install: the settings first (the token), since the toolbar icon now opens the library.
+    // A new install: the settings first (the token): the toolbar icon only turns on Pek-modus.
     if (details.reason === "install") void browser.runtime.openOptionsPage();
   });
   browser.runtime.onStartup.addListener(() => void syncListener());
@@ -698,10 +714,9 @@ export default defineBackground(() => {
   });
   // Stale drafts (a closed tab, a page that moved on) are dropped by newestDraft, which asks the tab itself.
   browser.tabs.onRemoved.addListener((tabId) => {
-    recentByTab.delete(tabId);
     filmstrips.delete(tabId);
-    void browser.storage.session.remove(stripKey(tabId));
+    void browser.storage.session.remove([stripKey(tabId), recentKey(tabId), openKey(tabId)]);
   });
-  // The toolbar icon opens the library in this tab (and, being a click on the extension, grants activeTab there).
+  // The toolbar icon turns on Pek-modus in this tab, as ⌥⇧P (#30; being a click on the extension, it grants activeTab).
   browser.action.onClicked.addListener((tab) => void onToolbar(tab));
 });

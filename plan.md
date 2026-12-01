@@ -411,8 +411,8 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   gradient-understrek): de maler ikke boksen. Ingen dekkende bakgrunn: sidens `color-scheme`. Et temabytte på `<html>` (`class`, `style`,
   `data-theme`) leses på nytt (`lib/look.ts`, testet med Chromes egne verdier, og i e2e).
 - Mindre tekst: ikoner med `aria-label` og tooltip i stedet for knappetekst, tastene som små `kbd`-brikker.
-  Skinnen til høyre (midt på kanten, unna hjørnene der sider ofte har egne widgets) viser fiksede pins og pins uten
-  element.
+  Skinnen (midt på en kant, unna hjørnene der sider ofte har egne widgets; høyre som standard, flyttes, §7.8 «Skinnen»)
+  har Pek-modus, pin-listen, hele siden, biblioteket og fiksede pins.
 - Bevegelse, rolig i Pek: panelene glir inn, hjørnene smekker inn når en pin låses, «jobber» har en bue som går rundt,
   og ringen rundt «venter på deg» puster. Alt er av med `prefers-reduced-motion`. Animasjonene ligger på
   pseudo-elementer, så klikkbare bokser står stille.
@@ -781,7 +781,11 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - ~~**Åpen Shadow DOM viser også økttitler og siste prompt**~~ og ~~**Lukket Shadow DOM?**~~ Løst 1.12 (#30): overlayet har
   en **lukket** shadow root, som fangingen fikk 29.11 (åpen bare i e2e-bygget, så Playwright når inn). Pin-listen viser
   kommentarene på alle pins i repoet, og da holdt ikke «siden er din egen dev-server» lenger. Et script på siden kan ikke
-  lese prikkene, velgeren (økttitler og siste prompt) eller listen. `execCommand` i et felt du står i, er fortsatt åpent
+  lese prikkene, velgeren (økttitler og siste prompt) eller listen gjennom DOM-en. Men `window.find()` søker også i tekst i
+  en lukket root (gjennomgangen 1.12: hele kommentarer ble hentet ut tegn for tegn på et par hundre ms). Derfor tegnes
+  pin-listens tekst som generert innhold (`::before { content: attr(…) }`), som `find` ikke ser, og e2e sjekker det på
+  det vanlige bygget. Kortet, tråden og tekstfeltene (utkast, svar) har fortsatt vanlig tekst og kan finnes slik mens de
+  er åpne; de viser bare det du ser på siden. `execCommand` i et felt du står i, er fortsatt åpent
   (over). ([#22](https://github.com/egeiran/pek/issues/22))
 - **Levert, men aldri vist:** `/deliver` merker sendte pins som levert før hooken har skrevet dem ut. Svarer daemonen tregere enn hookens 400 ms, gir hooken opp, og pinen vises ikke. `list_pins` ser den fortsatt. Sjeldent, og gjelder nå bare sendte pins. Lagt bort 28.11. ([#10](https://github.com/egeiran/pek/issues/10))
 - **Hook og MCP kan se ulike repoer:** hooken bruker `cwd` fra Claude Code (stdin), mens MCP-shimen bruker sin egen cwd ved oppstart. I et nøstet repo eller en submodul kan de være forskjellige, og da avviser `get_pin` en pin hooken nettopp leverte. Ikke observert. (Lenkede worktrees er håndtert: begge ser hovedrepoet.) Lagt bort 28.11. ([#10](https://github.com/egeiran/pek/issues/10))
@@ -814,7 +818,7 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - **`PostToolUse`-hook for fremdrift** ([#25](https://github.com/egeiran/pek/issues/25)) ble valgt bort 30.11: den kjører
   etter *hvert* verktøykall i *hver* økt på maskinen (user scope), med ca. 60 ms Node-oppstart hver gang (målt:
   `pek hook` 58–60 ms median), krever en tredje hendelse i install/uninstall/doctor, og det nyttige innholdet (filstier)
-  ville havnet i pin-filene og i overlayets åpne shadow root (§12, #22). «Plukket opp», øktens tilstand og agentens
+  ville havnet i pin-filene og i overlayet (§12, #22). «Plukket opp», øktens tilstand og agentens
   notater dekker «skjer det noe?». Billig variant hvis det trengs: matcher `Edit|Write`, holdt i daemonens minne.
 - **Claude Code lar ikke en agent starte arbeid fra en hook** uten brukerens ja (auto mode stoppet det i en ekte økt
   28.11). Stop-hooken ber derfor agenten spørre (§7.6). Gjelder trolig også kanaler.

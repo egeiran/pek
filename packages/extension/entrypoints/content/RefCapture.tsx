@@ -104,6 +104,12 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const [edge, moveRail] = useRailEdge();
   const [captured, setCaptured] = useState<Captured[]>([]);
   const [showCaptured, setShowCaptured] = useState(false);
+  // «Angre» goes when background would refuse it (2 minutes): look again every 10 s while the list is open.
+  useEffect(() => {
+    if (!showCaptured) return;
+    const timer = setInterval(() => setFrame((n) => n + 1), 10_000);
+    return () => clearInterval(timer);
+  }, [showCaptured]);
   const [, setFrame] = useState(0);
   const draftRef = useRef<Draft | null>(null);
   const armedRef = useRef(false);
@@ -238,7 +244,13 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const undoCapture = useCallback(
     async (id: string) => {
       const undo = await send("deleteReference", { id });
-      if (undo.ok) setCaptured((list) => list.filter((item) => item.id !== id));
+      if (undo.ok) {
+        setCaptured((list) => {
+          const rest = list.filter((item) => item.id !== id);
+          if (rest.length === 0) setShowCaptured(false); // nothing left to show, and its button is off then
+          return rest;
+        });
+      } else setCaptured((list) => list.map((item) => (item.id === id ? { ...item, at: 0 } : item))); // too late: no «Angre»
       showToast(undo.ok ? "Fjernet fra banken" : ERROR_TEXT[undo.error]);
     },
     [showToast],

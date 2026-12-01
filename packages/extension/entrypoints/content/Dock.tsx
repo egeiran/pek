@@ -48,9 +48,19 @@ export function Dock({
       event.currentTarget.setPointerCapture(event.pointerId);
     }
   };
+  /** A press that ended where the rail never heard of it (released on the page after a flick, ⌘-Tab): forget it. */
+  const reset = () => {
+    press.current = null;
+    dragging.current = false;
+    setGhost(null);
+  };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const start = press.current;
     if (!start || event.pointerId !== start.id || !event.nativeEvent.isTrusted) return;
+    if (!(event.buttons & 1)) {
+      reset();
+      return;
+    }
     if (!dragging.current) {
       if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_SLOP) return;
       dragging.current = true;
@@ -60,12 +70,11 @@ export function Dock({
   };
   const end = (event: ReactPointerEvent<HTMLDivElement>) => {
     const start = press.current;
-    press.current = null;
-    if (!start || !dragging.current) return;
-    dragging.current = false;
+    const wasDragging = dragging.current;
+    reset();
+    if (!start || !wasDragging) return;
     swallowClick.current = true;
     if (event.type === "pointerup" && event.nativeEvent.isTrusted) onMove(nearestEdge({ x: event.clientX, y: event.clientY }, { width: innerWidth, height: innerHeight }));
-    setGhost(null);
   };
 
   return (
@@ -80,6 +89,10 @@ export function Dock({
         onPointerMove={onPointerMove}
         onPointerUp={end}
         onPointerCancel={end}
+        onLostPointerCapture={() => {
+          // Chrome took the pointer back without an up (a tab switch): no move to an edge, and nothing stuck.
+          if (dragging.current) reset();
+        }}
         onPointerEnter={() => onHover?.(true)}
         onPointerLeave={() => onHover?.(false)}
         onClickCapture={(event) => {

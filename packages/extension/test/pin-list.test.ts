@@ -39,9 +39,15 @@ describe("the pin list on the rail (#30)", () => {
     expect(whereLabel({ kind: "area", viewportRect: rect, documentRect: rect, elementsInside: [], container: { selector: "ul", componentChain: ["ProductList"], offset: rect } })).toBe("område i ProductList");
   });
 
-  it("goes to another page on this origin only, at the pin's path", () => {
-    expect(routeUrl(pin(1, "/pricing", "open"), "http://localhost:3000")).toBe("http://localhost:3000/pricing");
-    expect(routeUrl({ page: { ...pins[0]!.page, route: "//evil.test/x" } }, "http://localhost:3000")).toBeNull();
-    expect(routeUrl({ page: { ...pins[0]!.page, route: "javascript:alert(1)" } }, "http://localhost:3000")).toBeNull();
+  it("goes to another page on this origin only, at the path of the pin's address (the one it is listed under)", () => {
+    const origin = "http://localhost:3000";
+    expect(routeUrl(pin(1, "/pricing", "open"), origin)).toBe("http://localhost:3000/pricing");
+    // A pin file whose route says something else than its address: the address, the way it is listed.
+    expect(routeUrl({ page: { ...pins[0]!.page, url: "http://localhost:3000/pricing?x=1#y", route: "/api/reset?all=1" } }, origin)).toBe("http://localhost:3000/pricing");
+    const at = (url: string) => routeUrl({ page: { ...pins[0]!.page, url } }, origin);
+    expect(at("http://localhost:3000//evil.test/x")).toBeNull();
+    expect(at("http://localhost:3000/..//evil.test")).toBeNull();
+    expect(at("javascript:alert(1)")).toBeNull();
+    expect(at("not a url")).toBeNull();
   });
 });

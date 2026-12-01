@@ -1,7 +1,7 @@
 // Isolated-world content script: mounts the overlay in a Shadow DOM host on local dev pages.
 import { createRoot, type Root } from "react-dom/client";
 import { isModeMessage, requestModeToggle } from "@/lib/mode";
-import { isArmMessage, isPanelMessage, requestArm, requestPanel } from "@/lib/ref-mode";
+import { isArmMessage, requestArm } from "@/lib/ref-mode";
 import { DEV_MATCHES } from "@/lib/settings";
 import { Overlay } from "./Overlay";
 import { RefCapture } from "./RefCapture";
@@ -22,7 +22,6 @@ export default defineContentScript({
     const onMessage = (message: unknown) => {
       if (isModeMessage(message)) requestModeToggle();
       if (isArmMessage(message)) requestArm();
-      if (isPanelMessage(message)) requestPanel("toggle");
     };
     browser.runtime.onMessage.addListener(onMessage);
     ctx.onInvalidated(() => browser.runtime.onMessage.removeListener(onMessage));
@@ -37,9 +36,9 @@ export default defineContentScript({
       mode: import.meta.env.MODE === "e2e" ? "open" : "closed",
       // Stop events from bubbling out of the overlay into the page's own handlers.
       isolateEvents: ["keydown", "keyup", "keypress", "input", "click", "pointerdown", "pointerup", "mousedown", "mouseup", "focusin", "focusout"],
-      onMount(container, _shadow, host) {
+      onMount(container, shadow, host) {
         const root = createRoot(container);
-        root.render(<Overlay host={host} />);
+        root.render(<Overlay host={host} shadow={shadow} />);
         return root;
       },
       onRemove(root) {
@@ -52,7 +51,8 @@ export default defineContentScript({
       position: "inline",
       anchor: "body",
       append: "last",
-      // Closed (B1): the library's address and the capture note stay out of the page's reach. Open only for e2e.
+      // Closed (B1): the library's address and the capture note stay out of the page's DOM (window.find() can still
+      // search visible text, plan §12). Open only for e2e.
       mode: import.meta.env.MODE === "e2e" ? "open" : "closed",
       isolateEvents: ["keydown", "keyup", "keypress", "input", "click", "pointerdown", "pointerup", "mousedown", "mouseup", "focusin", "focusout"],
       onMount(container, _shadow, host) {

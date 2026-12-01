@@ -778,6 +778,12 @@
 
 /* ---------- the pin list on the rail (#30) ---------- */
 
+/* Text from pins, drawn from an attribute: window.find() in the page can search text in a closed shadow root, but
+   not generated content (review 1.12). */
+.pek-gen::before {
+  content: attr(data-t);
+}
+
 .pek-pins {
   width: 340px;
   padding: var(--space-5);
@@ -936,6 +942,12 @@
 /* «Fanget her» on another site (#30). */
 .pek-captured {
   width: 300px;
+}
+
+.pek-captured ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
 }
 
 .pek-captured__note {

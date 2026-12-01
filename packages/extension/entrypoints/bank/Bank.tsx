@@ -121,7 +121,6 @@ function PickView({ id, onDone }: { id: string; onDone: (sent: boolean) => void 
   );
 }
 
-/** The References tab in the settings: where Pek may capture, and the taste profile. */
 /** The «Referanser» tab (plan §7.11): the taste profile. «Fang» is on the General tab since #32. */
 function SettingsView() {
   const [taste, setTaste] = useState<{ markdown: string; updatedAt: string | null } | null>(null);

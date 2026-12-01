@@ -372,6 +372,48 @@ async function limePixels(page: Page, png: Buffer): Promise<number> {
   }, png.toString("base64"));
 }
 
+/** A pin's row in the list on the rail, by its label (the row's text is generated content, #30). */
+function pinRow(page: Page, label: string | RegExp): Locator {
+  return page.locator("pek-overlay [data-testid=pins-panel] li").filter({ has: page.getByRole("button", { name: label }) });
+}
+
+interface CdpNode {
+  nodeId: number;
+  localName?: string;
+  children?: CdpNode[];
+  shadowRoots?: CdpNode[];
+}
+
+/**
+ * The middle of `selector` inside `host`'s closed shadow root (the normal build, #30): CDP sees through a closed
+ * root, a page script and Playwright's locators cannot. Null until it is there.
+ */
+async function closedBox(page: Page, host: string, selector: string): Promise<{ x: number; y: number } | null> {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { root } = (await cdp.send("DOM.getDocument", { depth: -1, pierce: true })) as unknown as { root: CdpNode };
+    const find = (node: CdpNode): CdpNode | undefined => {
+      if (node.localName === host) return node;
+      for (const child of node.children ?? []) {
+        const hit = find(child);
+        if (hit) return hit;
+      }
+      return undefined;
+    };
+    const shadow = find(root)?.shadowRoots?.[0];
+    if (!shadow) return null;
+    const { nodeId } = (await cdp.send("DOM.querySelector", { nodeId: shadow.nodeId, selector })) as { nodeId: number };
+    if (!nodeId) return null;
+    const { model } = (await cdp.send("DOM.getBoxModel", { nodeId })) as { model: { content: number[] } };
+    const [x1 = 0, y1 = 0, , , x3 = 0, y3 = 0] = model.content;
+    return { x: (x1 + x3) / 2, y: (y1 + y3) / 2 };
+  } catch {
+    return null;
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
+
 // ---------- the run ----------
 
 let daemon: ChildProcess | undefined;
@@ -1030,7 +1072,7 @@ async function main(): Promise<void> {
     // In the pin list on the rail (#30), on this page, as «hele siden».
     const list = page.locator("pek-overlay [data-testid=pins]");
     await list.click();
-    const row = page.locator("pek-overlay [data-testid=pins-panel] li", { hasText: "for mange farger" });
+    const row = pinRow(page, /for mange farger/);
     await row.waitFor();
     assertEqual(await row.locator(".pek-pins__tag").textContent(), "hele siden", "tagged as a pin for the whole page");
     await list.click();
@@ -1071,7 +1113,7 @@ async function main(): Promise<void> {
     // Pin #2 (in the closed modal) has no element: in the pin list it says so, and can be removed there and restored.
     const pinsButton = page.locator("pek-overlay [data-testid=pins]");
     await pinsButton.click();
-    const row2 = page.locator("pek-overlay [data-testid=pins-panel] li", { hasText: /#2(?!\d)/ });
+    const row2 = pinRow(page, /^#2 /);
     assertEqual(await row2.locator(".pek-pins__tag").textContent(), "uten element", "pin #2 is listed without an element");
     await row2.locator("[data-testid=pin-row]").click(); // opens its thread and actions in the list
     await row2.locator("[data-testid=remove]").click();
@@ -1104,7 +1146,7 @@ async function main(): Promise<void> {
     await page.waitForTimeout(300);
     assertEqual(await page.locator("pek-overlay [data-testid=pins-panel]").count(), 0, "a page script's click does not open the list");
     await pinsButton.click();
-    const row = page.locator("pek-overlay [data-testid=pins-panel] li", { hasText: new RegExp(`#${areaPin.number}(?!\\d)`) });
+    const row = pinRow(page, new RegExp(`^#${areaPin.number} `));
     await row.waitFor();
     assertEqual(await row.locator(".pek-pins__tag").textContent(), "uten element", "listed without an element");
     await pinsButton.click();
@@ -1729,7 +1771,7 @@ async function main(): Promise<void> {
     await app.waitForTimeout(500); // the overlay re-anchors after DOM changes (300 ms debounce)
     assertEqual(await dot(app, pin.number).count(), 1, "still on the element while the word rotates");
     await app.locator("pek-overlay [data-testid=pins]").click();
-    const row = app.locator("pek-overlay [data-testid=pins-panel] li", { hasText: "ukens bønne i fet" });
+    const row = pinRow(app, /ukens bønne i fet/);
     assertEqual(await row.locator(".pek-pins__tag").count(), 0, "not listed as without an element");
     await app.locator("pek-overlay [data-testid=pins]").click();
     await openHere("/pricing");
@@ -1776,10 +1818,10 @@ async function main(): Promise<void> {
     await app.locator("pek-overlay [data-testid=pins]").click();
     const panel = app.locator("pek-overlay [data-testid=pins-panel]");
     await panel.waitFor();
-    const routes = await panel.locator(".pek-pins__route").allTextContents();
-    assertEqual(routes[0], "Denne siden", "this page first");
+    const routes = await panel.locator(".pek-pins__route").evaluateAll((heads) => heads.map((h) => h.getAttribute("data-route") ?? ""));
+    assertEqual(routes[0], "here", "this page first");
     assert(routes.includes("/pricing"), `the other pages: ${routes.join(", ")}`);
-    await panel.locator("li", { hasText: "ukens bønne i fet" }).locator("[data-testid=pin-row]").click();
+    await pinRow(app, /ukens bønne i fet/).locator("[data-testid=pin-row]").click();
     await app.waitForURL(`${APP}/pricing`);
     await app.locator("pek-overlay .pek-card", { hasText: "ukens bønne i fet" }).waitFor({ timeout: 8000 });
   });
@@ -1905,6 +1947,30 @@ async function main(): Promise<void> {
     assertEqual(await openTab.locator("pek-overlay").count(), 1, "hosts after update");
     const pin = await saveInOpenTab("etter oppdatering");
     assert(pin.target.kind === "element" && pin.target.componentChain.at(-1) === "NavButton", `chain ${JSON.stringify(pin.target)}`);
+  });
+
+  await step("the normal build, closed shadow root (#30): the agent's question is answered on the page, and the page cannot find the pin list's text", async () => {
+    assert(openTab, "no open tab");
+    const tab = openTab;
+    const pin = pinsOnDisk().at(-1);
+    assert(pin?.comment === "etter oppdatering", "the pin from the step before");
+    await mcp.callTool({ name: "ask", arguments: { id: pin.id, question: "Hvilken farge?" } });
+    // A real click on its dot, then in the answer field: found through CDP, as a page script never could.
+    const dotAt = await waitFor("its dot", () => closedBox(tab, "pek-overlay", `.pek-dot[data-pin-id="${pin.id}"][data-status="needs_input"]`), 8000);
+    await tab.mouse.click(dotAt.x, dotAt.y);
+    const field = await waitFor("the answer field", () => closedBox(tab, "pek-overlay", `textarea[data-reply-pin="${pin.id}"]`), 5000);
+    await tab.mouse.click(field.x, field.y);
+    await tab.keyboard.type("Grønn");
+    await tab.keyboard.press("Enter");
+    await waitFor("the answer on the pin", () => pinsOnDisk().find((p) => p.id === pin.id)?.thread.at(-1)?.text === "Grønn", 5000);
+    // The pin list shows the repo's pins as generated content: window.find() in the page reaches text in a closed
+    // root, not that (review 1.12). «lagt inn før installasjon» is only in the list (no card shows it).
+    const button = await waitFor("the list button", () => closedBox(tab, "pek-overlay", "[data-testid=pins]"), 5000);
+    await tab.mouse.click(button.x, button.y);
+    await waitFor("the list", () => closedBox(tab, "pek-overlay", "[data-testid=pins-panel]"), 5000);
+    const finds = (text: string) => tab.evaluate((t) => (window as unknown as { find(s: string): boolean }).find(t), text);
+    assertEqual(await finds("lagt inn før installasjon"), false, "window.find for a comment in the list");
+    assertEqual(await finds("Kaffebaren"), true, "window.find for the page's own text (the check works)");
   });
 }
 

@@ -178,7 +178,12 @@ function hasInput(draft: Draft | null): boolean {
   return draft.mode === "edit" ? draft.text !== (draft.editable ?? "") : draft.text.trim() !== "";
 }
 
-export function Overlay({ host }: { host: HTMLElement }) {
+/**
+ * `shadow` is the overlay's own shadow root. It is closed outside e2e (#30), so a listener on `window` sees only the
+ * host in `composedPath()`, never the field or label inside: what is under the pointer or has focus in Pek is asked
+ * of the root itself.
+ */
+export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoot }) {
   const [hover, setHover] = useState<Hover | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -198,8 +203,11 @@ export function Overlay({ host }: { host: HTMLElement }) {
   const [pinFilter, setPinFilter] = useState<PinFilter>("active");
   /** A row in the pin list opened to show its thread and actions (a pin without a dot here: no element, whole page). */
   const [expanded, setExpanded] = useState<string | null>(null);
-  /** A pin to open once this page has loaded: picked in the list on another page (#30). */
-  const pendingOpen = useRef<string | null>(null);
+  /**
+   * A pin to open once it is on the page: picked in the list on another page (#30), or a fixed pin whose dot is not
+   * shown yet. Kept until its element is found or `until` has passed (hydration, data that loads late).
+   */
+  const pendingOpen = useRef<{ id: string; until: number } | null>(null);
   /** The elements of the pins placed now, for «scroll to it» from the list. */
   const placedEls = useRef(new Map<string, Element>());
   /** Pek cannot reach its daemon (down, no token, wrong token, too old): a warning on the rail (#26). */
@@ -416,7 +424,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
   // The list on the rail shows every page's pins, so the whole repo's active pins keep the polling going.
   const hasActive = pins.some((pin) => ACTIVE_STATUSES.includes(pin.status));
 
-  // Poll every 2 s while this page has active pins (plan §7.5), and on focus.
+  // Poll every 2 s while the repo has active pins (plan §7.5, the list shows them all, #30), and on focus.
   useEffect(() => {
     if (!hasActive) return;
     const timer = setInterval(() => {
@@ -699,6 +707,13 @@ export function Overlay({ host }: { host: HTMLElement }) {
       return;
     }
     const el = placedEls.current.get(pin.id);
+    if (!el && !shownOnPage(pin.status, showFixedRef.current)) {
+      // A fixed pin, its dot hidden: show the fixed ones, and open its card once its dot is there.
+      setShowFixed(true);
+      pendingOpen.current = { id: pin.id, until: Date.now() + 3000 };
+      setList(null);
+      return;
+    }
     if (!el) {
       setExpanded((current) => (current === pin.id ? null : pin.id));
       return;
@@ -714,24 +729,34 @@ export function Overlay({ host }: { host: HTMLElement }) {
   useEffect(() => {
     void send("takeOpenAfterLoad", {}).then((result) => {
       if (!result.ok || !result.data) return;
-      pendingOpen.current = result.data;
+      pendingOpen.current = { id: result.data, until: Date.now() + 3000 };
       setFrame((n) => n + 1);
     });
   }, []);
   useEffect(() => {
-    const id = pendingOpen.current;
-    const pin = id ? pins.find((p) => p.id === id) : undefined;
-    if (!id || !pin) return;
-    pendingOpen.current = null;
-    if (pathOf(pin.page.url) !== location.pathname) return;
-    const el = placedEls.current.get(id);
+    const pending = pendingOpen.current;
+    if (!pending) return;
+    const pin = pins.find((p) => p.id === pending.id);
+    const late = Date.now() > pending.until;
+    if (!pin) {
+      if (late) pendingOpen.current = null;
+      return;
+    }
+    if (pathOf(pin.page.url) !== location.pathname) {
+      pendingOpen.current = null;
+      return;
+    }
+    const el = placedEls.current.get(pin.id);
     if (el) {
+      pendingOpen.current = null;
       el.scrollIntoView({ block: "center" });
-      setOpenPin(id);
+      setOpenPin(pin.id);
       setFront("card");
-    } else {
+    } else if (late) {
+      // Not on the page after all (no element, or a pin for the whole page): its row in the list, opened.
+      pendingOpen.current = null;
       setPinFilter(pin.status === "fixed" ? "fixed" : "active");
-      setExpanded(id);
+      setExpanded(pin.id);
       setList("pins");
     }
   });
@@ -1065,8 +1090,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
     };
     const onPointer = (event: MouseEvent) => {
       if (event.type === "pointerdown" && event.isTrusted) {
-        // Anywhere in the answer's label (the field, its padding, the ⏎ chip) puts the cursor in the field.
-        const label = event.composedPath().find((node): node is HTMLElement => node instanceof HTMLElement && node.classList.contains("pek-reply"));
+        // Anywhere in the answer's label (the field, its padding, the ⏎ chip) puts the cursor in the field. Asked of
+        // our root: with a closed root, composedPath() from here stops at the host.
+        const label = isOurs(event) ? shadow.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(".pek-reply") : null;
         replyArmed.current = label?.querySelector<HTMLTextAreaElement>("textarea[data-reply-pin]")?.dataset.replyPin ?? null;
       }
       // ⌥ + press started a gesture: its release and click are ours, even if ⌥ was let go meanwhile.
@@ -1209,7 +1235,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
         // Typing still works (no preventDefault); the page just never hears about it.
         event.stopImmediatePropagation();
         if (!event.isTrusted) return;
-        const field = event.composedPath()[0];
+        // The focused field, from our root (a closed root hides it from composedPath() here).
+        const field = shadow.activeElement;
         if (field instanceof HTMLTextAreaElement && field.dataset.replyPin) {
           if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
@@ -1319,7 +1346,7 @@ export function Overlay({ host }: { host: HTMLElement }) {
       for (const type of ISOLATED_EVENTS) if (type !== "keydown" && type !== "keyup") window.removeEventListener(type, onIsolated, options);
       window.removeEventListener("blur", onBlur);
     };
-  }, [isOurs, startDraft, startAreaDraft, startTextDraft, pointAt, toggleMode, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply]);
+  }, [isOurs, shadow, startDraft, startAreaDraft, startTextDraft, pointAt, toggleMode, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply]);
 
   useEffect(() => {
     if (!draft || draft.saving) return;
@@ -1455,7 +1482,8 @@ export function Overlay({ host }: { host: HTMLElement }) {
 
   let popoverStyle: CSSProperties | undefined;
   if (draftRect && draft?.area?.wholePage) {
-    popoverStyle = { top: 16, left: Math.max(8, (innerWidth - POPOVER_WIDTH) / 2), width: POPOVER_WIDTH };
+    // Below the rail when it is on the top edge (#30).
+    popoverStyle = { top: edge === "top" ? 72 : 16, left: Math.max(8, (innerWidth - POPOVER_WIDTH) / 2), width: POPOVER_WIDTH };
   } else if (popoverAnchor) {
     const below = popoverAnchor.bottom + 8 + popoverHeight < innerHeight;
     const top = below ? popoverAnchor.bottom + 8 : Math.max(8, popoverAnchor.top - 8 - popoverHeight);
@@ -1602,8 +1630,10 @@ export function Overlay({ host }: { host: HTMLElement }) {
    */
   const pinRow = (pin: Pin, here: boolean) => {
     const dot = here && placedIds.current.has(pin.id);
-    const tag = !here ? null : pin.target.kind === "area" && pin.target.wholePage ? "hele siden" : dot ? null : "uten element";
-    const open = here && !dot && expanded === pin.id;
+    // «uten element» only for a pin that would have a dot now: a fixed pin's dot is just hidden (it opens on a click).
+    const hidden = !shownOnPage(pin.status, showFixed);
+    const tag = !here ? null : pin.target.kind === "area" && pin.target.wholePage ? "hele siden" : dot || hidden ? null : "uten element";
+    const open = here && !dot && !hidden && expanded === pin.id;
     return (
       <li key={pin.id} data-pin-id={pin.id} className="pek-pins__row" data-open={open || undefined}>
         <button
@@ -1611,15 +1641,18 @@ export function Overlay({ host }: { host: HTMLElement }) {
           className="pek-pins__main"
           data-testid="pin-row"
           tabIndex={-1}
-          title={here ? (dot ? "Vis på siden" : open ? "Lukk" : "Vis tråden") : `Gå til ${pin.page.route}`}
+          title={here ? (dot ? "Vis på siden" : open ? "Lukk" : "Vis tråden") : `Gå til ${pathOf(pin.page.url)}`}
+          aria-label={`#${pin.number} ${pin.comment} – ${whereLabel(pin.target)} – ${pinStateLabel(pin)}`}
           onClick={(event) => {
             if (realPointerClick(event)) openFromList(pin, here);
           }}
         >
           <span className="pek-card__num">#{pin.number}</span>
-          <span className="pek-pins__comment">{pin.comment}</span>
-          <span className="pek-pins__meta">
-            <span className="pek-pins__where">{whereLabel(pin.target)}</span>
+          {/* Drawn as generated content (`.pek-gen`): window.find() in the page reaches text even in a closed shadow
+              root, never generated content (review 1.12). The list shows every page's pins. */}
+          <span className="pek-pins__comment pek-gen" data-t={pin.comment} aria-hidden="true" />
+          <span className="pek-pins__meta" aria-hidden="true">
+            <span className="pek-pins__where pek-gen" data-t={whereLabel(pin.target)} />
             {tag && <span className="pek-pins__tag">{tag}</span>}
             <span className="pek-state" data-status={pin.status} data-delivered={pickedUp(pin) || undefined}>
               {pinStateLabel(pin)}
@@ -1715,13 +1748,13 @@ export function Overlay({ host }: { host: HTMLElement }) {
       )}
       {groups.here.length > 0 && (
         <section className="pek-pins__page">
-          <h3 className="pek-pins__route">Denne siden</h3>
+          <h3 className="pek-pins__route" data-route="here">Denne siden</h3>
           <ul>{groups.here.map((pin) => pinRow(pin, true))}</ul>
         </section>
       )}
       {groups.elsewhere.map((group) => (
         <section key={group.route} className="pek-pins__page">
-          <h3 className="pek-pins__route">{group.route}</h3>
+          <h3 className="pek-pins__route pek-gen" data-route={group.route} data-t={group.route} />
           <ul>{group.pins.map((pin) => pinRow(pin, false))}</ul>
         </section>
       ))}
@@ -1941,7 +1974,9 @@ export function Overlay({ host }: { host: HTMLElement }) {
             title="Biblioteket: referansene dine"
             tabIndex={-1}
             onClick={(event) => {
-              if (realPointerClick(event)) requestPanel({ beside: true });
+              if (!realPointerClick(event)) return;
+              setList(null); // the library opens where the list is
+              requestPanel({ beside: true });
             }}
           >
             <LibraryIcon />

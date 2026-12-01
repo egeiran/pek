@@ -183,9 +183,10 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   `value`-attributter, skjulte felt, passordfelt, tekst i `textarea` eller verdier i `data-*`; ingen spørrestreng eller
   fragment på adresser. Et område tar bare med det som ligger inni området.
 - Bare ekte tastetrykk og klikk lager, sender eller svarer på pins og referanser: et script på siden kan ikke gjøre det for
-  deg. Overlayet, fangingen og biblioteket ligger i **lukkede** shadow roots, så et script på siden kan ikke lese
-  kommentarene, pin-listen eller «som denne». Det kan fortsatt sette inn tekst med `execCommand` i et felt du står i (se
-  `plan.md` §12).
+  deg. Overlayet, fangingen og biblioteket ligger i **lukkede** shadow roots, så et script på siden kan ikke lese dem
+  gjennom DOM-en. Chromes `window.find()` søker likevel i synlig tekst der; pin-listens tekst er derfor tegnet slik at
+  `find` ikke ser den, men et åpent kort eller tekstfelt kan finnes mens det står åpent. Et script kan også sette inn tekst
+  med `execCommand` i et felt du står i (se `plan.md` §12).
 - Fra en side som ikke er en dev-side godtar background bare: lagre en referanse, angre en fanget referanse fanen selv
   lagret de siste to minuttene, spørre om det finnes et åpent utkast (bare adressen til dev-siden), laste fangingen
   (bare med «Fang på alle sider» på og siden ikke i «aldri her»), ta opp bevegelse, og be om en engangsnøkkel til

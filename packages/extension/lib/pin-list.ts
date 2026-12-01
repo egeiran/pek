@@ -64,15 +64,17 @@ export function whereLabel(target: Pin["target"]): string {
 }
 
 /**
- * Where to go for a pin on another page: the same origin as this page, at the pin's path. Never the address in the
- * pin file as it stands: a pin file is data (it can be committed or edited), and `javascript:` is a valid URL.
+ * Where to go for a pin on another page: the same origin as this page, at the path of the pin's address, the one
+ * the list shows it under (not `page.route`, which a pin file could set to something else). No query or fragment,
+ * and never a path that starts with `//`: a dev server could take that as an address on another host. A pin file
+ * is data (it can be committed or edited), and `javascript:` is a valid URL (review 1.12).
  */
 export function routeUrl(pin: Pick<Pin, "page">, origin: string): string | null {
-  const route = pin.page.route;
-  if (!route.startsWith("/") || route.startsWith("//")) return null;
+  const path = pathOf(pin.page.url);
+  if (!path.startsWith("/") || path.startsWith("//")) return null;
   try {
-    const url = new URL(route, origin);
-    return url.origin === origin ? url.href : null;
+    const url = new URL(path, origin);
+    return url.origin === origin && !url.pathname.startsWith("//") ? `${url.origin}${url.pathname}` : null;
   } catch {
     return null;
   }
