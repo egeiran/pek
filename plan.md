@@ -401,13 +401,15 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   - **Mange om gangen** ([#31](https://github.com/egeiran/pek/issues/31), 1.12):
     - **«Send N nye»:** pinsene du lager i Pek-modus i fanen, lagres i køen med en gang, som før. Så lenge noen av dem er
       aktive og ikke sendt noe sted, står en lime knapp med tallet på skinnen. Den åpner velgeren én gang for alle, og
-      «Ny økt i Terminal» gir én økt for alle (`POST /pins/send`, §5). Listen holdes av background per fane
+      «Ny økt i Terminal» gir én økt for alle (`POST /pins/send`, §5). Velgeren åpnes ved siden av skinnen, ikke over
+      knappene. Listen holdes av background per fane
       (`storage.session`), så den står etter en omlasting, og den nullstilles ikke når modusen slås på igjen: en Esc for
       mye skal ikke miste bunken. ⌘⏎ sender fortsatt bare den ene pinen.
     - **Velg i listen:** en boks foran hver pin (⇧-klikk velger alle imellom), og «velg alle» for hver side. Med de
       valgte: «Send» (bare aktive, maks 20, samme velger), «Fjern» (`wontfix`/`verified`, én «Angre» setter hver tilbake
       slik den var) og «Legg ved» (biblioteket åpnes ved siden av skinnen, og et klikk på et bilde legger det ved alle
-      de valgte; en pin som allerede har 10, hoppes over). Bare det som vises, gjelder: et annet filter tømmer valget.
+      de valgte; en pin som allerede har 10, hoppes over, og biblioteket sier det). «Send» og «Legg ved» tar maks 20
+      pins om gangen. Bare det som vises, gjelder: et annet filter tømmer valget.
       Er en valgt pin allerede levert til en økt, får økten den igjen med referansen.
     - Bare ekte klikk velger, sender og fjerner (`realPointerClick`), som resten av skinnen.
   - **På andre sider** (i Pek-modus): modusen av, biblioteket, hele siden som referanse og «Fanget her»: det denne fanen
@@ -551,8 +553,10 @@ etterpå. Spikes: `spikes/s10-references/`.
     biblioteket åpnet fra «Legg ved» på valgte pins i listen (#31), legger klikket bildet ved alle dem i stedet, til
     panelet lukkes. Pins får bare referanser lagt ved her, ingen tas av.
   - **Mange om gangen** (#31): en boks på hvert kort (⇧-klikk velger alle imellom), og en linje nederst for de valgte:
-    en `#tagg` på alle, en tagg av alle, «behold» på alle (eller av), «Slett» med én bekreftelse for alle, og «Legg ved»
-    (utkastet eller de valgte pinsene). Uten utkast, når biblioteket er åpnet på localhost: «Ny pin med disse», som
+    en `#tagg` på alle, en tagg av alle (også av agentens tagger, som biblioteket viser sammen med dine), «behold» på
+    alle (eller av), «Slett» med én bekreftelse for alle, og «Legg ved» (utkastet eller de valgte pinsene; maks 10 kort,
+    det en pin tar). Kortene endres ett og ett: et som allerede er borte, stopper ikke resten, og biblioteket sier hvor
+    mange som ikke fantes lenger. Uten utkast, når biblioteket er åpnet på localhost: «Ny pin med disse», som
     starter en pin for hele siden med referansene på, som du skriver i og sender til en økt. Det er slik referanser
     sendes til en økt: en pin, ikke en egen leveringsvei. Meldingene (`attachMany`, `newPinWith`, `bulkReferences`)
     godtas bare fra våre egne sider.
