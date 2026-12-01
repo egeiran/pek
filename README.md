@@ -126,6 +126,8 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   aktive, de som venter på deg og fiksede. Et klikk viser pinen på siden og åpner kortet, eller går til siden den er på.
   Pins uten element og for hele siden foldes ut i listen, med tråden og knappene.
 - **Pek-modus** vises med at knappen på skinnen lyser og en tynn ramme rundt vinduet: lime for pins, blå for referanser.
+- **Endre en pin:** blyanten på kortet gjør kommentaren til et felt (Enter lagrer, Esc avbryter), så lenge pinen ikke er
+  ferdig. Er den allerede levert til en økt, får økten den nye teksten med neste melding der.
 - **Kortet** på en prikk viser kommentaren, agentens notat og tråden, og har knapper for å sende pinen til en økt og
   fjerne den. For en sendt pin står det hvor den er og hva økten gjør nå («levert til «Pek #3» · jobber»). Har agenten spurt, klikker du i svarfeltet (eller «Svar» i toasten), skriver og trykker Enter.
 - **Biblioteket** er et flytende panel over siden (siden beholder bredden): dra det i toppen, slipp det nær en kant så

@@ -36,7 +36,8 @@ import { EditError, type TextEdits } from "./text-edit.js";
  */
 // 5: the reference bank (/refs) and references on pins (plan §7.11).
 // 6: selected text: `target.kind: "text"` on pins, and text references with typography (plan §7.12).
-export const PROTOCOL = 6;
+// 7: the user's comment can be changed (`PATCH /pins/:id` with `comment`); an older daemon dropped it without a word.
+export const PROTOCOL = 7;
 
 /** Starts new Claude sessions for «Send til → ny økt». Absent when `claude` is not on PATH. */
 export interface Launcher {
@@ -450,7 +451,7 @@ export function createPekServer(options: ServerOptions): Server {
         return send(res, status, { error: error.code, message: error.message });
       }
       if (error instanceof StoreError) {
-        const status = error.code === "not_found" ? 404 : error.code === "thread_full" || error.code === "too_many_references" ? 409 : 400;
+        const status = error.code === "not_found" ? 404 : error.code === "thread_full" || error.code === "too_many_references" || error.code === "not_active" ? 409 : 400;
         return send(res, status, { error: error.code, message: error.message });
       }
       log(`intern feil: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

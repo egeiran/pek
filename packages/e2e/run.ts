@@ -1824,6 +1824,21 @@ async function main(): Promise<void> {
     await pinRow(app, /ukens bønne i fet/).locator("[data-testid=pin-row]").click();
     await app.waitForURL(`${APP}/pricing`);
     await app.locator("pek-overlay .pek-card", { hasText: "ukens bønne i fet" }).waitFor({ timeout: 8000 });
+    await app.locator("pek-overlay [data-testid=locate]").waitFor({ timeout: 3000 }); // the sight blinks on it (1.12)
+  });
+
+  await step("a pin's comment can be changed on its card while it is to be done; the pin file has the new words (1.12)", async () => {
+    const card = app.locator("pek-overlay .pek-card", { hasText: "ukens bønne i fet" });
+    await card.locator("[data-testid=edit-comment]").click();
+    const field = app.locator("pek-overlay [data-testid=comment-editor] textarea");
+    await field.waitFor();
+    assertEqual(await field.inputValue(), "ukens bønne i fet", "the old words to change");
+    await app.keyboard.press("Meta+A");
+    await app.keyboard.type("ukens bønne i fet og litt større");
+    await app.keyboard.press("Enter");
+    await waitFor("the new words on disk", () => pinsOnDisk().some((pin) => pin.comment === "ukens bønne i fet og litt større"), 5000);
+    await app.locator("pek-overlay .pek-card", { hasText: "ukens bønne i fet og litt større" }).waitFor();
+    assertEqual(await field.count(), 0, "the field is gone after Enter");
   });
 
   await step("the frame is not in the picture: a pin for the whole page in Pek-modus has no lime line round it", async () => {

@@ -43,7 +43,7 @@ export const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
 
 export class StoreError extends Error {
   constructor(
-    readonly code: "not_found" | "bad_screenshot" | "bad_repo" | "thread_full" | "too_many_references",
+    readonly code: "not_found" | "bad_screenshot" | "bad_repo" | "thread_full" | "too_many_references" | "not_active",
     message: string,
   ) {
     super(message);
@@ -211,6 +211,13 @@ export class PinStore {
     return this.mutate(id, (pin) => {
       const statusChanged = update.status !== undefined && update.status !== pin.status;
       const next: Pin = { ...pin };
+      if (update.comment !== undefined && update.comment !== pin.comment) {
+        // The user's own words, changed in the browser: only while the pin is still to be done. Delivered to a
+        // session already: that session's hook brings it again, with the new words (plan §7.6).
+        if (!ACTIVE.includes(pin.status)) throw new StoreError("not_active", `#${pin.number} er ikke aktiv`);
+        next.comment = update.comment;
+        if (pin.deliverTo && pin.delivered) next.delivered = false;
+      }
       if (update.status !== undefined) next.status = update.status;
       if (update.statusNote !== undefined) next.statusNote = update.statusNote;
       // A note belongs to the status it was written for.

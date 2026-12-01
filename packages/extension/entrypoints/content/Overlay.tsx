@@ -210,6 +210,13 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const pendingOpen = useRef<{ id: string; until: number } | null>(null);
   /** The elements of the pins placed now, for «scroll to it» from the list. */
   const placedEls = useRef(new Map<string, Element>());
+  /** A pin just found from the list: its sight blinks on it for a moment, after the smooth scroll (1.12). */
+  const [locate, setLocate] = useState<string | null>(null);
+  /** The user's comment being changed on a card or in the list (1.12): which pin, and the words so far. */
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const focusEdit = useRef<string | null>(null);
   /** Pek cannot reach its daemon (down, no token, wrong token, too old): a warning on the rail (#26). */
   const [daemonProblem, setDaemonProblem] = useState<PekErrorCode | null>(null);
   const noteDaemon = useCallback((result: { ok: true } | { ok: false; error: PekErrorCode }) => {
@@ -727,11 +734,55 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       return;
     }
     setList(null);
-    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    goTo(el, pin.id);
     if (draftRef.current && !hasInput(draftRef.current)) setDraft(null);
     setOpenPin(pin.id);
     setFront("card");
   }, []);
+
+  /**
+   * Bring a pin's element into view (1.12): a smooth scroll, also sideways inside a scrolling container (a Gantt
+   * chart, a board), and then the sight blinks on it, so it is plain where it is even when nothing had to move.
+   */
+  function goTo(el: Element, id: string) {
+    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ block: "center", inline: "center", behavior: smooth ? "smooth" : "auto" });
+    setLocate(id);
+    setTimeout(() => setLocate((current) => (current === id ? null : current)), 1800);
+  }
+
+  /** «Endre»: the comment becomes a field with the words in it; Enter saves, Esc keeps the old ones. */
+  const startEditing = useCallback((pin: Pin) => {
+    focusEdit.current = pin.id;
+    setEditing({ id: pin.id, text: pin.comment });
+  }, []);
+
+  const saveComment = useCallback(
+    async (id: string) => {
+      const current = editingRef.current;
+      if (!current || current.id !== id) return;
+      const comment = current.text.trim();
+      const before = pinsRef.current.find((pin) => pin.id === id);
+      if (!comment || comment === before?.comment) {
+        setEditing(null);
+        return;
+      }
+      const result = await send("editPinComment", { id, comment });
+      if (!result.ok) {
+        showToast(result.error === "not_active" ? "Bare en pin som ikke er ferdig, kan endres." : ERROR_TEXT[result.error]);
+        return;
+      }
+      setEditing(null);
+      setPins((list) => list.map((pin) => (pin.id === id ? result.data : pin)));
+      // Delivered to a session already: its hook brings the new words with the next message there (plan §7.6).
+      showToast(
+        before?.deliverTo && before.delivered
+          ? `#${result.data.number} er endret. Økten får den nye teksten med neste melding der.`
+          : `#${result.data.number} er endret.`,
+      );
+    },
+    [showToast],
+  );
 
   /** Open this pin once its element is on the page, or its row in the list after 3 s (a render is due then). */
   function waitToOpen(id: string) {
@@ -765,7 +816,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     const wholePage = pin.target.kind === "area" && pin.target.wholePage;
     if (el) {
       pendingOpen.current = null;
-      el.scrollIntoView({ block: "center" });
+      goTo(el, pin.id);
       setOpenPin(pin.id);
       setFront("card");
     } else if (late || wholePage) {
@@ -1253,6 +1304,16 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         if (!event.isTrusted) return;
         // The focused field, from our root (a closed root hides it from composedPath() here).
         const field = shadow.activeElement;
+        if (field instanceof HTMLTextAreaElement && field.dataset.editPin) {
+          if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            void saveComment(field.dataset.editPin);
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            setEditing(null);
+          }
+          return;
+        }
         if (field instanceof HTMLTextAreaElement && field.dataset.replyPin) {
           if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
@@ -1362,7 +1423,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       for (const type of ISOLATED_EVENTS) if (type !== "keydown" && type !== "keyup") window.removeEventListener(type, onIsolated, options);
       window.removeEventListener("blur", onBlur);
     };
-  }, [isOurs, shadow, startDraft, startAreaDraft, startTextDraft, pointAt, toggleMode, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply]);
+  }, [isOurs, shadow, saveComment, startDraft, startAreaDraft, startTextDraft, pointAt, toggleMode, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply]);
 
   useEffect(() => {
     if (!draft || draft.saving) return;
@@ -1508,6 +1569,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   }
 
   const openPinData = openPin ? pagePins.find((pin) => pin.id === openPin) : undefined;
+  const locatePlaced = locate ? placed.find((entry) => entry.pin.id === locate) : undefined;
+  const locateRect = locatePlaced ? (locatePlaced.rects ? unionRect(locatePlaced.rects) : locatePlaced.rect) : null;
   const openPlaced = openPinData ? placed.find((entry) => entry.pin.id === openPinData.id) : undefined;
   const openPinRect = openPlaced?.rect;
   placedIds.current = new Set(placed.map((entry) => entry.pin.id));
@@ -1573,6 +1636,52 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       )}
     </>
   );
+  /** The user's comment as a field (1.12): Enter saves, Shift+Enter is a new line, Esc keeps the old words. */
+  const commentEditor = (pin: Pin) => (
+    <label className="pek-edit" data-testid="comment-editor">
+      <textarea
+        ref={(el) => {
+          if (el && focusEdit.current === pin.id) {
+            focusEdit.current = null;
+            el.focus();
+            el.setSelectionRange(el.value.length, el.value.length);
+          }
+        }}
+        data-edit-pin={pin.id}
+        className="pek-edit__input"
+        rows={3}
+        maxLength={LIMITS.comment}
+        value={editing?.id === pin.id ? editing.text : pin.comment}
+        onChange={(event) => {
+          // Only the user's own typing (lib/field-guard.ts), as in every field of ours.
+          const text = ownEdit(`comment-edit:${pin.id}`, editingRef.current?.text ?? "", event);
+          if (text !== null) setEditing((current) => (current && current.id === pin.id ? { ...current, text } : current));
+        }}
+      />
+      <span className="pek-keys">
+        <span className="pek-keys__k"><Kbd>⏎</Kbd>lagre</span>
+        <span className="pek-keys__k pek-keys__end"><Kbd>esc</Kbd></span>
+      </span>
+    </label>
+  );
+  /** «Endre» on a pin that is still to be done. */
+  const editButton = (pin: Pin) =>
+    ACTIVE_STATUSES.includes(pin.status) && editing?.id !== pin.id ? (
+      <button
+        type="button"
+        className="pek-button pek-button--ghost pek-button--icon"
+        data-testid="edit-comment"
+        aria-label="Endre kommentaren"
+        title="Endre kommentaren"
+        tabIndex={-1}
+        onClick={(event) => {
+          if (realPointerClick(event)) startEditing(pin);
+        }}
+      >
+        <PenIcon />
+      </button>
+    ) : null;
+
   // A daemon problem shows with ⌥, or when the page has dots (they may be stale): not on pages where you don't use Pek.
   // The rail stays while the daemon panel beside it is open (closed with its ×, or when contact is back).
   // The rail (#30): always in Pek-modus; else while the repo has active pins (the list is the overview), with ⌥,
@@ -1689,6 +1798,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         </button>
         {open && (
           <div className="pek-pins__detail">
+            {editing?.id === pin.id && commentEditor(pin)}
             {pin.statusNote && (
               <p className="pek-card__note">
                 <SparkIcon />
@@ -1698,6 +1808,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             {thread(pin)}
             <div className="pek-card__actions">
               <span style={{ marginLeft: "auto" }} />
+              {editButton(pin)}
               {ACTIVE_STATUSES.includes(pin.status) && (
                 <button
                   type="button"
@@ -1825,6 +1936,16 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         </div>
       )}
 
+      {/* Found from the list (1.12): the sight closes in on it once, after the scroll. */}
+      {locatePlaced && (
+        <div
+          key={`locate-${locatePlaced.pin.id}`}
+          className="pek-outline pek-outline--locate"
+          data-testid="locate"
+          style={{ top: locateRect!.y, left: locateRect!.x, width: locateRect!.width, height: locateRect!.height }}
+        />
+      )}
+
       {openPlaced && openPlaced.pin.target.kind === "area" && (
         <div className="pek-area pek-area--pin" style={{ top: openPlaced.rect.top, left: openPlaced.rect.left, width: openPlaced.rect.width, height: openPlaced.rect.height }} />
       )}
@@ -1883,7 +2004,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
               <CloseIcon />
             </button>
           </div>
-          <p className="pek-card__comment">{openPinData.comment}</p>
+          {editing?.id === openPinData.id ? commentEditor(openPinData) : <p className="pek-card__comment">{openPinData.comment}</p>}
           {openPinData.statusNote && (
             <p className="pek-card__note">
               <SparkIcon />
@@ -1905,6 +2026,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             </p>
           )}
           <div className="pek-card__actions">
+            {editButton(openPinData)}
             {ACTIVE_STATUSES.includes(openPinData.status) && (
               <button
                 type="button"

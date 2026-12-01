@@ -85,6 +85,8 @@ export interface RequestMap {
   sendPin: { request: { id: string; send: SendRequest }; response: { pin: Pin; delivery: Delivery } };
   /** The user's answer to the agent's question on a pin (plan §7.10). */
   replyToPin: { request: { id: string; text: string }; response: Pin };
+  /** Change the user's own comment on an active pin (1.12, protocol 7). */
+  editPinComment: { request: { id: string; comment: string }; response: Pin };
   /** «Fjern» and its «Angre» (plan §7.5). */
   setPinStatus: { request: { id: string; status: PinStatus }; response: Pin };
   editText: { request: { edit: TextEditRequest }; response: TextEditResult };

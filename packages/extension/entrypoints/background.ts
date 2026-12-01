@@ -444,6 +444,16 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ from: "user", text }),
     }),
+  editPinComment: async ({ id, comment }) => {
+    // Protocol 7: an older daemon would drop `comment` without a word, and the edit would seem to have worked.
+    const health = await daemon<{ protocol?: number }>("/health");
+    if ((health.protocol ?? 1) < 7) throw new PekError("old_daemon", "the daemon predates changing a comment");
+    return daemon<Pin>(`/pins/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ comment }),
+    });
+  },
   setPinStatus: ({ id, status }) =>
     daemon<Pin>(`/pins/${encodeURIComponent(id)}`, {
       method: "PATCH",

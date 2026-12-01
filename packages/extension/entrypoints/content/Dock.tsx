@@ -1,7 +1,7 @@
 // The rail and what opens beside it (plan §7.8, #30): one fixed dock on the middle of an edge, so a list or panel
 // is always next to the rail, towards the middle of the page, whichever edge it is on. Shared by the overlay
 // (localhost, pins) and the capture UI (other sites, references).
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { Surface } from "@/lib/look";
 import { DRAG_SLOP, nearestEdge, type Edge } from "@/lib/rail";
 import { GripIcon } from "@/lib/ui/icons";
@@ -32,6 +32,47 @@ export function Dock({
   children: ReactNode;
 }) {
   const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
+  /** Just landed on an edge: the other buttons come back after the pointer button (style.css, `data-landing`). */
+  const [landing, setLanding] = useState(false);
+  const rail = useRef<HTMLDivElement>(null);
+  /**
+   * While dragged, the rail is only its first button (Pek-modus, the pointer). Where that button was before the
+   * layout changed (taking hold, letting go), so it can glide from there instead of jumping (FLIP, 1.12).
+   */
+  const flip = useRef<{ kind: "lift" | "land"; from: DOMRect } | null>(null);
+  const firstRect = () => rail.current?.firstElementChild?.getBoundingClientRect() ?? null;
+
+  useLayoutEffect(() => {
+    const pending = flip.current;
+    flip.current = null;
+    const el = rail.current;
+    const to = el?.firstElementChild?.getBoundingClientRect();
+    if (!pending || !el || !to || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const dx = pending.from.left - to.left;
+    const dy = pending.from.top - to.top;
+    const easing = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+    if (pending.kind === "lift") {
+      // The pointer button glides from its place on the rail to the pointer, and rises a little.
+      el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "scale(1.08)", offset: 0.7 }, { transform: "none" }], { duration: 220, easing });
+      return;
+    }
+    // Letting go: the button glides to the edge, and the rail unrolls from it.
+    const box = el.getBoundingClientRect();
+    const right = Math.max(0, box.width - (to.right - box.left) - (to.left - box.left));
+    const bottom = Math.max(0, box.height - (to.bottom - box.top) - (to.top - box.top));
+    // Easing per step (not for the whole), so the glide ends before the unrolling begins.
+    el.animate(
+      [
+        { transform: `translate(${dx}px, ${dy}px)`, clipPath: `inset(0 ${right}px ${bottom}px 0 round 999px)`, easing },
+        { transform: "none", clipPath: `inset(0 ${right}px ${bottom}px 0 round 999px)`, offset: 0.45, easing },
+        { transform: "none", clipPath: "inset(0 0 0 0 round 999px)" },
+      ],
+      { duration: 460 },
+    );
+    setLanding(true);
+    const timer = setTimeout(() => setLanding(false), 700);
+    return () => clearTimeout(timer);
+  }, [ghost !== null, edge]);
   const press = useRef<{ x: number; y: number; id: number } | null>(null);
   const dragging = useRef(false);
   /** A drag ended on a button: its click must not run. */
@@ -64,6 +105,8 @@ export function Dock({
     if (!dragging.current) {
       if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_SLOP) return;
       dragging.current = true;
+      const from = firstRect();
+      if (from) flip.current = { kind: "lift", from };
       if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
     }
     setGhost({ x: event.clientX, y: event.clientY });
@@ -71,6 +114,8 @@ export function Dock({
   const end = (event: ReactPointerEvent<HTMLDivElement>) => {
     const start = press.current;
     const wasDragging = dragging.current;
+    const from = wasDragging ? firstRect() : null;
+    if (from) flip.current = { kind: "land", from };
     reset();
     if (!start || !wasDragging) return;
     swallowClick.current = true;
@@ -78,8 +123,15 @@ export function Dock({
   };
 
   return (
-    <div className="pek-dock" data-edge={edge} data-dragging={ghost ? true : undefined} style={ghost ? { left: ghost.x, top: ghost.y } : undefined}>
+    <div
+      className="pek-dock"
+      data-edge={edge}
+      data-dragging={ghost ? true : undefined}
+      data-landing={landing || undefined}
+      style={ghost ? { left: ghost.x, top: ghost.y } : undefined}
+    >
       <div
+        ref={rail}
         className="pek-rail"
         data-surface={surface}
         role="toolbar"

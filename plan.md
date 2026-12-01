@@ -126,12 +126,12 @@ limes inn én gang i extensionens innstillinger).
 
 | Metode | Path | Beskrivelse |
 |---|---|---|
-| GET | `/health` | `{ ok: true, version, protocol }`. `protocol` (nå 6: markert tekst på pins og tekstreferanser med typografi, §7.12; 5 var banken) økes når hooken eller extensionen avhenger av en API-endring; `pek doctor` sier fra om en daemon som må startes på nytt. |
+| GET | `/health` | `{ ok: true, version, protocol }`. `protocol` (nå 7: kommentaren kan endres med `PATCH`; 6 var markert tekst og tekstreferanser, §7.12; 5 banken) økes når hooken eller extensionen avhenger av en API-endring; `pek doctor` sier fra om en daemon som må startes på nytt. |
 | GET | `/resolve?origin=http://localhost:3000` | `{ repo: "/abs/path" \| null }` |
 | POST | `/pins` | Body: `PinCreate` (+ valgfri `screenshotPngBase64`). Felter som eies av daemonen (`id`, `number`, `repo`, `status`, `delivered`, `deliverTo`, `deliveredTo`, tidsstempler) fjernes ved validering. `deliverTo`/`deliveredTo` (valgfrie UUID-er, M2) sier hvilken Claude-økt pinen er sendt og levert til; ikke et brudd, så `PIN_SCHEMA_VERSION` er fortsatt 1. Returnerer `Pin`. Grensene i skjemaet håndheves her (`LIMITS` i `shared/src/limits.ts`): kommentar 4000 tegn, tekst 200, selector 1000, komponentkjede maks 6 navn à 100 tegn, maks 40 klasser, tittel og aria-label 500, maks 60 computed styles, outerHTML 2 kB, 10 console-feil. Mye av dette styres av siden og havner i agentens kontekst. Extensionen kutter før den sender, så en rar side ikke stopper lagringen. **Markert tekst** (§7.12) er `target.kind: "text"`: `exact` (maks 1000 tegn), `prefix`/`suffix` (maks 64 hver), og `selector`, `tagName`, `componentChain` og `rect` for elementet som rommer hele markeringen. Bare en utvidelse av unionen, så `PIN_SCHEMA_VERSION` er fortsatt 1 (en økning ville avvist alle lagrede pins); en eldre daemon avviser en tekstpin med 400, så extensionen sjekker protokoll 6 først. |
 | GET | `/pins?repo=…&status=open,needs_input` | Liste av `Pin`, sortert på nummer. `repo` må være en absolutt git-root. |
 | GET | `/pins/:id` | `Pin` |
-| PATCH | `/pins/:id` | `PinUpdate` (status, `statusNote` maks 280 tegn) |
+| PATCH | `/pins/:id` | `PinUpdate` (status, `statusNote` maks 280 tegn, og brukerens `comment`, 1.12). En ny `comment` godtas bare på en aktiv pin (ellers 409 `not_active`); er pinen levert til en økt, settes `delivered: false`, så øktens hook leverer den igjen med de nye ordene. MCP sender aldri `comment`: agenten kan ikke endre det du skrev. |
 | GET | `/pins/:id/screenshot` | PNG. `?reference=n` (1–10): bildet av pinens n-te referanse, `&filmstrip=1` filmstripen. Funnet ut fra plassen, aldri fra feltet i pin-filen. |
 | POST | `/pins/:id/messages` | Legg til melding (§7.10). Fra `agent`: spørsmål, status blir `needs_input`. Fra `user`: var trådens siste ord agentens, er det et svar: `delivered: false`, rettet mot økten som hadde den (`deliveredTo`), og `open` (`in_progress` bare hvis agenten jobber med den i en økt). Det gjelder uansett hva statusen ble i mellomtiden, for feltet på siden kan være 2 s gammelt (gjennomgangen 29.11). Sesjoner som har hørt om pinen i køen, får høre om den igjen. Ellers er det en kommentar som ikke endrer noe annet. Full tråd (`LIMITS.thread`, 500) → 409 `thread_full`. |
 | POST | `/pins/:id/replies` | `{ pin, replies }`: brukerens meldinger etter agentens siste spørsmål. Å lese dem teller som levert (`delivered: true`), så hooken gjentar dem ikke, men bare når leveringen som venter, er svaret selv: er pinen sendt til en annen økt siden, er den den øktens. |
@@ -380,17 +380,23 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
 - **Skinnen** (1.12, [#30](https://github.com/egeiran/pek/issues/30)): stedet du styrer Pek fra. En dokk
   (`Dock.tsx`, felles for overlayet og fangingen) midt på én kant, med skinnen og det som åpnes ved siden av den, alltid
   mot midten av siden.
-  - **Flyttes:** ta tak i grepet nederst (eller mellom knappene) og dra; når du slipper, går den til nærmeste kant
+  - **Flyttes:** ta tak i grepet nederst (eller mellom knappene) og dra. Mens den dras, er den bare pekerknappen, som
+    glir fra skinnen til pekeren; når du slipper, glir den til kanten og skinnen ruller seg ut fra den (FLIP med Web
+    Animations, av med `prefers-reduced-motion`, 1.12). Når du slipper, går den til nærmeste kant
     (venstre, høyre, topp, bunn; vannrett oppe og nede, `lib/rail.ts`). Én plass for alle sider (`pek:rail`). Bare ekte
     trykk drar. Grepet tar pekeren med en gang (`setPointerCapture`), en knapp først når pekeren har flyttet seg: Chrome
     sender klikket til elementet som holder pekeren, så å ta den med en gang ville gjort hvert klikk på en knapp til et
     klikk på skinnen.
   - **På localhost:** Pek-modus av/på, **pin-listen** (alle pins i repoet: denne siden først, så de andre sidene etter
     sti; filter Aktive, Venter på deg, Fikset; pins uten element og for hele siden er merket i listen og foldes ut med tråd
-    og knapper der; et klikk på en pin med prikk scroller dit og åpner kortet, en pin på en annen side går dit og åpnes
+    og knapper der; et klikk på en pin med prikk scroller mykt dit, også sidelengs i en container som scroller, siktet
+    blinker på elementet og kortet åpnes; en pin på en annen side går dit og åpnes
     når siden er lastet, med samme origin og pinens sti, aldri adressen i pin-filen), ny pin for hele siden, biblioteket
     (åpnes ved siden av skinnen), fiksede pins og daemonvarselet. Den vises i Pek-modus, med ⌥, og når repoet har aktive
     pins (oversikten skal alltid kunne nås).
+  - **Endre kommentaren** (1.12): blyanten på kortet (eller i en utfoldet rad i listen) gjør kommentaren til et felt;
+    Enter lagrer, Esc beholder den gamle. Bare på en pin som ikke er ferdig. Er den levert til en økt, får økten den igjen
+    med de nye ordene ved neste melding (§5 `PATCH`, protokoll 7).
   - **På andre sider** (i Pek-modus): modusen av, biblioteket, hele siden som referanse og «Fanget her»: det denne fanen
     har lagret på siden mens den var åpen, med «Angre» de første 2 minuttene. Ingenting fra banken vises der (§7.11);
     notat og tagger endres i biblioteket.

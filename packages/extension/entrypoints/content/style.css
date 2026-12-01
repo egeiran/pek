@@ -636,6 +636,15 @@
   box-shadow: inset 0 1px 0 var(--hi), var(--shadow), 0 0 0 2px var(--mark);
 }
 
+/* Dragged, the rail is only its pointer button (1.12); Dock.tsx glides it to the pointer and back to an edge. */
+.pek-dock[data-dragging] .pek-rail > :not(:first-child) {
+  display: none;
+}
+
+.pek-dock[data-landing] .pek-rail > :not(:first-child) {
+  animation: pek-rail-in 0.24s var(--ease-out) 0.26s both;
+}
+
 .pek-rail {
   animation: pek-fade var(--dur) ease-out both;
   user-select: none;
@@ -774,6 +783,50 @@
 .pek-loose__comment {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* ---------- finding a pin, and changing its comment (1.12) ---------- */
+
+.pek-outline--locate {
+  animation: pek-locate 1.6s var(--ease-out) 0.35s both;
+}
+
+.pek-outline--locate::after {
+  display: none;
+}
+
+.pek-edit {
+  display: block;
+  margin: 2px 0 8px;
+  padding: 8px 10px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--field);
+}
+
+.pek-edit:focus-within {
+  border-color: var(--mark);
+}
+
+.pek-edit__input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  max-height: 200px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: var(--fs-lg)/1.4 var(--sans);
+  resize: none;
+  field-sizing: content;
+  caret-color: var(--mark);
+}
+
+.pek-edit .pek-keys {
+  margin-top: 6px;
 }
 
 /* ---------- the pin list on the rail (#30) ---------- */
@@ -1181,6 +1234,20 @@
 /* The corners close in once when a pin locks onto its element. */
 @keyframes pek-lock {
   from { opacity: 0.4; transform: scale(1.04); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Found from the list (1.12): the sight closes in on the element once, holds, and goes. */
+@keyframes pek-locate {
+  0% { opacity: 0; transform: scale(1.18); }
+  25% { opacity: 1; transform: none; }
+  75% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: none; }
+}
+
+/* The rail lands on its edge (1.12): the other buttons come back after the pointer button. */
+@keyframes pek-rail-in {
+  from { opacity: 0; transform: scale(0.6); }
   to { opacity: 1; transform: none; }
 }
 
