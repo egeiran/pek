@@ -1,6 +1,6 @@
 import type { SessionInfo } from "@pek/shared";
 import { describe, expect, it } from "vitest";
-import { ago, deliveryLabel, nextPermission, pickerOptions, sessionMeta, sessionPrompt, sessionTitle } from "@/lib/picker";
+import { ago, deliveryLabel, nextPermission, pickerOptions, pinsLabel, sessionMeta, sessionPrompt, sessionTitle } from "@/lib/picker";
 
 const session = (overrides: Partial<SessionInfo> = {}): SessionInfo => ({
   sessionId: "9d2c51f1-e362-4ed1-9c22-9d1ef699f30c",
@@ -65,5 +65,14 @@ describe("where a sent pin is", () => {
     expect(deliveryLabel(true, undefined, true, "busy")).toBe("levert · jobber");
     // A session that is gone has no state to report.
     expect(deliveryLabel(false, undefined, true, undefined)).toBe("i kø hos en økt som ikke kjører lenger");
+  });
+});
+
+describe("the pins the picker sends (#31)", () => {
+  it("names up to four, then counts them", () => {
+    expect(pinsLabel([3])).toBe("#3");
+    expect(pinsLabel([3, 4])).toBe("#3 og #4");
+    expect(pinsLabel([3, 4, 5])).toBe("#3, #4 og #5");
+    expect(pinsLabel([1, 2, 3, 4, 5, 6, 7])).toBe("7 pins");
   });
 });

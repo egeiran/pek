@@ -398,6 +398,18 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   - **Endre kommentaren** (1.12): blyanten på kortet (eller i en utfoldet rad i listen) gjør kommentaren til et felt;
     Enter lagrer, Esc beholder den gamle. Bare på en pin som ikke er ferdig. Er den levert til en økt, får økten den igjen
     med de nye ordene ved neste melding (§5 `PATCH`, protokoll 7).
+  - **Mange om gangen** ([#31](https://github.com/egeiran/pek/issues/31), 1.12):
+    - **«Send N nye»:** pinsene du lager i Pek-modus i fanen, lagres i køen med en gang, som før. Så lenge noen av dem er
+      aktive og ikke sendt noe sted, står en lime knapp med tallet på skinnen. Den åpner velgeren én gang for alle, og
+      «Ny økt i Terminal» gir én økt for alle (`POST /pins/send`, §5). Listen holdes av background per fane
+      (`storage.session`), så den står etter en omlasting, og den nullstilles ikke når modusen slås på igjen: en Esc for
+      mye skal ikke miste bunken. ⌘⏎ sender fortsatt bare den ene pinen.
+    - **Velg i listen:** en boks foran hver pin (⇧-klikk velger alle imellom), og «velg alle» for hver side. Med de
+      valgte: «Send» (bare aktive, maks 20, samme velger), «Fjern» (`wontfix`/`verified`, én «Angre» setter hver tilbake
+      slik den var) og «Legg ved» (biblioteket åpnes ved siden av skinnen, og et klikk på et bilde legger det ved alle
+      de valgte; en pin som allerede har 10, hoppes over). Bare det som vises, gjelder: et annet filter tømmer valget.
+      Er en valgt pin allerede levert til en økt, får økten den igjen med referansen.
+    - Bare ekte klikk velger, sender og fjerner (`realPointerClick`), som resten av skinnen.
   - **På andre sider** (i Pek-modus): modusen av, biblioteket, hele siden som referanse og «Fanget her»: det denne fanen
     har lagret på siden mens den var åpen, med «Angre» de første 2 minuttene. Ingenting fra banken vises der (§7.11);
     notat og tagger endres i biblioteket.
@@ -535,7 +547,15 @@ etterpå. Spikes: `spikes/s10-references/`.
     lese den (S10b, også under streng CSP). Den snakker med daemonen bare via background, og meldingene den bruker
     (`libraryReferences`, `updateReference`, `libraryDraft`, `toggleOnDraft`) godtas bare fra våre egne sider.
   - Søk (notat, beskrivelse, tagger, side, tittel), tagger, «behold», slett (to klikk), «utløper om N d», og et klikk
-    på et bilde legger det ved (eller tar det av) utkastet i panelets egen fane, ellers det nyeste utkastet.
+    på et bilde legger det ved (eller tar det av) utkastet i panelets egen fane, ellers det nyeste utkastet. Er
+    biblioteket åpnet fra «Legg ved» på valgte pins i listen (#31), legger klikket bildet ved alle dem i stedet, til
+    panelet lukkes. Pins får bare referanser lagt ved her, ingen tas av.
+  - **Mange om gangen** (#31): en boks på hvert kort (⇧-klikk velger alle imellom), og en linje nederst for de valgte:
+    en `#tagg` på alle, en tagg av alle, «behold» på alle (eller av), «Slett» med én bekreftelse for alle, og «Legg ved»
+    (utkastet eller de valgte pinsene). Uten utkast, når biblioteket er åpnet på localhost: «Ny pin med disse», som
+    starter en pin for hele siden med referansene på, som du skriver i og sender til en økt. Det er slik referanser
+    sendes til en økt: en pin, ikke en egen leveringsvei. Meldingene (`attachMany`, `newPinWith`, `bulkReferences`)
+    godtas bare fra våre egne sider.
   - Iframen klippes ikke til de runde hjørnene: headless Chrome sender ingen klikk inn i en iframe fra en annen
     prosess som er klippet slik (S10d). I e2e-skjermbilder tegnes biblioteket dobbelt så stort (S10e: headless med
     `deviceScaleFactor`); i en vanlig Chrome er det riktig.
@@ -544,8 +564,13 @@ etterpå. Spikes: `spikes/s10-references/`.
   «Agenten vil at du velger: …» med «Velg», som åpner biblioteket på valget. Biblioteket viser også åpne valg som
   banner. Valget lever i daemonens minne (en time); det varige er `pickedCount`/`passedCount` på referansene.
 - **Smaksprofil og forslag:** `~/.pek/taste.md` (maks 3000 tegn) skrives av agenten med `taste` og kan rettes under
-  Referanser i innstillingene. Agentens forslag ligger i banken som `suggested` (bare adresse og hvorfor, maks 20,
-  14 dager) og vises i biblioteket med «Åpne» og «Avvis».
+  Referanser i innstillingene. Agentens forslag ligger i banken som `suggested` (adresse, hvorfor og plakat, maks 20,
+  14 dager) og står **først i rutenettet som plakater** (#32): fargene som striper der bildet står, tittelen stort,
+  verten lite og fonten under, merket «fra agenten» med gnisten og en stiplet blå kant, og «hvorfor» i tooltip. Uten
+  farger står verten stort på referansefargen. Tittel og font er tekst; fargene er `#rrggbb`, sjekket av daemonen og
+  igjen av background før de havner i en `style`. «Åpne» og «Avvis»; å fange fra samme side oppfyller forslaget. «Åpne»
+  starter ikke Pek-modus i den nye fanen (det ville krevd `<all_urls>`); tooltip sier ⌥⇧P. Ved søk eller tagg vises de
+  ikke.
 - **Innstillingene:** fanene «Generelt» og «Referanser». Referanser er bibliotekssiden i innstillingsmodus
   (`bank.html?mode=settings`) i en iframe: overlayets tokens (`lib/ui/tokens.css`, #26), ikke den gamle stilen.
 - **Skills:** `pek install` skriver `<claudeDir>/skills/pek-reference/SKILL.md` (Claude laster den selv når en pin har
@@ -731,13 +756,17 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   over alle pins (siden først, så resten av repoet) og biblioteket. Pillen øverst fjernes: modusknappen lyser, og en tynn
   ramme går rundt vinduet (lime for pins, blå for referanser). Ikonet i verktøylinjen slår på modusen i stedet for å
   åpne biblioteket.
-- [ ] Bulk i Pek-modus ([#31](https://github.com/egeiran/pek/issues/31)). Besluttet 1.12: alle fire variantene. Pins fra
-  modusen lagres i køen med en gang og sendes samlet med «Send N til økt» (én ny Terminal-økt for alle, krever en ny
-  sendemåte for flere pins). I tillegg avkrysning i pin-listen, flere elementer i én pin (ny `target`, endring i
-  dataformatet) og bulk for referanser i biblioteket. Tagger bare på referanser (§12).
-- [ ] «Fang» på Generelt og agentens forslag som plakater ([#32](https://github.com/egeiran/pek/issues/32)). Besluttet
-  1.12: hele «Fang» flyttes fra Referanser til Generelt i innstillingene. Forslag fra agenten står i rutenettet som
-  plakater: `suggest_reference` får valgfri tittel, palett og font, siden Pek ikke kan hente et bilde (§12).
+- [x] Mange om gangen ([#31](https://github.com/egeiran/pek/issues/31), del 1, 2 og 4; 1.12): «Send N nye» på skinnen
+  for pinsene fra Pek-modus (én ny Terminal-økt for alle, `POST /pins/send`, protokoll 8), avkrysning i pin-listen
+  (send, fjern med én «Angre», legg ved en referanse) og i biblioteket (tagg på og av, behold, slett, legg ved, «Ny pin
+  med disse»). Tagger bare på referanser (§12). Avvik fra issuen: «N nye» nullstilles ikke når modusen startes igjen,
+  bare når pinsene er sendt; «send referanser til en økt» er «Ny pin med disse» (en pin for hele siden), ikke en egen
+  leveringsvei. §7.8, §7.11.
+- [ ] Flere elementer i én pin ([#35](https://github.com/egeiran/pek/issues/35), flyttet ut av #31 del 3): ⇧-klikk i
+  Pek-modus, ny `target`, endring i dataformatet.
+- [x] «Fang» på Generelt og agentens forslag som plakater ([#32](https://github.com/egeiran/pek/issues/32)). «Fang» ble
+  flyttet i #34. 1.12: forslagene står først i rutenettet som plakater: `suggest_reference` tar tittel, palett
+  (`#rrggbb`) og font, siden Pek ikke kan hente et bilde (§5, §6, §7.11, §12). Skillene ber agenten fylle dem ut.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på

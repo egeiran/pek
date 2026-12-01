@@ -17,6 +17,19 @@ Last extensionen på nytt (daemonen er uendret).
       (vannrett oppe og nede). Last siden på nytt, og åpne en annen side: den er der du la den.
 - [ ] **Endre en pin:** blyanten på kortet til en åpen pin: skriv om kommentaren og trykk Enter. `.pek/pins/` har den nye
       teksten. Gjør det samme på en pin du har sendt til en økt: neste melding der har pinen med den nye teksten.
+- [ ] **Send N nye (#31):** slå på Pek-modus (⌥⇧P), pek på tre ting og lagre dem med Enter. En lime knapp med «3» står
+      på skinnen. Trykk Esc (modusen av): knappen står. Klikk den: velgeren sier «Send #a, #b og #c til». Velg «Ny økt i
+      Terminal»: ett vindu, og prompten nevner alle tre. Knappen er borte.
+- [ ] **Velg i listen (#31):** åpne pin-listen, kryss av én pin og ⇧-klikk en lenger ned: alle imellom er valgt. Linjen
+      nederst sier «N valgt». «Fjern»: de forsvinner; «Angre» i toasten: hver er tilbake slik den var. Velg to aktive og
+      trykk biblioteksknappen i linjen: biblioteket åpnes og sier «Klikk et bilde for å legge det ved #a og #b». Klikk et
+      bilde: begge pinsene har referansen (`.pek/pins/`).
+- [ ] **Biblioteket, mange om gangen (#31):** kryss av to kort (⇧-klikk). Skriv `#test` i feltet nederst og trykk Enter:
+      begge har taggen. Klikk `#test ×`: borte igjen. «Behold» på alle. «Slett» spør «Slett 2?» først. Lukk biblioteket,
+      åpne det fra skinnen uten utkast, velg to kort og «Ny pin med disse»: en pin for hele siden åpnes med begge på.
+- [ ] **Forslag som plakat (#32):** be en agent kjøre `/pek-inspire` eller `suggest_reference` med tittel, farger og font.
+      Forslaget står først i biblioteket, med fargene som striper, tittelen og fonten, merket «fra agenten»; hold musa
+      over det for «hvorfor». «Avvis» fjerner det.
 - [ ] **Pin-listen:** knappen under modusknappen viser tallet på aktive pins (en oransje prikk når en venter på deg).
       Listen har denne siden først og så de andre sidene. Klikk en pin med prikk: siden scroller dit og kortet åpnes.
       Siden glir dit og siktet blinker på elementet. Klikk en pin på en annen side: Pek går dit og åpner den. Pins uten element og for hele siden er merket og foldes ut.
@@ -181,6 +194,7 @@ som allerede kjører?
 | Referanser i ekte Chrome (13 steg): lytteren er av som standard; ⌥⇧-klikk på en annen side lagrer notat, tagger, designverdier og bilde uten at knappens handler kjører; siden kan ikke fake ⌥⇧-klikk; «Legg ved utkastet» fra en annen fane; «som denne» og biblioteket (søk, behold, legg ved, dra, fest, pille, verktøylinjeikonet; siden kan ikke lese det); et valg fra MCP via toasten til pinen; forslag, smaksprofil og Referanser-fanen; et ekte filmstripe-opptak; ⇧-tapp tilbake til pin; «aldri her» og fangemodus | `pnpm e2e` | 43/43 grønne (hele løkken) |
 | Pek-modus og markert tekst (§7.12, 1.12): tekstankring (mellomromsmodell, sitat, prefix/suffix, på tvers av elementer), stabile selectorer (#8), merkepennen i bildet, typografi, modus-køen, skjema og `summarizePin`, MCP med tekstpin og typografi i gjerdet | `pnpm -r test` | 431 grønne (shared 35, extension 135, daemon 261) |
 | Skinnen (#30) og «Fang» på Generelt (#32), 1.12: plasseringen på fire kanter, pin-listen (gruppering, filter, navigasjon bare til stien pinen står under) | `pnpm -r test` | 440 grønne (shared 36, extension 142, daemon 262) |
+| Mange om gangen (#31) og plakater (#32), 1.12: `POST /pins/send` (én Terminal-økt for alle, alt eller ingenting, tilbake slik det var når Terminal feiler, blandede repoer), en referanse lagt ved en levert pin leveres igjen, plakatens felt og farger (bare `#rrggbb`) gjennom HTTP og den bygde MCP-shimen, valget (klikk, ⇧-spenn, velg alle, bare det som vises), navnene i velgeren | `pnpm -r test` | TALL |
 | Skinnen i ekte Chrome (7 nye steg): rammen og den lysende knappen, draget i grepet og plassen etter reload, at siden ikke kan dra den, pin-listen og en pin som åpnes på en annen side, rammen ikke i bildet, ikonet slår modusen av og på, skinnen på en annen side («hele siden», «Fanget her» med angre), og det vanlige bygget med lukket root: svar til agenten på siden og at `window.find` ikke finner listens tekst; blinket når en pin finnes fra listen, og endring av en kommentar | `pnpm e2e` | 57/57 grønne (hele løkken) |
 | Pek-modus i ekte Chrome (6 nye steg): modusen på localhost (hover og klikk uten tast, siden får ikke klikket, står etter lagring, scroll, Esc, sidens modal ser ikke Esc, syntetiske trykk gjør ingenting); tekstpin med sitat, komponent og merkepenn i bildet, `list_pins`/`get_pin`; markering på tvers og etter reload; ⌥-klikk i egen markering, ikke i sidens; et roterende ord (#8); tekstreferanse med typografi på en annen side | `pnpm e2e` | 50/50 grønne (hele løkken) |
 | Hele løkken i ekte Chrome uten agent (30 steg, inkl. rediger tekst og angre). Inkluderer at siden ikke kan lage falske pins eller styre velgeren, at tekst siden setter inn i et felt ikke blir med ved neste tastetrykk, at siden ikke kan sende et svar med et Enter den styrer inn i feltet, at ⌥ under sidens eget trykk lar siden få slippet, at «hele siden» lukker velgeren, at et skjult element gir en pin uten element, at ⌥-klikk mens siden laster ikke laster ned, at kort og utkast ikke legger seg oppå hverandre, og «Send til økt» med en falsk `claude` og Terminal | `pnpm e2e` | 30/30 grønne |

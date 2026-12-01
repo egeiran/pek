@@ -727,6 +727,15 @@
 .pek-rail__btn[data-kind="new-page"] svg,
 .pek-rail__btn[data-kind="page"] svg { color: var(--accent-text); }
 
+/* «Send N nye» (#31): the one thing waiting to be done with what the mode made, in the mode's own colour. */
+.pek-rail__btn[data-kind="send-fresh"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 1px var(--accent-edge);
+}
+.pek-rail__btn[data-kind="send-fresh"]:hover { filter: brightness(1.06); }
+.pek-rail__btn[data-kind="send-fresh"] svg { color: var(--on-accent); }
+
 .pek-rail__n {
   position: absolute;
   right: -1px;
@@ -966,7 +975,103 @@
 }
 
 .pek-pins__detail {
-  padding: 2px 8px 8px;
+  padding: 2px 8px 8px 34px;
+}
+
+/* ---- picking several in the list (#31) ---- */
+
+.pek-pins__line,
+.pek-pins__section {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.pek-pins__section {
+  align-items: center;
+  margin-top: 6px;
+}
+
+.pek-pins__section .pek-pins__route {
+  margin: 4px 2px;
+}
+
+.pek-pins__line .pek-pins__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.pek-pins__check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 8px 4px 0 6px;
+  padding: 0;
+  border: 1.5px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: transparent;
+  cursor: pointer;
+  opacity: 0.4;
+  transition: opacity var(--dur-fast), background-color var(--dur-fast);
+}
+
+.pek-pins__section .pek-pins__check {
+  margin-top: 0;
+}
+
+.pek-pins__check svg {
+  width: 11px;
+  height: 11px;
+}
+
+.pek-pins__line:hover .pek-pins__check,
+.pek-pins__section:hover .pek-pins__check,
+.pek-pins[data-picking] .pek-pins__check {
+  opacity: 1;
+}
+
+.pek-pins__check[aria-checked="true"],
+.pek-pins__check[aria-checked="mixed"] {
+  border-color: var(--accent-edge);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.pek-pins__mixed {
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--on-accent);
+}
+
+.pek-pins__row[data-picked] .pek-pins__main {
+  background: rgb(var(--lime-rgb) / 0.1);
+}
+
+.pek-pins__bulk {
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  padding: 8px var(--space-5);
+  border-top: 1px solid var(--hairline);
+  background: var(--panel-solid);
+}
+
+.pek-pins__bulk-n {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pek-pins__bulk .pek-button--primary svg {
+  width: 13px;
+  height: 13px;
 }
 
 .pek-pins__empty {

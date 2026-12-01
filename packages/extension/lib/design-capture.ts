@@ -186,6 +186,12 @@ export function parseTags(raw: string): { note: string; tags: string[] } {
   return { note, tags };
 }
 
+/** One tag typed in the library (#31), «#Luftig» or «luftig» → «luftig»; null when it is not a tag. */
+export function normalizeTag(raw: string): string | null {
+  const match = /^#?([\p{L}\p{N}_-]{1,30})$/u.exec(raw.trim());
+  return match?.[1] ? match[1].toLowerCase() : null;
+}
+
 function pageAddress(win: Window): Pick<ReferenceCapture, "url" | "title"> {
   const title = win.document.title.trim().slice(0, LIMITS.label);
   // Background replaces it with the tab's own address (also without query and fragment).

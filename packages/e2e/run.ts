@@ -1173,8 +1173,14 @@ async function main(): Promise<void> {
     assertEqual(await panel.locator("code").textContent(), "pek start", "the command as code, not in backticks");
     await page.waitForTimeout(400); // past the entrance animation
     await page.screenshot({ path: join(shotsDir, "15-daemon-down.png") });
-    await sw.evaluate(async ([t, port]) => chrome.storage.local.set({ "pek:settings": { token: t, port } }), [token, DAEMON_PORT] as const);
+    // «Prøv igjen» while it is still down: the panel stays, with the same problem.
     await panel.getByRole("button", { name: "Prøv igjen" }).click();
+    await page.waitForTimeout(300);
+    assertEqual(await panel.count(), 1, "the panel after a retry that fails");
+    await sw.evaluate(async ([t, port]) => chrome.storage.local.set({ "pek:settings": { token: t, port } }), [token, DAEMON_PORT] as const);
+    // Back: «Prøv igjen» asks at once. The pin poll (every 2 s) may notice first and close the panel itself, so the
+    // click is a race the test must not lose; what counts is that the warning goes.
+    await panel.getByRole("button", { name: "Prøv igjen" }).click({ timeout: 2000 }).catch(() => {});
     await waitFor("the warning goes", async () => (await status.count()) === 0 && (await panel.count()) === 0, 8000);
   });
 
@@ -1411,15 +1417,24 @@ async function main(): Promise<void> {
   });
 
   await step("suggestions show in the library; the taste profile is on «Referanser», «Fang» on «Generelt» (#32)", async () => {
-    await mcp.callTool({ name: "suggest_reference", arguments: { url: `${OTHER}/`, why: "samme luftige kort som du har lagret" } });
+    await mcp.callTool({
+      name: "suggest_reference",
+      arguments: { url: `${OTHER}/`, why: "samme luftige kort som du har lagret", title: "Luftige kort", palette: ["#F4F1EA", "#1a1a1a", "#c2410c"], font: "Inter" },
+    });
     await mcp.callTool({ name: "taste", arguments: { markdown: "Liker luftige kort og store radier." } });
     const options = await context.newPage();
     await options.goto(`chrome-extension://${extensionId}/options.html#referanser`);
     const references = options.frameLocator("iframe.references");
     await waitFor("taste in the settings", async () => (await references.locator("[data-testid=taste]").inputValue().catch(() => "")) === "Liker luftige kort og store radier.", 8000);
     assertEqual(await references.locator("[data-testid=all-sites]").count(), 0, "«Fang» is not on «Referanser» any more");
-    await references.locator("[data-testid=suggestions-toggle]").click();
-    assert((await references.locator("[data-testid=suggestion]").textContent())?.includes("samme luftige kort"), "the suggestion and why");
+    // The agent's poster in the grid (#32): its colours as stripes, its title, the font; «why» in the tooltip.
+    const poster = references.locator("[data-testid=suggestion]");
+    await poster.waitFor();
+    assertEqual(await poster.locator("[data-testid=poster-stripes] > span").count(), 3, "the poster's colours");
+    assertEqual(await poster.locator("[data-testid=poster-stripes] > span").first().evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(244, 241, 234)", "the first colour");
+    assertEqual(await poster.locator(".pek-lib-poster__title").textContent(), "Luftige kort", "the poster's title");
+    assert((await poster.textContent())?.includes("Inter"), "the font on the poster");
+    assert((await poster.getAttribute("title"))?.includes("samme luftige kort"), "«why» in the tooltip");
     await options.screenshot({ path: join(shotsDir, "14-settings-references.png") });
     await options.goto(`chrome-extension://${extensionId}/options.html`);
     await options.locator("[data-testid=all-sites]").waitFor();
@@ -1857,6 +1872,140 @@ async function main(): Promise<void> {
     await mcp.callTool({ name: "set_status", arguments: { id: whole.id, status: "wontfix" } });
     await app.keyboard.press("Escape");
     await waitFor("mode off", async () => (await modePill.count()) === 0);
+  });
+
+  await step("Pek-modus (#31): the pins made in it wait on the rail as «N nye», also after Esc, and «Send» takes them all to one new Terminal session", async () => {
+    await openHere("/");
+    await pekMode(worker, APP);
+    await modePill.waitFor();
+    const fresh = app.locator("pek-overlay [data-testid=send-fresh]");
+    const freshCount = async () => ((await fresh.count()) ? Number(await fresh.locator(".pek-rail__n").textContent()) : 0);
+    const start = await freshCount();
+    const before = pinsOnDisk().length;
+    for (const [selector, words] of [
+      ["text=Se utvalget", "utvalget i modusen"],
+      ["section h1", "tittelen i modusen"],
+    ] as const) {
+      const at = await center(app, selector);
+      await app.mouse.click(at.x, at.y);
+      await app.locator("pek-overlay .pek-popover textarea").waitFor();
+      await app.keyboard.type(words);
+      await app.keyboard.press("Enter");
+      await waitFor(`«${words}» saved`, () => pinsOnDisk().some((pin) => pin.comment === words));
+    }
+    assertEqual(pinsOnDisk().length, before + 2, "two pins");
+    await waitFor("«N nye» counts them", async () => (await freshCount()) === start + 2);
+    // An Esc too many ends the mode: the batch stays.
+    await app.keyboard.press("Escape");
+    await waitFor("mode off", async () => (await modePill.count()) === 0);
+    assertEqual(await freshCount(), start + 2, "«N nye» after the mode ended");
+    // A page script cannot press it.
+    await app.evaluate(() => document.querySelector("pek-overlay")?.shadowRoot?.querySelector<HTMLElement>("[data-testid=send-fresh]")?.click());
+    await app.waitForTimeout(200);
+    assertEqual(await app.locator("pek-overlay .pek-picker").count(), 0, "no picker from a script");
+    const terminals = readFileSync(openedLog, "utf8").trim().split("\n").length;
+    await fresh.click();
+    const label = app.locator("pek-overlay [data-testid=picker-label]");
+    await label.waitFor();
+    const options = app.locator("pek-overlay .pek-picker__option");
+    await waitFor("picker", async () => (await options.count()) >= 2);
+    await app.screenshot({ path: join(shotsDir, "31-send-fresh.png") });
+    await app.keyboard.press("ArrowUp"); // wraps to «Ny økt i Terminal»
+    await app.keyboard.press("Enter");
+    await waitFor("toast", async () => (await app.locator("pek-overlay .pek-toast").textContent())?.includes("ny økt åpnes i Terminal"));
+    const opened = readFileSync(openedLog, "utf8").trim().split("\n");
+    assertEqual(opened.length, terminals + 1, "one Terminal for all of them");
+    const sent = pinsOnDisk().filter((pin) => pin.comment === "utvalget i modusen" || pin.comment === "tittelen i modusen");
+    const session = sent[0]?.deliverTo;
+    assert(session && sent.length === 2 && sent.every((pin) => pin.deliverTo === session), "both in the same new session");
+    const script = readFileSync(opened.at(-1) ?? "", "utf8");
+    for (const pin of sent) assert(script.includes(`(id: ${pin.id})`), `the prompt names #${pin.number}:\n${script}`);
+    await waitFor("«N nye» gone", async () => (await fresh.count()) === 0);
+  });
+
+  await step("the pin list (#31): boxes pick pins (⇧-click a span), a script cannot; «Fjern» takes them all and one «Angre» brings each back", async () => {
+    await app.locator("pek-overlay [data-testid=pins]").click();
+    const panel = app.locator("pek-overlay [data-testid=pins-panel]");
+    await panel.waitFor();
+    const rows = panel.locator(".pek-pins__page").first().locator("li");
+    assert((await rows.count()) >= 3, `pins on this page: ${await rows.count()}`);
+    await rows.nth(0).locator("[data-testid=pin-check]").click();
+    await rows.nth(2).locator("[data-testid=pin-check]").click({ modifiers: ["Shift"] });
+    const picked = panel.locator(".pek-pins__bulk-n");
+    await waitFor("three picked", async () => (await picked.textContent()) === "3 valgt");
+    await app.evaluate(() => document.querySelector("pek-overlay")?.shadowRoot?.querySelectorAll<HTMLElement>("[data-testid=pin-check]")[3]?.click());
+    await app.waitForTimeout(150);
+    assertEqual(await picked.textContent(), "3 valgt", "a page script picking");
+    const ids = await rows.evaluateAll((items) => items.slice(0, 3).map((li) => li.getAttribute("data-pin-id") ?? ""));
+    const before = new Map(pinsOnDisk().map((pin) => [pin.id, pin.status]));
+    await app.screenshot({ path: join(shotsDir, "31-pins-picked.png") });
+    await panel.locator("[data-testid=bulk-remove]").click();
+    await waitFor("all three removed", () => ids.every((id) => ["wontfix", "verified"].includes(pinsOnDisk().find((pin) => pin.id === id)?.status ?? "")));
+    await app.locator("pek-overlay .pek-toast__action", { hasText: "Angre" }).click();
+    await waitFor("each back as it was", () => ids.every((id) => pinsOnDisk().find((pin) => pin.id === id)?.status === before.get(id)));
+  });
+
+  await step("«Legg ved» on picked pins (#31): the library opens on them, and a click puts the reference on each", async () => {
+    const panel = app.locator("pek-overlay [data-testid=pins-panel]");
+    if (!(await panel.count())) await app.locator("pek-overlay [data-testid=pins]").click();
+    await panel.waitFor();
+    await pinRow(app, /utvalget i modusen/).locator("[data-testid=pin-check]").click();
+    await pinRow(app, /tittelen i modusen/).locator("[data-testid=pin-check]").click();
+    await panel.locator("[data-testid=bulk-attach]").click();
+    const library = app.frameLocator("pek-refs .pek-bank__frame");
+    const line = library.locator("[data-testid=library-draft]");
+    await waitFor("the library on the picked pins", async () => (await line.getAttribute("data-target").catch(() => null)) === "pins", 8000);
+    const pair = pinsOnDisk().filter((pin) => pin.comment === "utvalget i modusen" || pin.comment === "tittelen i modusen");
+    assert((await line.textContent())?.includes(`#${pair[0]?.number} og #${pair[1]?.number}`), `the line: ${await line.textContent()}`);
+    await library.locator("[data-testid=library-card] .pek-lib-card__thumb").first().click();
+    await waitFor("the reference on both", () => {
+      const now = pinsOnDisk().filter((pin) => pair.some((p) => p.id === pin.id));
+      return now.length === 2 && now.every((pin) => pin.references.length === 1) && now[0]?.references[0]?.bankId === now[1]?.references[0]?.bankId;
+    });
+    await waitFor("the card shows it on all", async () => (await library.locator('[data-testid=library-card][data-attached="true"]').count()) === 1);
+    await app.screenshot({ path: join(shotsDir, "31-attach-to-picked.png") });
+  });
+
+  await step("the library (#31): boxes pick cards (⇧-click a span); a #tag on all and off, «behold» on all, «Slett» after one confirm; «Ny pin med disse»", async () => {
+    const library = app.frameLocator("pek-refs .pek-bank__frame");
+    const cards = library.locator("[data-testid=library-card]");
+    assert((await cards.count()) >= 3, `cards: ${await cards.count()}`);
+    await cards.nth(0).locator("[data-testid=library-check]").click();
+    await cards.nth(1).locator("[data-testid=library-check]").click({ modifiers: ["Shift"] });
+    const bulk = library.locator("[data-testid=library-bulk]");
+    await waitFor("two picked", async () => (await bulk.locator(".pek-lib__bulk-n").textContent().catch(() => "")) === "2 valgt");
+    const field = library.locator("[data-testid=library-bulk-tag]");
+    await field.fill("#Samlet");
+    await field.press("Enter");
+    await waitFor("#samlet on two", () => refsOnDisk().filter((ref) => ref.tags.includes("samlet")).length === 2);
+    await app.screenshot({ path: join(shotsDir, "31-library-picked.png") });
+    await library.locator("[data-testid=library-bulk-untag]", { hasText: "#samlet" }).click();
+    await waitFor("#samlet off again", () => refsOnDisk().every((ref) => !ref.tags.includes("samlet")));
+    await library.locator("[data-testid=library-bulk-keep]").click();
+    await waitFor("both kept", () => refsOnDisk().filter((ref) => (ref as unknown as { keep?: boolean }).keep === true).length >= 2);
+    // One of them is deleted, after one confirm.
+    await cards.nth(0).locator("[data-testid=library-check]").click();
+    await waitFor("one picked", async () => (await bulk.locator(".pek-lib__bulk-n").textContent()) === "1 valgt");
+    const saved = refsOnDisk().filter((ref) => ref.state === "saved").length;
+    await library.locator("[data-testid=library-bulk-delete]").click();
+    assertEqual(refsOnDisk().filter((ref) => ref.state === "saved").length, saved, "nothing deleted before the confirm");
+    await library.locator("[data-testid=library-bulk-delete]").click();
+    await waitFor("one deleted", () => refsOnDisk().filter((ref) => ref.state === "saved").length === saved - 1);
+    // Closed, the library lets go of the picked pins: opened from the rail on localhost, its cards can become a new pin.
+    await app.locator('pek-refs .pek-bank [aria-label="Lukk biblioteket"]').click();
+    await app.locator("pek-overlay [data-testid=rail-library]").click();
+    const again = app.frameLocator("pek-refs .pek-bank__frame");
+    await waitFor("no target", async () => (await again.locator("[data-testid=library-draft]").getAttribute("data-open").catch(() => null)) === "false", 8000);
+    await again.locator("[data-testid=library-card]").nth(0).locator("[data-testid=library-check]").click();
+    await again.locator("[data-testid=library-card]").nth(1).locator("[data-testid=library-check]").click();
+    const make = again.locator("[data-testid=library-bulk-attach]");
+    assertEqual(await make.textContent(), "Ny pin med disse", "the button without a draft");
+    await make.click();
+    await waitFor("a whole-page draft with both", async () => (await app.locator('pek-overlay .pek-ref-chip[data-attached="true"]').count()) === 2, 8000);
+    await app.locator('pek-refs .pek-bank [aria-label="Lukk biblioteket"]').click();
+    await app.locator("pek-overlay .pek-popover textarea").click();
+    await app.keyboard.press("Escape");
+    await waitFor("the draft closed", async () => (await app.locator("pek-overlay .pek-popover textarea").count()) === 0);
   });
 
   await step("the toolbar icon on localhost turns Pek-modus on and off (#30)", async () => {

@@ -128,11 +128,17 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 - **Pek-modus** vises med at knappen på skinnen lyser og en tynn ramme rundt vinduet: lime for pins, blå for referanser.
 - **Endre en pin:** blyanten på kortet gjør kommentaren til et felt (Enter lagrer, Esc avbryter), så lenge pinen ikke er
   ferdig. Er den allerede levert til en økt, får økten den nye teksten med neste melding der.
+- **Mange om gangen:** pinsene du lager i Pek-modus, venter på skinnen som en lime knapp med tallet på dem. Den sender
+  alle til én økt, også til én ny Terminal-økt. I pin-listen har hver pin en boks (⇧-klikk velger alle imellom, og hver
+  side har «velg alle»); de valgte kan sendes, fjernes (med én «Angre») eller få en referanse fra biblioteket.
 - **Kortet** på en prikk viser kommentaren, agentens notat og tråden, og har knapper for å sende pinen til en økt og
   fjerne den. For en sendt pin står det hvor den er og hva økten gjør nå («levert til «Pek #3» · jobber»). Har agenten spurt, klikker du i svarfeltet (eller «Svar» i toasten), skriver og trykker Enter.
 - **Biblioteket** er et flytende panel over siden (siden beholder bredden): dra det i toppen, slipp det nær en kant så
   fester det seg dit, fold det til en pille. Søk i notater, beskrivelser, tagger og sider, filtrer på tagg, merk
   «behold», slett, og se hva som utløper snart. Har du en pin under arbeid, legger et klikk på et bilde det ved pinen.
+  Boksen på et kort velger det (⇧-klikk velger alle imellom). De valgte kan få en `#tagg` på eller av, «behold», slettes
+  med én bekreftelse, eller legges ved utkastet. Uten utkast lager «Ny pin med disse» en pin for hele siden med dem på,
+  som du sender til en økt.
   Panelet er en egen extension-side i en iframe, så siden det flyter over, kan ikke lese det.
 - **Bevegelse:** etter ⌥⇧P (eller Pek-ikonet) i fanen har popoveren «Ta opp bevegelse». Etter en kort nedtelling
   fører du musa over elementet, og Pek tar 8 bilder på ca. 2 sekunder (hover, animasjoner) til en filmstripe. Claude
@@ -140,8 +146,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 - **Agenten kan be deg velge:** med `pick_references` viser den noen referanser fra banken. På localhost kommer en toast
   («Velg»), som åpner biblioteket på valget. Det du ikke velger, teller som «ikke dette» neste gang.
 - **Smaksprofil og forslag:** agenten holder et kort sammendrag av hva du liker (`~/.pek/taste.md`), og kan foreslå en
-  side for banken (bare adressen og hvorfor; du fanger selv). Begge ser og retter du under **Referanser** i
-  innstillingene.
+  side for banken. Forslaget står først i biblioteket som en liten plakat med fargene, tittelen og fonten agenten så
+  (Pek henter ingen bilder), merket «fra agenten»; «hvorfor» står i tooltip. Du fanger selv, eller avviser. Smaksprofilen
+  retter du under **Referanser** i innstillingene.
 - **Referanser:** i popoveren skriver du gjerne hva du liker (`liker luften her #pris`; `#ord` blir tagger). Har du en
   pin under arbeid på localhost, får du valget «Legg ved utkastet». Banken rydder seg selv: en referanse du ikke har
   brukt på 60 dager, forsvinner (bruk = lagt ved en pin, lest av agenten). Den har også et tak på 500 referanser og

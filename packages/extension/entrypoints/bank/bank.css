@@ -345,49 +345,180 @@ body {
   font-size: var(--fs-md);
 }
 
-/* ---- the agent's suggestions: an address and why ---- */
+/* ---- the agent's suggestions: posters in the grid (#32) ---- */
 
-.pek-lib__suggestions {
-  margin-top: 10px;
+.pek-lib-card--poster {
+  position: relative;
 }
 
-.pek-lib__suggestions-toggle {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ref-text);
-  font: 600 var(--fs-md)/1.2 var(--sans);
-  cursor: pointer;
-}
-
-.pek-lib__suggestions-toggle svg {
-  width: 13px;
-  height: 13px;
-  vertical-align: -2px;
-  transition: transform var(--dur-fast);
-}
-
-.pek-lib__suggestions-toggle[aria-expanded="true"] svg {
-  transform: rotate(90deg);
-}
-
-.pek-lib__suggestion-list {
+.pek-lib-poster {
+  position: relative;
   display: grid;
-  gap: 8px;
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.pek-lib__suggestion {
-  padding: 8px 10px;
-  border: 1px dashed rgb(var(--ref-rgb) / 0.4);
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1.5px dashed rgb(var(--ref-rgb) / 0.6);
   border-radius: var(--radius-md);
+  background: rgb(var(--ref-rgb) / 0.1);
 }
 
-.pek-lib__suggestion p {
-  margin: 3px 0 6px;
-  font-size: var(--fs-md);
+.pek-lib-poster__stripes {
+  display: flex;
+}
+
+.pek-lib-poster__stripes > span {
+  flex: 1;
+}
+
+.pek-lib-poster__host {
+  align-self: center;
+  padding: 0 10px;
+  color: var(--ref-text);
+  font: 700 var(--fs-lg)/1.15 var(--sans);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.pek-lib-poster__badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px 2px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--ref);
+  color: var(--on-ref);
+  font: 600 var(--fs-micro)/1.2 var(--sans);
+}
+
+.pek-lib-poster__badge svg {
+  width: 11px;
+  height: 11px;
+}
+
+.pek-lib-poster__title {
+  margin: 2px 0 0;
+  font: 700 var(--fs-md)/1.25 var(--sans);
+  overflow-wrap: anywhere;
+}
+
+.pek-lib-poster__font {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* «Hvorfor» is in the tooltip; kept for screen readers only. */
+.pek-lib-poster__why {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* ---- several at once (#31): a box on each card, and what to do with the picked ones ---- */
+
+.pek-lib-card {
+  position: relative;
+}
+
+.pek-lib-card__check {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1.5px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-solid);
+  color: transparent;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+}
+
+.pek-lib-card__check svg {
+  width: 12px;
+  height: 12px;
+}
+
+.pek-lib-card:hover .pek-lib-card__check,
+.pek-lib[data-picking] .pek-lib-card__check,
+.pek-lib-card__check:focus-visible {
+  opacity: 1;
+}
+
+.pek-lib-card__check[aria-checked="true"] {
+  border-color: var(--ref);
+  background: var(--ref);
+  color: var(--on-ref);
+}
+
+.pek-lib-card[data-picked] .pek-lib-card__thumb {
+  border-color: var(--ref);
+}
+
+.pek-lib__bulk {
+  position: sticky;
+  bottom: 41px; /* above the footer */
+  z-index: 2;
+  display: grid;
+  gap: 6px;
+  margin: 8px -12px 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--hairline);
+  background: var(--panel-solid);
+}
+
+.pek-lib__bulk-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pek-lib__bulk-n {
+  font-weight: 700;
+}
+
+.pek-lib__bulk-tag {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pek-lib__bulk-tag input {
+  width: 120px;
+  height: var(--control-sm);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--field);
+  font: 500 var(--fs-sm)/1 var(--mono);
+  outline: none;
+}
+
+.pek-lib__bulk-tag input:focus {
+  border-color: var(--ref);
+}
+
+.pek-lib__tag--off {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pek-lib__tag--off svg {
+  width: 10px;
+  height: 10px;
 }
 
 /* ---- the References tab in the settings ---- */

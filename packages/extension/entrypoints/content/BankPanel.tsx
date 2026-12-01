@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import type { Surface, Theme } from "@/lib/look";
 import { clampPlace, defaultPlace, normalizePlace, PANEL_KEY, panelSize, snapPlace, type PanelPlace } from "@/lib/panel";
 import { besideRail, normalizeEdge, RAIL_KEY } from "@/lib/rail";
-import { onHide, onPanel } from "@/lib/ref-mode";
+import { onHide, onPanel, panelClosed } from "@/lib/ref-mode";
 import { send } from "@/lib/send";
 import { CloseIcon, GripIcon, LibraryIcon, MinimizeIcon } from "@/lib/ui/icons";
 
@@ -67,7 +67,7 @@ export function BankPanel({ groundAt, capturing, theme }: { groundAt: (x: number
         if (typeof request === "object") {
           // The rail's library button opens it beside the rail, and closes it again.
           if ("beside" in request) {
-            if (openRef.current) setOpen(false);
+            if (openRef.current && !request.open) setOpen(false);
             else void show(undefined, true);
           } else void show(request.pick);
           return;
@@ -80,6 +80,13 @@ export function BankPanel({ groundAt, capturing, theme }: { groundAt: (x: number
   );
 
   useEffect(() => onHide(setHidden), []);
+
+  // Closed: the overlay lets go of what the library attached to (the pins picked in the list, #31).
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open) panelClosed();
+    wasOpen.current = open;
+  }, [open]);
 
   useEffect(() => {
     const onResize = () => setResized((n) => n + 1);

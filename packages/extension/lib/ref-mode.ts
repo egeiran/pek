@@ -39,7 +39,8 @@ export function isArmMessage(message: unknown): boolean {
  * The library panel: «alle» in the pin popover and the library button on the rail open it in RefCapture's host
  * (#30; the toolbar icon turns on Pek-modus now). A request that comes before the UI has mounted is kept, as for «arm».
  */
-type PanelRequest = boolean | "toggle" | { pick: string } | { beside: true };
+/** `beside`: the rail's library button, which also closes it; with `open`, it only opens (or stays open). */
+type PanelRequest = boolean | "toggle" | { pick: string } | { beside: true; open?: true };
 let pendingPanel: PanelRequest | null = null;
 const panelSubscribers = new Set<(open: PanelRequest) => void>();
 
@@ -66,4 +67,14 @@ export function requestHide(hidden: boolean): void {
 export function onHide(subscriber: (hidden: boolean) => void): () => void {
   hideSubscribers.add(subscriber);
   return () => hideSubscribers.delete(subscriber);
+}
+
+/** The library panel was closed (#31): what it attached to (the pins picked in the list) is let go. */
+const closedSubscribers = new Set<() => void>();
+export function panelClosed(): void {
+  for (const subscriber of closedSubscribers) subscriber();
+}
+export function onPanelClosed(subscriber: () => void): () => void {
+  closedSubscribers.add(subscriber);
+  return () => closedSubscribers.delete(subscriber);
 }
