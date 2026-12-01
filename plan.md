@@ -761,9 +761,9 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
   Og iboende for alle tekstendringer: kode som leser `textContent`, foreldre som leser `child.props.children`. ([#5](https://github.com/egeiran/pek/issues/5))
 - **Daemonen skriver nå kildefiler** (§7.7), ikke bare `.pek/`. Bare ved ett sikkert treff i en posisjon der teksten
   vises, kodet for konteksten og sperret av en parser. Men et script på siden kan fortsatt *velge* hvilken vist streng som
-  endres (det styrer `oldText` og komponentnavnene), og kan endre teksten i redigeringsfeltet gjennom den åpne shadow
-  rooten (`execCommand`). Skaden er begrenset til tekst som vises, men det er en skriving i kildekoden. Lukket shadow
-  root ville hindret at siden setter verdien eller flytter fokus dit, men ikke `execCommand` i et felt du står i; å velge
+  endres (det styrer `oldText` og komponentnavnene), og kan endre teksten i redigeringsfeltet med `execCommand` mens du
+  står i det. Skaden er begrenset til tekst som vises, men det er en skriving i kildekoden. Den lukkede shadow rooten
+  (1.12, #30) hindrer at siden setter verdien eller flytter fokus dit, men ikke `execCommand` i et felt du står i; å velge
   streng kan bare begrenses (det gjør posisjonsreglene).
 - **Tekst som også er en nøkkel som ikke er en streng:** «brukes også i koden» ser bare streng-litteraler. Med
   `const PRICES = { Pro: 99 }` og `PRICES[plan.name]` kan en ærlig omdøping av «Pro» i en `{ name: "Pro" }` bryte oppslaget

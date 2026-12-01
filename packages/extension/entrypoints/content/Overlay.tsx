@@ -707,10 +707,11 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       return;
     }
     const el = placedEls.current.get(pin.id);
-    if (!el && !shownOnPage(pin.status, showFixedRef.current)) {
+    const wholePage = pin.target.kind === "area" && pin.target.wholePage;
+    if (!el && !wholePage && !shownOnPage(pin.status, showFixedRef.current)) {
       // A fixed pin, its dot hidden: show the fixed ones, and open its card once its dot is there.
       setShowFixed(true);
-      pendingOpen.current = { id: pin.id, until: Date.now() + 3000 };
+      waitToOpen(pin.id);
       setList(null);
       return;
     }
@@ -725,12 +726,18 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     setFront("card");
   }, []);
 
+  /** Open this pin once its element is on the page, or its row in the list after 3 s (a render is due then). */
+  function waitToOpen(id: string) {
+    pendingOpen.current = { id, until: Date.now() + 3000 };
+    setFrame((n) => n + 1);
+    setTimeout(() => setFrame((n) => n + 1), 3100);
+  }
+
   // Picked in the list on another page: background kept which pin, for this tab, until this page asked.
   useEffect(() => {
     void send("takeOpenAfterLoad", {}).then((result) => {
       if (!result.ok || !result.data) return;
-      pendingOpen.current = { id: result.data, until: Date.now() + 3000 };
-      setFrame((n) => n + 1);
+      waitToOpen(result.data);
     });
   }, []);
   useEffect(() => {
@@ -747,12 +754,14 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       return;
     }
     const el = placedEls.current.get(pin.id);
+    // A pin for the whole page never has a dot: its row at once, no waiting.
+    const wholePage = pin.target.kind === "area" && pin.target.wholePage;
     if (el) {
       pendingOpen.current = null;
       el.scrollIntoView({ block: "center" });
       setOpenPin(pin.id);
       setFront("card");
-    } else if (late) {
+    } else if (late || wholePage) {
       // Not on the page after all (no element, or a pin for the whole page): its row in the list, opened.
       pendingOpen.current = null;
       setPinFilter(pin.status === "fixed" ? "fixed" : "active");
@@ -1630,9 +1639,11 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
    */
   const pinRow = (pin: Pin, here: boolean) => {
     const dot = here && placedIds.current.has(pin.id);
+    const wholePage = pin.target.kind === "area" && pin.target.wholePage;
     // «uten element» only for a pin that would have a dot now: a fixed pin's dot is just hidden (it opens on a click).
-    const hidden = !shownOnPage(pin.status, showFixed);
-    const tag = !here ? null : pin.target.kind === "area" && pin.target.wholePage ? "hele siden" : dot || hidden ? null : "uten element";
+    // A pin for the whole page never has one, so it always opens in the list.
+    const hidden = !wholePage && !shownOnPage(pin.status, showFixed);
+    const tag = !here ? null : wholePage ? "hele siden" : dot || hidden ? null : "uten element";
     const open = here && !dot && !hidden && expanded === pin.id;
     return (
       <li key={pin.id} data-pin-id={pin.id} className="pek-pins__row" data-open={open || undefined}>

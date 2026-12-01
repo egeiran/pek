@@ -36,8 +36,8 @@ export function isArmMessage(message: unknown): boolean {
 }
 
 /**
- * The library panel: «alle» in the pin popover (overlay) and the toolbar icon (via background) open
- * it in RefCapture's host. A request that comes before the UI has mounted is kept, as for «arm».
+ * The library panel: «alle» in the pin popover and the library button on the rail open it in RefCapture's host
+ * (#30; the toolbar icon turns on Pek-modus now). A request that comes before the UI has mounted is kept, as for «arm».
  */
 type PanelRequest = boolean | "toggle" | { pick: string } | { beside: true };
 let pendingPanel: PanelRequest | null = null;

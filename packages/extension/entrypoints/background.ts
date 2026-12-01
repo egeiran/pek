@@ -275,15 +275,18 @@ async function rememberRecent(tabId: number, id: string): Promise<void> {
   const kept = Object.fromEntries(Object.entries(ids).filter(([, at]) => typeof at === "number" && now - at <= UNDO_MS));
   await browser.storage.session.set({ [key]: { ...kept, [id]: now } });
 }
-/** Whether this tab saved `id` in the last two minutes; once asked, it is forgotten. */
-async function takeRecent(tabId: number, id: string): Promise<boolean> {
+/** Whether this tab saved `id` in the last two minutes. */
+async function isRecent(tabId: number, id: string): Promise<boolean> {
+  const key = recentKey(tabId);
+  const at = (((await browser.storage.session.get(key))[key] ?? {}) as Record<string, number>)[id];
+  return typeof at === "number" && Date.now() - at <= UNDO_MS;
+}
+/** After the delete went through: a daemon that was down meanwhile leaves «Angre» possible again. */
+async function forgetRecent(tabId: number, id: string): Promise<void> {
   const key = recentKey(tabId);
   const ids = ((await browser.storage.session.get(key))[key] ?? {}) as Record<string, number>;
-  const at = ids[id];
-  if (typeof at !== "number") return false;
   delete ids[id];
   await browser.storage.session.set({ [key]: ids });
-  return Date.now() - at <= UNDO_MS;
 }
 
 /** "example.com": for captions, without port or www. */
@@ -531,11 +534,11 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   },
   deleteReference: async ({ id }, sender) => {
     // A page's «Angre» may only delete what that tab just saved; the panel and settings may delete anything.
-    if (senderKind(sender) !== "extension") {
-      const tabId = sender.tab?.id;
-      if (tabId === undefined || !(await takeRecent(tabId, id))) throw new PekError("not_allowed", "only a reference this tab saved in the last two minutes");
-    }
+    const tabId = sender.tab?.id;
+    const fromPage = senderKind(sender) !== "extension";
+    if (fromPage && (tabId === undefined || !(await isRecent(tabId, id)))) throw new PekError("not_allowed", "only a reference this tab saved in the last two minutes");
     await daemon(`/refs/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (fromPage && tabId !== undefined) await forgetRecent(tabId, id);
     return null;
   },
   recentReferences: async ({ limit }) => {

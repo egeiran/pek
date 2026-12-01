@@ -527,7 +527,11 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const lastMark = marks?.at(-1);
   const popoverAnchor = lastMark ? new DOMRect(lastMark.x, lastMark.y, lastMark.width, lastMark.height) : draftRect;
   let popoverStyle: CSSProperties | undefined;
-  if (popoverAnchor) {
+  const wholePage = !!draft?.area && draft.area.x === 0 && draft.area.y === 0 && draft.area.width === innerWidth;
+  if (wholePage) {
+    // «Hele siden»: at the top in the middle, and below a rail on the top edge (#30).
+    popoverStyle = { top: edge === "top" ? 72 : 16, left: Math.max(8, (innerWidth - POPOVER_WIDTH) / 2), width: POPOVER_WIDTH };
+  } else if (popoverAnchor) {
     const below = popoverAnchor.bottom + 8 + POPOVER_HEIGHT < innerHeight;
     const top = below ? popoverAnchor.bottom + 8 : Math.max(8, popoverAnchor.top - 8 - POPOVER_HEIGHT);
     const left = Math.min(Math.max(8, popoverAnchor.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));

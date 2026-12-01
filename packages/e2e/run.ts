@@ -1968,7 +1968,9 @@ async function main(): Promise<void> {
     const button = await waitFor("the list button", () => closedBox(tab, "pek-overlay", "[data-testid=pins]"), 5000);
     await tab.mouse.click(button.x, button.y);
     await waitFor("the list", () => closedBox(tab, "pek-overlay", "[data-testid=pins-panel]"), 5000);
-    const finds = (text: string) => tab.evaluate((t) => (window as unknown as { find(s: string): boolean }).find(t), text);
+    // From the top of the page and round again (find goes on from the selection and does not wrap by itself).
+    const finds = (text: string) =>
+      tab.evaluate((t) => (window as unknown as { find(s: string, caseSensitive: boolean, backwards: boolean, wrapAround: boolean): boolean }).find(t, false, false, true), text);
     assertEqual(await finds("lagt inn før installasjon"), false, "window.find for a comment in the list");
     assertEqual(await finds("Kaffebaren"), true, "window.find for the page's own text (the check works)");
   });

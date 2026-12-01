@@ -47,6 +47,8 @@ describe("the pin list on the rail (#30)", () => {
     const at = (url: string) => routeUrl({ page: { ...pins[0]!.page, url } }, origin);
     expect(at("http://localhost:3000//evil.test/x")).toBeNull();
     expect(at("http://localhost:3000/..//evil.test")).toBeNull();
+    expect(at("http://localhost:3000/%2F%2Fevil.test")).toBeNull();
+    expect(at("http://localhost:3000/%2Fsafe")).toBeNull(); // decodes to //safe
     expect(at("javascript:alert(1)")).toBeNull();
     expect(at("not a url")).toBeNull();
   });

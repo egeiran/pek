@@ -74,7 +74,15 @@ export function routeUrl(pin: Pick<Pin, "page">, origin: string): string | null 
   if (!path.startsWith("/") || path.startsWith("//")) return null;
   try {
     const url = new URL(path, origin);
-    return url.origin === origin && !url.pathname.startsWith("//") ? `${url.origin}${url.pathname}` : null;
+    // `//`, also written `%2F%2F`: a dev server that decodes the path before it redirects could leave this origin.
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(url.pathname);
+      } catch {
+        return "//";
+      }
+    })();
+    return url.origin === origin && !decoded.startsWith("//") && !decoded.startsWith("/\\") ? `${url.origin}${url.pathname}` : null;
   } catch {
     return null;
   }
