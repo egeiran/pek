@@ -1,5 +1,5 @@
 // «Gjør som dette» on any other site (plan §7.11). Never in the manifest: background injects it
-// into one tab, after the wake key (⌥⇧P, activeTab) or when the idle listener sees ⇧⌥. It shows
+// into one tab, after the wake key (⌥⇧P, activeTab) or when the idle listener sees ⌥⇧. It shows
 // only the capture UI; nothing of your pins, sessions or bank. The shadow root is closed, so the
 // page's scripts cannot reach the note field (only the e2e build keeps it open for Playwright).
 import { createRoot, type Root } from "react-dom/client";

@@ -475,3 +475,33 @@ iframe.references {
     transition: none !important;
   }
 }
+
+/* «Pek-modus og fanging» (#32): the listener on all sites, and where it never runs. */
+.pek-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 10px;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+}
+
+.pek-check input {
+  margin-top: 4px;
+  accent-color: var(--ref);
+}
+
+.pek-field-label {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: var(--fs-md);
+}
+
+.pek-field-label textarea {
+  box-sizing: border-box;
+  width: 100%;
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
