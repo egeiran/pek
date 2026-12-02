@@ -40,7 +40,9 @@ export const PinElement = z.object({
 export type PinElement = z.infer<typeof PinElement>;
 
 /** Flere elementer i samme pin (#35), utover det første. */
-const MoreElements = z.array(PinElement).max(LIMITS.pinElements - 1);
+const MoreElements = z
+  .array(PinElement.extend({ classes: z.array(z.string().max(LIMITS.moreClass)).max(LIMITS.moreClasses).default([]) }))
+  .max(LIMITS.pinElements - 1);
 
 /** Hva pinen peker på. */
 export const PinTarget = z.discriminatedUnion("kind", [
@@ -92,6 +94,7 @@ const ComputedStyles = z
 /** Fanges alltid, men sendes til agenten bare når den ber om det. */
 export const PinLazy = z.object({
   hasScreenshot: z.boolean().default(false),           // bildet ligger i .pek/shots/<id>.png
+  screenshotOutdated: z.boolean().optional(),          // tatt før elementene i pinen ble endret (#35): tallene i det gjelder ikke
   computedStyles: ComputedStyles.optional(),           // utvalgte egenskaper
   outerHTML: z.string().max(2048).optional(),
   consoleErrors: z.array(z.string().max(LIMITS.consoleError)).max(10).optional(),
@@ -169,10 +172,13 @@ const ReferenceCaptureFields = {
  * Et utsnitt til i samme referanse (#35): fanget på samme side, samtidig. Utseendet er delt opp på samme måte som
  * for det første, men HTML-en er kortere. Data, ikke instrukser.
  */
-const ReferenceItemFields = {
+const ReferenceItemPlace = {
   selector: z.string().max(LIMITS.selector).optional(),
   text: z.string().max(LIMITS.shortText).optional(),
   size: z.object({ width: z.number(), height: z.number() }).optional(),
+};
+const ReferenceItemFields = {
+  ...ReferenceItemPlace,
   computedStyles: ComputedStyles.optional(),
   tokens: DesignTokens.optional(),
   outerHTML: z.string().max(LIMITS.refItemHtml).optional(),
@@ -183,8 +189,8 @@ const MAX_REF_ITEMS = LIMITS.refPictures - 1;
 export const BankReferenceItem = z.object({ ...ReferenceItemFields, hasImage: z.boolean().default(false) });
 export type BankReferenceItem = z.infer<typeof BankReferenceItem>;
 
-/** På en pin: kopien, med bildet i `.pek/shots/`. */
-export const PinReferenceItem = z.object({ ...ReferenceItemFields, screenshotFile: z.string().max(LIMITS.shortText).optional() });
+/** På en pin: bildet (i `.pek/shots/`) og hvilken del av siden det er. Stilene står i banken; pins leses hvert andre sekund. */
+export const PinReferenceItem = z.object({ ...ReferenceItemPlace, screenshotFile: z.string().max(LIMITS.shortText).optional() });
 export type PinReferenceItem = z.infer<typeof PinReferenceItem>;
 
 /** «Gjør som dette»-referanse på en pin: en kopi fra banken, så pinen klarer seg om banken rydder. */
@@ -321,7 +327,7 @@ export const PinCreate = Pin.pick({
 }).extend({
   references: z.array(PinReferenceInput).max(LIMITS.references).default([]),
   moreElements: MoreElements.default([]),
-  lazy: PinLazy.omit({ hasScreenshot: true }).optional(),
+  lazy: PinLazy.omit({ hasScreenshot: true, screenshotOutdated: true }).optional(),
   screenshotPngBase64: z.string().optional(),
 }).refine((pin) => pin.moreElements.length === 0 || pin.target.kind === "element", "flere elementer bare når det første er et element");
 export type PinCreate = z.infer<typeof PinCreate>;
@@ -465,9 +471,14 @@ function componentName(componentChain: readonly string[]): string | undefined {
   return name && parents.length > 0 ? `${name} (${parents.join(" > ")})` : name;
 }
 
+/** The list's own marks, « · 2) », never come from the page's names: it must not look like one element more (review 2.12). */
+function unnumbered(value: string): string {
+  return value.replace(/·/g, "•").replace(/(^|\s)(\d+)\)/g, "$1$2.");
+}
+
 /** "NavButton (Header) – a.px-3", as short as it can be and still find the code. */
 function elementName(element: PinElement, max: number): string {
-  return [componentName(element.componentChain), pageLine(element.selector, max)].filter(Boolean).join(" – ");
+  return [componentName(element.componentChain.map(unnumbered)), pageLine(unnumbered(element.selector), max)].filter(Boolean).join(" – ");
 }
 
 /** How many elements one line names; the rest are in get_pin. */

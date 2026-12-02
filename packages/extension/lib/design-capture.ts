@@ -201,7 +201,7 @@ function pageAddress(win: Window): Pick<ReferenceCapture, "url" | "title"> {
 }
 
 /** A reference to one element. */
-export function captureElement(el: Element, win: Window = window): ReferenceCapture {
+export function captureElement(el: Element, win: Window = window, maxHtml: number = LIMITS.refHtml): ReferenceCapture {
   const styles = win.getComputedStyle(el);
   const rect = el.getBoundingClientRect();
   const tokens = designTokens(el, (node) => win.getComputedStyle(node));
@@ -215,20 +215,20 @@ export function captureElement(el: Element, win: Window = window): ReferenceCapt
     size: { width: Math.round(rect.width), height: Math.round(rect.height) },
     computedStyles: referenceStyles(styles),
     tokens,
-    outerHTML: cleanHtml(el),
+    outerHTML: cleanHtml(el, maxHtml),
   };
 }
 
 /** Another element in the same reference (#35): its look, without the CSS variables (the first has the page's). */
 export function captureItem(el: Element, win: Window = window): ReferenceItemCapture {
-  const { selector, text, size, computedStyles, tokens } = captureElement(el, win);
+  const { selector, text, size, computedStyles, tokens, outerHTML } = captureElement(el, win, LIMITS.refItemHtml);
   return {
     ...(selector ? { selector } : {}),
     ...(text ? { text } : {}),
     ...(size ? { size } : {}),
     ...(computedStyles ? { computedStyles } : {}),
     ...(tokens ? { tokens: { ...tokens, variables: {} } } : {}),
-    outerHTML: cleanHtml(el, LIMITS.refItemHtml),
+    ...(outerHTML ? { outerHTML } : {}),
   };
 }
 

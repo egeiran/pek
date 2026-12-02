@@ -262,9 +262,15 @@ describe("reading and updating pins", () => {
     const again = (await (await call("POST", "/deliver", { repo, sessionId: session })).json()) as { pins: Pin[] };
     expect(again.pins[0]?.moreElements.map((e) => e.selector)).toEqual(["#b2", "#b3"]);
 
-    // Without a picture the old one stays; an empty list is one element again.
+    // The same list again changes nothing: the session is not told twice.
+    const same = Pin.parse(await (await call("PUT", `/pins/${created.id}/elements`, { moreElements: updated.moreElements })).json());
+    expect(same).toMatchObject({ delivered: true, updatedAt: again.pins[0]?.updatedAt });
+
+    // Without a picture the old one stays, and says its numbers are the old ones; a new one is right again.
     const single = Pin.parse(await (await call("PUT", `/pins/${created.id}/elements`, { moreElements: [] })).json());
-    expect(single).toMatchObject({ moreElements: [], lazy: { hasScreenshot: true } });
+    expect(single).toMatchObject({ moreElements: [], delivered: false, lazy: { hasScreenshot: true, screenshotOutdated: true } });
+    const fresh = Pin.parse(await (await call("PUT", `/pins/${created.id}/elements`, { moreElements: [element(4)], screenshotPngBase64: TINY_PNG_BASE64 })).json());
+    expect(fresh.lazy.screenshotOutdated).toBeUndefined();
 
     expect((await call("PUT", `/pins/${created.id}/elements`, { moreElements: Array.from({ length: 10 }, (_, i) => element(i)) })).status).toBe(400);
     expect((await call("PUT", `/pins/${created.id}/elements`, { moreElements: [], screenshotPngBase64: Buffer.from("GIF89a").toString("base64") })).status).toBe(400);

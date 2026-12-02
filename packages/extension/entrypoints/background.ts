@@ -142,14 +142,42 @@ function paintFrames(context: OffscreenCanvasRenderingContext2D, frames: readonl
   }
 }
 
+/** Chrome takes two screenshots a second and refuses the third: wait for the next second rather than lose the picture. */
+const QUOTA_WAIT_MS = 600;
+async function shoot(windowId: number, tries = 3): Promise<string> {
+  try {
+    return await browser.tabs.captureVisibleTab(windowId, { format: "png" });
+  } catch (error) {
+    if (tries <= 1 || !String(error).includes("MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND")) throw error;
+    await new Promise((resolve) => setTimeout(resolve, QUOTA_WAIT_MS));
+    return shoot(windowId, tries - 1);
+  }
+}
+
+/**
+ * A screenshot of the tab that asked, and of no other: captureVisibleTab takes whichever tab shows in the window, so
+ * a tab that is switched away from (a save that scrolls takes seconds, #35) gets none instead of someone else's.
+ */
+async function captureTab(tabId: number, windowId: number): Promise<ImageBitmap> {
+  const showing = async () => {
+    const tab = await browser.tabs.get(tabId);
+    return tab.active && tab.windowId === windowId ? { site: tab.url ? new URL(tab.url).origin : "" } : null;
+  };
+  const before = await showing();
+  if (!before) throw new Error("the tab is not showing");
+  const dataUrl = await shoot(windowId);
+  const after = await showing();
+  if (!after || after.site !== before.site) throw new Error("the tab was switched while it was captured");
+  return createImageBitmap(await (await fetch(dataUrl)).blob());
+}
+
 /**
  * A reference's image and thumbnail (plan §7.11). No permission check first: after the wake key
  * Chrome grants activeTab, which is enough for captureVisibleTab (S6), even without `<all_urls>`.
  */
-async function referenceShots(windowId: number, rect: Rect, viewport: { width: number; height: number }, marks?: Rect[]): Promise<{ image: string | null; thumb: string | null }> {
+async function referenceShots(tabId: number, windowId: number, rect: Rect, viewport: { width: number; height: number }, marks?: Rect[]): Promise<{ image: string | null; thumb: string | null }> {
   try {
-    const dataUrl = await browser.tabs.captureVisibleTab(windowId, { format: "png" });
-    const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    const bitmap = await captureTab(tabId, windowId);
     const highlight = marks ? { rects: marks, kind: "ref" as const } : undefined;
     return { image: await cropToPng(bitmap, rect, viewport, 1600, highlight), thumb: await cropToPng(bitmap, rect, viewport, 320, highlight) };
   } catch (error) {
@@ -160,10 +188,13 @@ async function referenceShots(windowId: number, rect: Rect, viewport: { width: n
 
 /**
  * The pictures of a reference with several (#35), between `stageShots` and the save right after it: memory is enough,
- * the messages keep the service worker awake. Only the newest round of one tab at a time is kept.
+ * the messages keep the service worker awake. Only the newest save's are kept.
  */
 interface Staged {
   tabId: number;
+  /** The save they belong to, and the document it came from: never anyone else's, in the same tab or not. */
+  save: string;
+  document: string | undefined;
   at: number;
   pictures: Map<number, { png: Blob; small: ImageBitmap }>;
 }
@@ -178,11 +209,11 @@ const MOSAIC = { width: 320, height: 200, gap: 4 } as const;
 /** What one save may weigh as base64, of the daemon's 20 MB. */
 const SAVE_BUDGET = 17_000_000;
 
-async function stageRound(tabId: number, windowId: number, start: boolean, shots: readonly { index: number; rect: Rect }[], viewport: { width: number; height: number }): Promise<number[]> {
-  if (start || staged?.tabId !== tabId || Date.now() - staged.at > STAGED_MS) staged = { tabId, at: Date.now(), pictures: new Map() };
-  const round = staged;
-  const dataUrl = await browser.tabs.captureVisibleTab(windowId, { format: "png" });
-  const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+async function stageRound(tabId: number, windowId: number, save: string, document: string | undefined, shots: readonly { index: number; rect: Rect }[], viewport: { width: number; height: number }): Promise<number[]> {
+  const same = staged && staged.tabId === tabId && staged.save === save && staged.document === document && Date.now() - staged.at <= STAGED_MS;
+  const round: Staged = same ? staged! : { tabId, save, document, at: Date.now(), pictures: new Map() };
+  staged = round;
+  const bitmap = await captureTab(tabId, windowId);
   const taken: number[] = [];
   for (const { index, rect } of shots) {
     const small = cropToCanvas(bitmap, rect, viewport, SMALL_WIDTH, undefined, undefined, 0); // no margin: the cell is small
@@ -199,11 +230,11 @@ async function stageRound(tabId: number, windowId: number, start: boolean, shots
   return taken;
 }
 
-/** What was staged for this tab, once. */
-function takeStaged(tabId: number): Staged["pictures"] {
+/** What was staged for this save, once. */
+function takeStaged(tabId: number, save: string | undefined, document: string | undefined): Staged["pictures"] {
   const round = staged;
   staged = null;
-  return round && round.tabId === tabId && Date.now() - round.at <= STAGED_MS ? round.pictures : new Map();
+  return round && round.tabId === tabId && round.save === save && round.document === document && Date.now() - round.at <= STAGED_MS ? round.pictures : new Map();
 }
 
 /** The card of a reference with several pictures: the first large, the next two beside it, «+2» for the rest. */
@@ -234,11 +265,10 @@ async function mosaicPng(pictures: readonly ImageBitmap[], total: number): Promi
 }
 
 /** captureVisibleTab → crop with OffscreenCanvas → PNG base64. Null without the optional permission. */
-async function screenshot(windowId: number, rect: Rect, viewport: { width: number; height: number }, maxWidth?: number, marks?: Rect[], frames?: Frame[]): Promise<string | null> {
+async function screenshot(tabId: number, windowId: number, rect: Rect, viewport: { width: number; height: number }, maxWidth?: number, marks?: Rect[], frames?: Frame[]): Promise<string | null> {
   if (!(await browser.permissions.contains({ origins: SCREENSHOT_ORIGINS }))) return null;
   try {
-    const dataUrl = await browser.tabs.captureVisibleTab(windowId, { format: "png" });
-    const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    const bitmap = await captureTab(tabId, windowId);
     return await cropToPng(bitmap, rect, viewport, maxWidth, marks ? { rects: marks, kind: "pin" } : undefined, frames);
   } catch (error) {
     console.warn("[pek] screenshot failed, saving the pin without one", error);
@@ -578,9 +608,9 @@ async function applyListener(): Promise<void> {
 
 /** The screenshot for a pin, from the tab that asks; null without the permission, or without a crop. */
 async function pinShot(crop: PinCrop | null, sender: Browser.runtime.MessageSender): Promise<string | null> {
-  const windowId = sender.tab?.windowId;
-  if (!crop || windowId === undefined) return null;
-  return screenshot(windowId, crop.rect, crop.viewport, crop.maxWidth, crop.marks ? cleanMarks(crop.marks) : undefined, crop.frames ? cleanFrames(crop.frames) : undefined);
+  const { id: tabId, windowId } = sender.tab ?? {};
+  if (!crop || tabId === undefined || windowId === undefined) return null;
+  return screenshot(tabId, windowId, crop.rect, crop.viewport, crop.maxWidth, crop.marks ? cleanMarks(crop.marks) : undefined, crop.frames ? cleanFrames(crop.frames) : undefined);
 }
 
 type Handler<K extends RequestType> = (
@@ -710,7 +740,7 @@ const handlers: { [K in RequestType]: Handler<K> } = {
     await keepFilmstrip(tab.id, result.png);
     return { frames: result.frames };
   },
-  stageShots: async ({ start, shots, viewport }, sender) => {
+  stageShots: async ({ save, shots, viewport }, sender) => {
     const tab = sender.tab;
     if (!tab || tab.id === undefined || tab.windowId === undefined || tab.incognito) throw new PekError("not_allowed", "references are captured from a normal tab");
     // From a page Pek does not trust: indexes of a reference's pictures, and finite boxes.
@@ -718,15 +748,15 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       const [box] = cleanMarks([rect]);
       return box && Number.isInteger(index) && index >= 0 && index < LIMITS.refPictures ? [{ index, rect: box }] : [];
     });
-    if (wanted.length === 0) return { taken: [] };
+    if (wanted.length === 0 || typeof save !== "string" || save.length === 0 || save.length > 64) return { taken: [] };
     try {
-      return { taken: await stageRound(tab.id, tab.windowId, start, wanted, viewport) };
+      return { taken: await stageRound(tab.id, tab.windowId, save, sender.documentId, wanted, viewport) };
     } catch (error) {
       console.warn("[pek] reference screenshot failed, saving it without", error);
       return { taken: [] };
     }
   },
-  saveReference: async ({ capture, note, tags, crop, attach, filmstrip, items }, sender) => {
+  saveReference: async ({ capture, note, tags, crop, attach, filmstrip, items, save }, sender) => {
     const tab = sender.tab;
     if (!tab || tab.id === undefined || tab.incognito) throw new PekError("not_allowed", "references are captured from a normal tab");
     if (capture.kind === "text") {
@@ -735,16 +765,16 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       if ((health.protocol ?? 1) < 6) throw new PekError("old_daemon", "the daemon predates text references");
     }
     const several = Array.isArray(items) && items.length > 0 ? items.slice(0, LIMITS.refPictures - 1) : null;
+    const pictures = several ? takeStaged(tab.id, save, sender.documentId) : null;
     // Protocol 9 (#35): an older daemon would drop the other pictures without a word.
     if (several) await needProtocol(9, "several pictures in one reference");
-    const pictures = several ? takeStaged(tab.id) : null;
     const shots = pictures
       ? {
           image: pictures.has(0) ? toBase64(await pictures.get(0)!.png.arrayBuffer()) : null,
           thumb: await mosaicPng([...pictures].sort(([a], [b]) => a - b).map(([, picture]) => picture.small), several!.length + 1),
         }
       : tab.windowId !== undefined
-        ? await referenceShots(tab.windowId, crop.rect, crop.viewport, crop.marks ? cleanMarks(crop.marks) : undefined)
+        ? await referenceShots(tab.id, tab.windowId, crop.rect, crop.viewport, crop.marks ? cleanMarks(crop.marks) : undefined)
         : { image: null, thumb: null };
     // The address is the tab's, as Chrome reports it, without query or fragment (tokens live there).
     const url = addressOnly(sender.url ?? tab.url ?? capture.url).slice(0, 4096);

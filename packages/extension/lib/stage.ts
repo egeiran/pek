@@ -12,7 +12,9 @@ export interface StageDeps {
   rectOf: (el: Element) => Rect;
   viewport: () => { width: number; height: number };
   /** Takes these in one screenshot; the ones that came out. */
-  take: (start: boolean, shots: { index: number; rect: Rect }[]) => Promise<number[]>;
+  take: (shots: { index: number; rect: Rect }[]) => Promise<number[]>;
+  /** The user pressed Esc, or the tab is not showing: no more pictures. */
+  stopped: () => boolean;
   scrollTo: (el: Element) => void;
   /** Where everything that may scroll is now, and back there again. */
   remember: (els: readonly Element[]) => () => void;
@@ -23,25 +25,26 @@ export interface StageDeps {
 export async function stagePictures(els: readonly Element[], deps: StageDeps): Promise<Set<number>> {
   const done = new Set<number>();
   const left = () => els.map((el, index) => ({ el, index })).filter(({ el, index }) => !done.has(index) && el.isConnected);
-  const round = async (start: boolean): Promise<void> => {
+  const round = async (): Promise<void> => {
+    if (deps.stopped()) return;
     const viewport = deps.viewport();
     const shots = left()
       .map(({ el, index }) => ({ index, rect: deps.rectOf(el) }))
       .filter(({ rect }) => showsIn(rect, viewport));
-    if (shots.length > 0) for (const index of await deps.take(start, shots)) done.add(index);
+    if (shots.length > 0) for (const index of await deps.take(shots)) done.add(index);
   };
-  await round(true);
+  await round();
   if (left().length === 0) return done;
   const restore = deps.remember(els);
   try {
     const tried = new Set<number>();
     for (let i = 0; i < MAX_ROUNDS; i++) {
       const next = left().find(({ index }) => !tried.has(index));
-      if (!next) break;
+      if (!next || deps.stopped()) break;
       tried.add(next.index);
       deps.scrollTo(next.el);
       await deps.wait(ROUND_GAP_MS); // the quota, and time for what loads when it shows
-      await round(false);
+      await round();
     }
   } finally {
     restore();

@@ -57,7 +57,7 @@ export interface ReferenceCopy {
   image: Buffer | null;
   filmstrip: Buffer | null;
   /** The other pictures (#35), in order. */
-  items: { fields: Omit<BankReferenceItem, "hasImage">; image: Buffer | null }[];
+  items: { fields: Pick<BankReferenceItem, "selector" | "text" | "size">; image: Buffer | null }[];
 }
 
 export function isPng(buffer: Buffer): boolean {
@@ -312,7 +312,10 @@ export class RefStore {
       image: used.hasImage ? await this.readPng(this.file(id, SUFFIX.image)) : null,
       filmstrip: used.hasFilmstrip ? await this.readPng(this.file(id, SUFFIX.filmstrip)) : null,
       items: await Promise.all(
-        used.items.map(async ({ hasImage, ...fields }, i) => ({ fields, image: hasImage ? await this.readPng(this.file(id, itemSuffix(i + 2))) : null })),
+        used.items.map(async ({ hasImage, selector, text, size }, i) => ({
+          fields: { ...(selector ? { selector } : {}), ...(text ? { text } : {}), ...(size ? { size } : {}) },
+          image: hasImage ? await this.readPng(this.file(id, itemSuffix(i + 2))) : null,
+        })),
       ),
     };
   }

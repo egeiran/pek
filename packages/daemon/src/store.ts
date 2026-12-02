@@ -211,8 +211,8 @@ export class PinStore {
 
   /**
    * The other elements of a saved pin, the whole list (#35): only while the pin is still to be done. Delivered to a
-   * session already: its hook brings the pin again, as after a changed comment. The picture follows when a new one is
-   * sent; else the old one stays.
+   * session already: its hook brings the pin again, as after a changed comment. Without a new picture the old one
+   * stays, marked as outdated: its numbers are those of the old list. The same list again changes nothing.
    */
   async setElements(id: string, moreElements: PinElement[], screenshotPngBase64?: string): Promise<Pin> {
     const png = this.decodeScreenshot(screenshotPngBase64);
@@ -224,12 +224,14 @@ export class PinStore {
       if (!pin) throw new StoreError("not_found", `pin ${id} not found`);
       if (!ACTIVE.includes(pin.status)) throw new StoreError("not_active", `#${pin.number} er ikke aktiv`);
       if (pin.target.kind !== "element") throw new StoreError("bad_target", `#${pin.number} er ikke på et element`);
+      if (JSON.stringify(moreElements) === JSON.stringify(pin.moreElements)) return pin;
+      const { screenshotOutdated: _, ...lazy } = pin.lazy;
       // Checked before the picture is written: a pin that will not take the list keeps the picture it has.
       const again = pin.deliverTo && pin.delivered;
       const next = Pin.parse({
         ...pin,
         moreElements,
-        lazy: { ...pin.lazy, hasScreenshot: pin.lazy.hasScreenshot || png !== null },
+        lazy: { ...lazy, hasScreenshot: lazy.hasScreenshot || png !== null, ...(png === null && lazy.hasScreenshot ? { screenshotOutdated: true } : {}) },
         ...(again ? { delivered: false } : {}),
         updatedAt: new Date().toISOString(),
       });

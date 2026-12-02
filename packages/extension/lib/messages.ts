@@ -138,7 +138,7 @@ export interface RequestMap {
   saveReference: {
     /**
      * `filmstrip`: include the motion this tab just recorded (recordFilmstrip).
-     * `items`: more elements in the same reference (#35); the pictures are then the ones this tab just staged, not `crop`.
+     * `items`: more elements in the same reference (#35); the pictures are then the ones staged for `save`, not `crop`.
      */
     request: {
       capture: ReferenceCapture;
@@ -148,16 +148,18 @@ export interface RequestMap {
       attach: boolean;
       filmstrip?: boolean;
       items?: ReferenceItemCapture[];
+      save?: string;
     };
     /** `filmstripLost`: motion was asked for but is gone (the service worker slept and the session store was full). */
     response: { ref: BankReference; attachedTo: string | null; filmstripLost?: boolean };
   };
   /**
    * The pictures for a reference with several (#35), kept by background until the save right after. Several rounds
-   * when they do not fit in one window; `start` forgets what was staged before. Never given back to the page.
+   * when they do not fit in one window; `save` is that save's own id, and pictures from any other are forgotten. Never
+   * given back to the page.
    */
   stageShots: {
-    request: { start: boolean; shots: { index: number; rect: Rect }[]; viewport: { width: number; height: number } };
+    request: { save: string; shots: { index: number; rect: Rect }[]; viewport: { width: number; height: number } };
     response: { taken: number[] };
   };
   /** Undo a capture this tab just made. */

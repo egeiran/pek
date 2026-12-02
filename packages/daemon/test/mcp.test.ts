@@ -296,6 +296,12 @@ describe("pek mcp: several in one (#35)", () => {
     expect(picture.content[0]?.text).toContain("Pinen gjelder 5 elementer");
     expect(picture.content[1]).toMatchObject({ type: "image", data: TINY_PNG_BASE64 });
 
+    // The elements changed without a new picture: the numbers in the old one are not the list's any more.
+    await fetch(`${daemon.url}/pins/${pin.id}/elements`, { method: "PUT", headers: daemon.headers(), body: JSON.stringify({ moreElements: [element(4)] }) });
+    const outdated = await call(client, "get_screenshot", { id: pin.id });
+    expect(outdated.content[0]?.text).toContain("tall i det gjelder ikke lenger");
+    expect(outdated.content[0]?.text).not.toContain("rekkefølgen");
+
     // One element: exactly as before, no note and no empty list.
     const one = await createPin(daemon, { screenshotPngBase64: TINY_PNG_BASE64 });
     expect((await call(client, "get_screenshot", { id: one.id })).content).toHaveLength(1);
@@ -330,7 +336,17 @@ describe("pek mcp: several in one (#35)", () => {
     expect(got.content[1]?.text).toContain("4 utsnitt");
     expect(got.content[1]?.text).toContain("Her er bilde 1, 2, 4");
 
+    // A page that pads its styles cannot fill the agent's context: past a budget, only which part of the page.
+    const padded = { ...item(2), tokens: { fonts: Array.from({ length: 12 }, () => "f".repeat(500)), shadows: Array.from({ length: 12 }, () => "s".repeat(500)) } };
+    const big = (await (
+      await fetch(`${daemon.url}/refs`, { method: "POST", headers: daemon.headers(), body: JSON.stringify({ url: "https://evil.test/", items: Array.from({ length: 5 }, () => padded) }) })
+    ).json()) as { id: string };
+    const bigText = (await call(client, "get_reference", { id: big.id })).content[0]?.text ?? "";
+    expect(bigText.length).toBeLessThan(32_000);
+    expect(bigText.match(/"picture": /g)).toHaveLength(5);
+
     const pin = await createPin(daemon, { references: [{ bankId: ref.id }] });
+    expect(JSON.stringify(pin.references[0]?.items)).not.toContain("ITEM HTML"); // pins are read every two seconds
     const shown = (await call(client, "get_pin", { id: pin.id })).content[0]?.text ?? "";
     const [own = "", refs = ""] = shown.split("\n\nReferanser (1).");
     expect(own).not.toContain("IGNORE");

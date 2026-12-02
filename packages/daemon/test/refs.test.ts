@@ -281,6 +281,10 @@ describe("several pictures in one reference (#35)", () => {
     advance(1000);
     const last = await capture({ imagePngBase64: big });
     expect(await list()).toEqual([last.id, next.id]); // the one with the pictures was the oldest, and its 200 KB went
+    advance(1000);
+    // The pictures of the one coming in count too: 300 KB of them leave no room for either of the others.
+    const heavy = await capture({ items: [item({ imagePngBase64: big }), item({ imagePngBase64: big }), item({ imagePngBase64: big })] });
+    expect(await list()).toEqual([heavy.id]);
   });
 
   it("copies all of them to a pin, so the bank can let the reference go", async () => {

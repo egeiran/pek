@@ -1,6 +1,6 @@
 // The slim bar while you add more to a pin or reference (#35, plan §7.13): the box gives way to it, so nothing on the
 // page is covered. Shared by the overlay (pins) and the capture UI (references); a real pointer only, as everywhere.
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Kbd } from "@/lib/ui/icons";
 import type { Edge } from "@/lib/rail";
 
@@ -10,6 +10,8 @@ function realPointerClick(event: { isTrusted: boolean; detail: number }): boolea
 
 /** «＋ 5 like til»: hovering it shows which, a click takes them. */
 export function LikeButton({ count, onShow, onAdd }: { count: number; onShow: (shown: boolean) => void; onAdd: () => void }) {
+  // Gone while the pointer is on it (Esc, Enter): no pointerleave comes.
+  useEffect(() => () => onShow(false), [onShow]);
   return (
     <button
       type="button"
@@ -109,7 +111,7 @@ export function PickFrames({
         return (
           <div key={index}>
             <div className={`pek-outline${modifier} pek-outline--active`} data-testid="pick-frame" data-ground={ground} style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }} />
-            {items.length > 1 && (
+            {items.length > 1 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth && (
               <button
                 type="button"
                 className="pek-num"

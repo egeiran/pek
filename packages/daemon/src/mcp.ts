@@ -44,11 +44,19 @@ export function fence(source: string, data: unknown): string {
  * Everything a reference holds that the page wrote: shown only inside the fence. That includes the
  * note and tags when it was captured on another site: the page could have typed into the field (§12).
  */
-function foreign(ref: PinReference | BankReference, full = true): Record<string, unknown> {
+function foreign(ref: PinReference | BankReference): Record<string, unknown> {
   const { url, title, selector, text, size, typography, tokens, computedStyles, outerHTML } = ref;
   const fromPage = noteIsUsers(ref) ? {} : { note: ref.note, tags: ref.tags.length ? ref.tags : undefined };
-  const items = itemsOf(ref);
-  const morePictures = items.length ? items.map((item, i) => ({ picture: i + 2, ...(full ? itemData(item) : briefItem(item)) })) : undefined;
+  const items = itemsOf<PinReferenceItem | BankReferenceItem>(ref);
+  // Their styles only as far as the budget goes (the page decides how much there is); which part of the page, always.
+  let left: number = LIMITS.refItemsText;
+  const morePictures = items.length
+    ? items.map((item, i) => {
+        const whole = itemData(item);
+        left -= JSON.stringify(whole).length;
+        return { picture: i + 2, ...(left >= 0 ? whole : briefItem(item)) };
+      })
+    : undefined;
   return Object.fromEntries(Object.entries({ url, title, selector, text, size, typography, tokens, computedStyles, outerHTML, ...fromPage, morePictures }).filter(([, v]) => v !== undefined));
 }
 
@@ -58,11 +66,12 @@ function itemsOf<T extends PinReferenceItem | BankReferenceItem>(ref: { items?: 
 }
 
 /** A reference's other pictures (#35): also the page's own words and styles, so inside the fence too. */
-function itemData({ selector, text, size, computedStyles, tokens, outerHTML }: PinReferenceItem): Record<string, unknown> {
-  return { selector, text, size, computedStyles, tokens, outerHTML };
+function itemData(item: PinReferenceItem | BankReferenceItem): Record<string, unknown> {
+  const { computedStyles, tokens, outerHTML } = "hasImage" in item ? item : {};
+  return { ...briefItem(item), computedStyles, tokens, outerHTML };
 }
-/** In get_pin, where ten references can hold five more pictures each: which part of the page, no styles. */
-function briefItem({ selector, text, size }: PinReferenceItem): Record<string, unknown> {
+/** On a pin (no styles there), and past the budget. */
+function briefItem({ selector, text, size }: PinReferenceItem | BankReferenceItem): Record<string, unknown> {
   return { selector, text, size };
 }
 
@@ -102,7 +111,7 @@ export function describePin(pin: Pin): string {
       ref.screenshotFile || itemsOf(ref).some((item) => item.screenshotFile) ? `${itemsOf(ref).length ? "bildene" : "bilde"}: get_screenshot { id, reference: ${i + 1} }` : undefined,
       ref.filmstripFile ? `bevegelse: get_screenshot { id, reference: ${i + 1}, filmstrip: true }` : undefined,
     ].filter(Boolean);
-    return `${head.join(" – ")}\n${fence(ref.url, foreign(ref, false))}`;
+    return `${head.join(" – ")}\n${fence(ref.url, foreign(ref))}`;
   });
   return `${own}\n\nReferanser (${references.length}). ${UNTRUSTED_NOTE} ${REFERENCE_DATA_NOTE}\n${lines.join("\n")}`;
 }
@@ -230,6 +239,7 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
         }
         if (!pin.lazy.hasScreenshot) return failure("Denne pinen har ikke noe skjermbilde.");
         const image = pngContent(await client.screenshot(id));
+        if (pin.lazy.screenshotOutdated) return { content: [{ type: "text", text: "Bildet er tatt før elementene i pinen ble endret: tall i det gjelder ikke lenger. Bruk selectorene i get_pin." }, image] };
         const elements = (pin.moreElements?.length ?? 0) + 1;
         if (elements === 1) return { content: [image] };
         return { content: [{ type: "text", text: `Pinen gjelder ${elements} elementer. Tallene i bildet er rekkefølgen: 1 er target, 2 og oppover er moreElements. De som ikke syntes på skjermen, er ikke med.` }, image] };

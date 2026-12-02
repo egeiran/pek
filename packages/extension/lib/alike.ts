@@ -6,6 +6,10 @@
 const MAX_DEPTH = 8;
 /** At most this many siblings are compared (a long table). */
 const MAX_SIBLINGS = 400;
+/** At most this many children, classes and elements with the same class are looked at. */
+const MAX_CHILDREN = 1000;
+const MAX_CLASSES = 40;
+const MAX_SAME_CLASS = 2000;
 
 interface Step {
   tag: string;
@@ -17,15 +21,21 @@ interface Step {
 export function similar(a: Element, b: Element): boolean {
   if (a.tagName !== b.tagName) return false;
   if (a.classList.length === 0 && b.classList.length === 0) return true;
+  if (a.classList.length > MAX_CLASSES || b.classList.length > MAX_CLASSES) return false;
   const all = new Set([...a.classList, ...b.classList]);
   let common = 0;
   for (const name of a.classList) if (b.classList.contains(name)) common++;
   return common / all.size >= 0.5;
 }
 
-function stepTo(el: Element): Step {
+/** Null when it is too far down a long list to look for in others. */
+function stepTo(el: Element): Step | null {
   let index = 0;
-  for (let prev = el.previousElementSibling; prev; prev = prev.previousElementSibling) if (prev.tagName === el.tagName) index++;
+  let seen = 0;
+  for (let prev = el.previousElementSibling; prev; prev = prev.previousElementSibling) {
+    if (++seen > MAX_CHILDREN) return null;
+    if (prev.tagName === el.tagName) index++;
+  }
   return { tag: el.tagName, index };
 }
 
@@ -35,7 +45,8 @@ function follow(from: Element, path: readonly Step[], el: Element): Element | nu
   for (const step of path) {
     let index = 0;
     let next: Element | null = null;
-    for (const child of current.children) {
+    let seen = 0;
+    for (let child = current.firstElementChild; child && ++seen <= MAX_CHILDREN + 1; child = child.nextElementSibling) {
       if (child.tagName !== step.tag || index++ !== step.index) continue;
       next = child;
       break;
@@ -66,15 +77,18 @@ function others(el: Element): Element[] {
       .filter((sibling) => similar(sibling, repeated))
       .flatMap((sibling) => follow(sibling, path, el) ?? []);
     if (found.length > 0) return found;
-    path.unshift(stepTo(repeated));
+    const step = stepTo(repeated);
+    if (!step) break;
+    path.unshift(step);
     repeated = parent;
   }
   // No card or row around it: the same element elsewhere («Bestill» in the hero and at the bottom).
   const classes = el.getAttribute("class")?.trim();
   if (!classes) return [];
   const same: Element[] = [];
+  let seen = 0;
   for (const candidate of doc.getElementsByClassName(classes)) {
-    if (same.length >= MAX_SIBLINGS) break;
+    if (same.length >= MAX_SIBLINGS || ++seen > MAX_SAME_CLASS) break;
     if (candidate !== el && candidate.tagName === el.tagName && candidate.classList.length === el.classList.length) same.push(candidate);
   }
   return same;

@@ -2104,6 +2104,7 @@ async function main(): Promise<void> {
     assertEqual(await picked(app).count(), 3, "still three");
     await app.locator("pek-overlay .pek-popover textarea").click();
     await app.keyboard.type("gjør Disse like store");
+    await app.waitForTimeout(500); // the panel has come in
     await app.screenshot({ path: join(shotsDir, "35-several.png") });
     const before = pinsOnDisk().length;
     await app.keyboard.press("Enter");
@@ -2126,10 +2127,27 @@ async function main(): Promise<void> {
   await step("«＋ Flere» (#35): the box gives way to a bar, plain clicks add (no navigation), a number takes away, Esc goes back to the words", async () => {
     await altClick(app, "nav a:has-text('Priser')");
     await app.keyboard.type("samme stil");
+    await app.locator("pek-overlay [data-testid=refs-all]").click();
+    const closeLibrary = app.locator('pek-refs .pek-bank [aria-label="Lukk biblioteket"]');
+    await closeLibrary.waitFor();
+    await app.waitForTimeout(400);
     await app.locator("pek-overlay [data-testid=add-more]").click();
     const bar = app.locator("pek-overlay [data-testid=pick-bar]");
     await bar.waitFor();
     assertEqual(await app.locator("pek-overlay .pek-popover").count(), 0, "the box is away");
+    // Pek's own library, in the other host, is not the page's: its button works and it is not picked (review 2.12).
+    await closeLibrary.click();
+    await waitFor("the library closed", async () => (await closeLibrary.count()) === 0);
+    assertEqual(await app.locator("pek-overlay .pek-pick__n").innerText(), "1", "the library was not picked");
+    // Two quick clicks: on and off again, and the page gets no double-click.
+    await app.evaluate(() => {
+      (window as unknown as { doubled: number }).doubled = 0;
+      document.addEventListener("dblclick", () => (window as unknown as { doubled: number }).doubled++);
+    });
+    const twice = await center(app, "#produkter h2");
+    await app.mouse.dblclick(twice.x, twice.y);
+    assertEqual(await app.evaluate(() => (window as unknown as { doubled: number }).doubled), 0, "a double-click while adding");
+    assertEqual(await app.locator("pek-overlay .pek-pick__n").innerText(), "1", "on and off");
     const url = app.url();
     const links = app.locator("nav a");
     const other = await links.filter({ hasNotText: "Priser" }).first().boundingBox();
@@ -2141,6 +2159,7 @@ async function main(): Promise<void> {
     await app.mouse.click(h1.x, h1.y);
     await waitFor("three", async () => (await picked(app).count()) === 3);
     assertEqual(app.url(), url, "a click on a link while adding");
+    await app.waitForTimeout(500); // the panel has come in
     await app.screenshot({ path: join(shotsDir, "35-more-bar.png") });
     await app.locator("pek-overlay [data-testid=pick-num]").nth(1).click();
     await waitFor("two", async () => (await picked(app).count()) === 2);
@@ -2197,13 +2216,37 @@ async function main(): Promise<void> {
     await dot(app, several.number).waitFor();
     await dot(app, several.number).click();
     await waitFor("says one is missing", async () => (await app.locator("pek-overlay [data-testid=card-elements]").innerText()).includes("1 finnes ikke på siden nå"));
+    await app.waitForTimeout(500); // the panel has come in
     await app.screenshot({ path: join(shotsDir, "35-missing.png") });
+    await app.reload({ waitUntil: "networkidle" });
+
+    // The agent fixes the pin while it is being changed: the bar goes, and the page's clicks are its own again.
+    const other = pinsOnDisk().find((pin) => pin.comment === "samme stil")!;
+    await dot(app, other.number).click();
+    await extend.click();
+    await app.locator("pek-overlay [data-testid=pick-bar]").waitFor();
+    await fetch(`http://127.0.0.1:${DAEMON_PORT}/pins/${other.id}`, { method: "PATCH", headers: { "x-pek-token": token, "content-type": "application/json" }, body: JSON.stringify({ status: "fixed" }) });
+    await waitFor("the bar is gone", async () => (await app.locator("pek-overlay [data-testid=pick-bar]").count()) === 0, 8000);
+    const own = await center(app, buyButton("kenya"));
+    await app.mouse.click(own.x, own.y);
+    await waitFor("the page's button works", async () => (await app.locator(buyButton("kenya")).innerText()).startsWith("Lagt til"));
     await app.reload({ waitUntil: "networkidle" });
   });
 
   await step("several pictures in one reference (#35): ⇧-click and like-forslag on another site, pictures also from far down, one card, the agent gets all", async () => {
     const site = await context.newPage();
     await site.goto(`${FOREIGN}/plans`, { waitUntil: "load" });
+    // Esc while Pek scrolls to the pictures: nothing is saved, and the scroll is back (review 2.12).
+    const none = refsOnDisk().length;
+    await refClick(site, ".plan:nth-of-type(1)");
+    await site.locator("pek-refs [data-testid=add-alike]").click();
+    await site.locator("pek-refs .pek-ref-popover textarea").click();
+    await site.keyboard.press("Enter");
+    await waitFor("scrolled to the last one", () => site.evaluate(() => scrollY > 500));
+    await site.keyboard.press("Escape");
+    await waitFor("the toast", async () => (await site.locator("pek-refs .pek-toast").innerText()).includes("Avbrutt"), 8000);
+    assertEqual(refsOnDisk().length, none, "nothing saved");
+    assertEqual(await site.evaluate(() => scrollY), 0, "the scroll is back");
     await refClick(site, ".plan:nth-of-type(1)");
     await shiftClick(site, ".plan:nth-of-type(2)");
     const frames = site.locator("pek-refs [data-testid=pick-frame]");
@@ -2225,6 +2268,7 @@ async function main(): Promise<void> {
     assertEqual(await site.evaluate(() => (window as unknown as { handled?: number }).handled ?? 0), 0, "clicks the page's handlers saw");
     assert(site.url().endsWith("/plans"), "still on the page");
     await site.keyboard.type("planene #priser");
+    await site.waitForTimeout(500); // the panel has come in
     await site.screenshot({ path: join(shotsDir, "35-reference.png") });
     const before = refsOnDisk().length;
     await site.keyboard.press("Enter");
@@ -2251,6 +2295,7 @@ async function main(): Promise<void> {
     const library = app.frameLocator("pek-refs .pek-bank__frame");
     const card = library.locator("[data-testid=library-card]").first();
     await waitFor("«4 bilder» on the card", async () => (await card.locator("[data-testid=library-pictures]").textContent()) === "4 bilder");
+    await app.waitForTimeout(500); // the panel has come in
     await app.screenshot({ path: join(shotsDir, "35-library.png") });
     await card.locator(".pek-lib-card__thumb").click();
     await app.locator("pek-overlay .pek-popover textarea").click();

@@ -27,6 +27,12 @@ export function describeTarget(el: Element, selector: string, componentChain: st
   };
 }
 
+/** Another element in the same pin (#35): as the first, with fewer and shorter classes. */
+export function describeMore(el: Element, selector: string, componentChain: string[], rect: DOMRectReadOnly): ElementTarget {
+  const target = describeTarget(el, selector, componentChain, rect);
+  return { ...target, classes: target.classes.slice(0, LIMITS.moreClasses).map((name) => name.slice(0, LIMITS.moreClass)) };
+}
+
 export function describePage(win: Window = window): PinPage {
   return {
     url: win.location.href.slice(0, LIMITS.url),

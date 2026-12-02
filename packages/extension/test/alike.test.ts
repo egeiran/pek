@@ -50,6 +50,14 @@ describe("alike (#35)", () => {
     expect(alike([$("#o")], options)).toEqual([]);
   });
 
+  it("a huge page costs a bounded walk: deep in a long list, or with a wall of classes, there is no suggestion from it", () => {
+    document.body.innerHTML = `<section class="s"><div>${"<i></i>".repeat(1500)}<b id="deep"></b></div></section><section class="s"><div>${"<i></i>".repeat(1500)}<b></b></div></section>`;
+    expect(alike([$("#deep")], options)).toEqual([]);
+    const many = Array.from({ length: 41 }, (_, i) => `c${i}`).join(" ");
+    document.body.innerHTML = `<p id="a" class="${many}"></p><p id="b" class="${many}"></p>`;
+    expect(similar($("#a"), $("#b"))).toBe(false);
+  });
+
   it("a removed element offers nothing", () => {
     document.body.innerHTML = `<ul><li id="a" class="r"></li><li id="b" class="r"></li></ul>`;
     const a = $("#a");

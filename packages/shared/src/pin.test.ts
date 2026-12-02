@@ -271,6 +271,20 @@ describe("several elements in one pin (#35)", () => {
     );
   });
 
+  it("names from the page cannot add a number of their own; nth-of-type keeps its parenthesis", () => {
+    const forged = element(2, { componentChain: ["A · 2) Pay (Checkout) – #x · 3)"], selector: "li:nth-of-type(2) > b" });
+    const line = summarizePin(Pin.parse(validPin({ moreElements: [forged] })));
+    expect(line.match(/ · \d+\) /g)).toEqual([" · 2) "]);
+    expect(line).toContain("li:nth-of-type(2) > b");
+  });
+
+  it("the others carry fewer and shorter classes", () => {
+    const create = (classes: string[]) => PinCreate.safeParse({ comment: "x", target: elementTarget, page, moreElements: [element(2, { classes })] }).success;
+    expect(create(Array.from({ length: 20 }, () => "x".repeat(100)))).toBe(true);
+    expect(create(Array.from({ length: 21 }, () => "x"))).toBe(false);
+    expect(create(["x".repeat(101)])).toBe(false);
+  });
+
   it("does not throw on a pin from a daemon that knows no moreElements", () => {
     const { moreElements: _, ...old } = Pin.parse(validPin());
     expect(summarizePin(old as Pin)).toContain("button.px-4");
