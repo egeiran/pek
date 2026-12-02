@@ -102,6 +102,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 | **⌥ + dra** | Ny pin for et område (f.eks. avstanden mellom to kort) |
 | Klikk side-ikonet på skinnen | Ny pin for hele siden |
 | **⌥ + dobbeltklikk** på en tekst | Endre teksten |
+| **⇧ + klikk** mens boksen er åpen, eller **«＋ Flere»** i den | Legg til flere elementer i samme pin (inntil 10), eller flere bilder i samme referanse (inntil 6). Et klikk til tar det bort igjen. **«＋ 5 like til»** tar resten av de like |
 | Marker tekst med musa, så **⌥ + klikk** i markeringen | Ny pin på akkurat de ordene, med en lime merkepenn |
 | **⌥⇧P** | Pek-modus i fanen: pek uten å holde ⌥. Klikk et element, dra over tekst for ordene, eller dra fra tomrom for et område. På localhost blir det pins, på andre sider referanser. Siden får ingen klikk (scroll virker). **Esc** eller ⌥⇧P igjen avslutter |
 | **Enter** | Lagre pinen i repoets kø |
@@ -128,6 +129,13 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 - **Pek-modus** vises med at knappen på skinnen lyser og en tynn ramme rundt vinduet: lime for pins, blå for referanser.
 - **Endre en pin:** blyanten på kortet gjør kommentaren til et felt (Enter lagrer, Esc avbryter), så lenge pinen ikke er
   ferdig. Er den allerede levert til en økt, får økten den nye teksten med neste melding der.
+- **Flere elementer i én pin:** pek på det første, og ⇧-klikk på de andre (eller «＋ Flere», så holder vanlige klikk).
+  Boksen viker mens du velger. Er det samme ting flere steder, som knappen i hvert kort, står «＋ 2 like til» i boksen;
+  hold pekeren over for å se hvilke. Hvert element får et tall, og et klikk på tallet tar det bort. Prikken står på det
+  første, og kortet viser alle. «＋» på kortet legger til i en pin du har lagret. Agenten får alle elementene og ett
+  bilde med de samme tallene.
+- **Flere bilder i én referanse:** det samme på andres sider. Det blir ett kort i biblioteket, med ett notat, og
+  agenten får alle bildene. Pek ruller til dem som ikke syns, når du lagrer, og tilbake igjen.
 - **Mange om gangen:** pinsene du lager i Pek-modus, venter på skinnen som en lime knapp med tallet på dem. Den sender
   alle til én økt, også til én ny Terminal-økt. I pin-listen har hver pin en boks (⇧-klikk velger alle imellom), og
   øverst står «Velg alle»; de valgte kan sendes, fjernes (med én «Angre») eller få en referanse fra biblioteket.

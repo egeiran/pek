@@ -1413,6 +1413,163 @@
   50% { opacity: 0.35; }
 }
 
+/* ---------- several elements in one (#35, plan §7.13) ---------- */
+
+/* ⇧ over the page: the box fades and lets the click through to what it covers. */
+.pek-popover {
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.pek-popover[data-duck],
+.pek-popover[data-duck] * {
+  pointer-events: none;
+}
+
+.pek-popover[data-duck] {
+  opacity: 0.14;
+}
+
+.pek-more {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.pek-more .pek-more__like {
+  margin-right: auto;
+}
+
+/* What «＋ 5 like til» would take: shown while the pointer is on the button. */
+.pek-outline--alike {
+  opacity: 0.8;
+  --arm: 10px;
+}
+
+.pek-outline--alike::after {
+  display: none;
+}
+
+/* The number of an element in the pin: square, so it is never taken for a pin's dot (round, in the other corner). */
+.pek-num {
+  position: fixed;
+  z-index: 1; /* over the dots: it is what you are choosing now */
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-xs);
+  background: var(--lime);
+  color: var(--ink);
+  font: 700 var(--fs-xs)/18px var(--sans);
+  text-align: center;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.pek-num[data-kind="ref"] {
+  background: var(--ref);
+  color: var(--on-ref);
+}
+
+.pek-num:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+
+.pek-num:not(:disabled):hover {
+  background: var(--danger);
+  color: var(--ink);
+}
+
+/* «＋ Flere»: the box is away, and this bar says what is picked. */
+.pek-pick {
+  position: fixed;
+  z-index: 3;
+  left: 50%;
+  bottom: 24px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(640px, calc(100vw - 24px));
+  padding: 8px 8px 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--panel-solid);
+  box-shadow: inset 0 1px 0 var(--hi), var(--shadow);
+  color: var(--text);
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+
+/* Above the rail when it is on the bottom edge, as the toast; and the toast above the bar. */
+.pek-pick[data-edge="bottom"] {
+  bottom: 72px;
+}
+
+.pek-pick ~ .pek-toast {
+  bottom: 84px;
+}
+
+.pek-pick[data-edge="bottom"] ~ .pek-toast {
+  bottom: 132px;
+}
+
+.pek-pick__n {
+  flex: none;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-xs);
+  background: var(--lime);
+  color: var(--ink);
+  font: 700 var(--fs-sm)/22px var(--sans);
+  text-align: center;
+}
+
+.pek-pick[data-kind="ref"] .pek-pick__n {
+  background: var(--ref);
+  color: var(--on-ref);
+}
+
+.pek-pick__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pek-pick__title,
+.pek-pick__hint {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pek-pick__title {
+  font: 600 var(--fs-sm)/1.3 var(--sans);
+}
+
+.pek-pick__hint {
+  color: var(--muted);
+  font: 500 var(--fs-xs)/1.3 var(--sans);
+}
+
+.pek-pick .pek-button {
+  flex: none;
+}
+
+@media (max-width: 560px) {
+  .pek-pick__hint {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pek-layer *,
   .pek-layer *::before,

@@ -1,15 +1,16 @@
 // The overlay: ⌥-hover outline + label, ⌥-click popover, numbered pin dots, status polling, and Pek-modus
 // (⌥⇧P: the same without holding a key, plus selected text, plan §7.12).
 // Lives in a Shadow DOM host; never touches the page's DOM outside that host.
-import type { PermissionMode, Pin, SendRequest, SessionInfo } from "@pek/shared";
+import type { PermissionMode, Pin, PinElement, SendRequest, SessionInfo } from "@pek/shared";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import { LIMITS } from "@pek/shared/limits";
+import { alike } from "@/lib/alike";
 import { containerFor, describeArea, dragged, fromOffset, locateArea, MIN_AREA, normalizeRect, offsetIn } from "@/lib/area";
 import { describePage, describeTarget, lazyDetails, toRect } from "@/lib/capture";
 import { afterText, dotPosition } from "@/lib/dot";
-import type { Rect } from "@/lib/crop";
+import { around, showsIn, type Rect } from "@/lib/crop";
 import { hoverLabel, toComponentChain } from "@/lib/component-chain";
-import { ERROR_TEXT, type PekErrorCode, type PinDraft, type ReferenceChip } from "@/lib/messages";
+import { ERROR_TEXT, type PekErrorCode, type PinCrop, type PinDraft, type ReferenceChip } from "@/lib/messages";
 import { isReferenceGesture, onHide, onPanelClosed, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
 import { horizontal, type Edge } from "@/lib/rail";
 import { coverage, shownOnly, span, toggle, toggleAll } from "@/lib/selection";
@@ -27,10 +28,11 @@ import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking,
 import { plainText, Rich } from "@/lib/ui/rich";
 import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
 import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
-import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PagePlusIcon, PenIcon, PinsIcon, PointerIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon } from "@/lib/ui/icons";
-import { counts, FILTER_LABEL, groupPins, routeUrl, whereLabel, type PinFilter } from "@/lib/pin-list";
+import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PagePlusIcon, PenIcon, PinsIcon, PlusIcon, PointerIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon } from "@/lib/ui/icons";
+import { counts, elementsLabel, FILTER_LABEL, groupPins, pinWhere, routeUrl, type PinFilter } from "@/lib/pin-list";
 import { useRailEdge } from "@/lib/ui/use-rail";
 import { Dock } from "./Dock";
+import { LikeButton, PickBar, PickFrames } from "./PickBar";
 
 const POLL_MS = 2000;
 /** How often a dev page asks whether an agent wants you to pick references. */
@@ -42,6 +44,8 @@ const POPOVER_WIDTH = SIZES.popoverWidth;
 const POPOVER_HEIGHT = 150;
 /** One row of «som denne» thumbnails with their captions (refs.css). */
 const REFS_ROW_HEIGHT = 84;
+/** «＋ 5 like til» and «＋ Flere» (#35). */
+const MORE_ROW_HEIGHT = 36;
 /** How many of the newest references the popover's strip offers; the rest are in the library. */
 const RECENT_REFS = 24;
 
@@ -80,6 +84,32 @@ interface Draft {
   quote?: { quote: TextQuote; range: Range };
   /** «Gjør som dette» (plan §7.11): references from the bank to put on the pin. */
   references: ReferenceChip[];
+  /** More elements in the same pin (#35), in the order they were picked. Only when the draft is on an element. */
+  more: DraftItem[];
+  /** «＋ Flere»: a plain click on the page adds or takes away; the box is a slim bar meanwhile. */
+  adding: boolean;
+}
+
+interface DraftItem {
+  el: Element;
+  selector: string;
+  /** Its box when it was picked, should the page take it away before the save. */
+  rect: DOMRect;
+}
+
+/** «Legg til flere» on a saved pin (#35): its other elements while they are being changed. */
+interface Extend {
+  pinId: string;
+  /** `target`: saved before (kept as it was, also when it is not on the page now); else picked now. */
+  items: { el: Element | null; target?: PinElement; selector: string }[];
+  changed: boolean;
+  saving: boolean;
+  error?: PekErrorCode;
+}
+
+/** The elements a draft can take more of: a pin on an element, being commented (#35). */
+function canTakeMore(draft: Draft | null): draft is Draft {
+  return !!draft && draft.mode === "comment" && !draft.area && !draft.quote;
 }
 
 interface Toast {
@@ -201,6 +231,7 @@ function liveRect(draft: Draft): DOMRect {
 /** Something the user typed that closing the draft would throw away (an untouched edit is not). */
 function hasInput(draft: Draft | null): boolean {
   if (!draft) return false;
+  if (draft.more.length > 0) return true;
   return draft.mode === "edit" ? draft.text !== (draft.editable ?? "") : draft.text.trim() !== "";
 }
 
@@ -214,6 +245,20 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const [draft, setDraft] = useState<Draft | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [capturing, setCapturing] = useState(false);
+  /** «Legg til flere» on a saved pin (#35). */
+  const [extend, setExtend] = useState<Extend | null>(null);
+  const extendRef = useRef(extend);
+  extendRef.current = extend;
+  /** ⇧ over the page while a pin is being written: the box fades and lets the click through (#35). */
+  const [duck, setDuck] = useState(false);
+  /** «＋ N like til» is under the pointer: show which they are. */
+  const [showAlike, setShowAlike] = useState(false);
+  /** A press Pek took to add or take away an element: its release and click are Pek's too. */
+  const pickPress = useRef<{ x: number; y: number } | null>(null);
+  /** The element with the dot of the saved pin being changed: it stays in. */
+  const firstElement = useRef<Element | null>(null);
+  /** What «＋ N like til» offers, per selection and DOM version. */
+  const alikeCache = useRef<{ picked: Element[]; version: number; found: Element[] }>({ picked: [], version: -1, found: [] });
   /** Whether anything is placed on the page (dots, a draft, a card, a hover, the picker): only then follow layout. */
   const anchored = useRef(false);
   const [pins, setPins] = useState<Pin[]>([]);
@@ -507,7 +552,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   }, [resolveRepo, refreshPins]);
 
   const samePath = pins.filter((pin) => pathOf(pin.page.url) === path);
-  anchored.current = samePath.length > 0 || draft !== null || openPin !== null || hover !== null || picker !== null || selecting !== null;
+  anchored.current = samePath.length > 0 || draft !== null || openPin !== null || hover !== null || picker !== null || selecting !== null || extend !== null;
   const pagePins = samePath.filter((pin) => shownOnPage(pin.status, showFixed));
   const fixedHere = samePath.filter((pin) => pin.status === "fixed").length;
   // Polling (below) runs while this page has active pins, or while the pin list is open (it shows the whole repo,
@@ -670,6 +715,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       const current = draftRef.current;
       if (hasInput(current)) {
         textareaRef.current?.focus();
+        if (canTakeMore(current)) showToast("Lagre eller avbryt pinen først, eller hold ⇧ for å legge til flere");
         return;
       }
       setHover(null);
@@ -693,12 +739,14 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         error: state.repo ? undefined : state.error,
         editable: editableText(el),
         references: [],
+        more: [],
+        adding: false,
         mode: editWanted.current === el && editableText(el) !== null ? "edit" : "comment",
         ...(editWanted.current === el && editableText(el) !== null ? { text: editableText(el) ?? "" } : {}),
       });
       if (editWanted.current === el) editWanted.current = null;
     },
-    [chainOf, resolveRepo],
+    [chainOf, resolveRepo, showToast],
   );
 
   /** ⌥ + drag, or the rail's «hele siden»: a pin for an area, held by the smallest element around it. */
@@ -732,6 +780,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         error: state.repo ? undefined : state.error,
         editable: null,
         references: references.slice(0, LIMITS.references),
+        more: [],
+        adding: false,
         mode: "comment",
         area: { offset: offsetIn(container.getBoundingClientRect(), area), wholePage },
       });
@@ -772,6 +822,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         error: state.repo ? undefined : state.error,
         editable: null,
         references: [],
+        more: [],
+        adding: false,
         mode: "comment",
         quote: { quote: selected.quote, range: selected.range },
       });
@@ -790,6 +842,148 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   );
 
   const cancelDraft = useCallback(() => setDraft(null), []);
+
+  const hidePek = useCallback((hidden: boolean) => {
+    setCapturing(hidden);
+    requestHide(hidden);
+  }, []);
+
+  // ---- several elements in one pin (#35, plan §7.13) ----
+
+  /** The draft as it is from now: also for a click that comes before React has rendered this one. */
+  const putDraft = useCallback((next: Draft) => {
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
+
+  /** Back to the box from «＋ Flere», or into it. */
+  const setAdding = useCallback(
+    (adding: boolean) => {
+      const current = draftRef.current;
+      if (!canTakeMore(current) || current.saving || current.adding === adding) return;
+      setShowAlike(false);
+      setHover(null);
+      putDraft({ ...current, adding });
+    },
+    [putDraft],
+  );
+
+  /** Takes element `index` (0: the first) out of the draft. The next one becomes the first; the last one stays. */
+  const removeItem = useCallback(
+    (index: number) => {
+      const current = draftRef.current;
+      if (!canTakeMore(current) || current.saving || current.more.length === 0) return;
+      setHover(null);
+      if (index > 0) {
+        putDraft({ ...current, more: current.more.filter((_, i) => i !== index - 1) });
+        return;
+      }
+      const [next, ...rest] = current.more;
+      if (!next) return;
+      const chain = chainCache.current.get(next.el) ?? [];
+      putDraft({ ...current, el: next.el, selector: next.selector, rect: next.rect, chain, label: hoverLabel(chain, next.selector), editable: editableText(next.el), more: rest });
+      void chainOf(next.el).then((known) => {
+        const latest = draftRef.current;
+        if (latest?.el === next.el && latest.chain.length === 0) putDraft({ ...latest, chain: known, label: hoverLabel(known, next.selector) });
+      });
+    },
+    [chainOf, putDraft],
+  );
+
+  /** More elements into the draft or the saved pin, as many as there is room for. */
+  const addItems = useCallback(
+    (els: readonly Element[]) => {
+      const usable = els.filter((el) => el !== document.body && el !== document.documentElement && el !== host && !host.contains(el));
+      const full = () => showToast(`En pin tar maks ${LIMITS.pinElements} elementer`);
+      const changing = extendRef.current;
+      const current = draftRef.current;
+      const here = changing ? changing.items.map((item) => item.el) : canTakeMore(current) ? [current.el, ...current.more.map((item) => item.el)] : null;
+      if (!here || changing?.saving || current?.saving) return;
+      const fresh = usable.filter((el) => !here.includes(el));
+      const room = LIMITS.pinElements - (changing ? changing.items.length + 1 : here.length);
+      const taken = fresh.slice(0, Math.max(0, room));
+      if (taken.length < fresh.length) full();
+      if (taken.length === 0) return;
+      const items = taken.map((el) => ({ el, selector: selectorFor(el), rect: el.getBoundingClientRect() }));
+      if (changing) {
+        const next = { ...changing, items: [...changing.items, ...items.map(({ el, selector }) => ({ el, selector }))], changed: true, error: undefined };
+        extendRef.current = next;
+        setExtend(next);
+      } else if (current) putDraft({ ...current, more: [...current.more, ...items] });
+      // Their names, for the box's title.
+      void Promise.all(taken.map(chainOf)).then(() => setFrame((n) => n + 1));
+    },
+    [chainOf, host, putDraft, showToast],
+  );
+
+  /** A click on the page while picking: in if it was out, out if it was in. */
+  const toggleItem = useCallback(
+    (el: Element, first: Element | null) => {
+      const changing = extendRef.current;
+      if (changing) {
+        if (changing.saving) return;
+        const index = changing.items.findIndex((item) => item.el === el);
+        if (index >= 0) {
+          const next = { ...changing, items: changing.items.filter((_, i) => i !== index), changed: true, error: undefined };
+          extendRef.current = next;
+          setExtend(next);
+          setHover(null);
+        } else if (el === first) showToast("Prikken står på dette elementet, så det blir med");
+        else addItems([el]);
+        return;
+      }
+      const current = draftRef.current;
+      if (!canTakeMore(current)) return;
+      const index = [current.el, ...current.more.map((item) => item.el)].indexOf(el);
+      if (index >= 0) removeItem(index);
+      else addItems([el]);
+    },
+    [addItems, removeItem, showToast],
+  );
+
+  /** The picture of several elements: one crop round those that show, each in a numbered frame. */
+  const cropAround = useCallback((els: readonly (Element | null)[]): PinCrop => {
+    const viewport = { width: innerWidth, height: innerHeight };
+    const boxes = els.map((el) => (el?.isConnected ? toRect(el.getBoundingClientRect()) : null));
+    const frames = boxes.flatMap((rect, i) => (rect && showsIn(rect, viewport) ? [{ rect, n: i + 1 }] : []));
+    const rect = around(frames.map((frame) => frame.rect)) ?? boxes[0] ?? { x: 0, y: 0, width: 0, height: 0 };
+    return { rect, viewport, maxWidth: 1600, ...(els.length > 1 ? { frames } : {}) };
+  }, []);
+
+  const saveExtend = useCallback(async (first: Element | null) => {
+    const current = extendRef.current;
+    if (!current || current.saving) return;
+    const pin = pinsRef.current.find((other) => other.id === current.pinId);
+    if (!current.changed || !pin) {
+      setExtend(null);
+      return;
+    }
+    const saving = { ...current, saving: true, error: undefined };
+    extendRef.current = saving;
+    setExtend(saving);
+    const chains = await Promise.all(current.items.map((item) => (item.el && !item.target ? chainOf(item.el) : Promise.resolve([]))));
+    const result = await whileHidden(hidePek, async () => {
+      await nextFrames(2);
+      const moreElements = current.items.flatMap((item, i) =>
+        item.target ? [item.target] : item.el ? [describeTarget(item.el, item.selector, chains[i] ?? [], item.el.getBoundingClientRect())] : [],
+      );
+      // A new picture only with the pin's own element in it; else the old one says more.
+      const shows = first?.isConnected && showsIn(toRect(first.getBoundingClientRect()), { width: innerWidth, height: innerHeight });
+      return send("updatePinElements", { id: current.pinId, moreElements, crop: shows ? cropAround([first, ...current.items.map((item) => item.el)]) : null });
+    });
+    if (!result.ok) {
+      setExtend((latest) => (latest?.pinId === current.pinId ? { ...latest, saving: false, error: result.error } : latest));
+      return;
+    }
+    for (const key of [...ownElements.current.keys()]) if (key.startsWith(`${current.pinId}#`)) ownElements.current.delete(key);
+    for (const key of [...anchorCache.current.keys()]) if (key.startsWith(`${current.pinId}#`)) anchorCache.current.delete(key);
+    for (const [i, item] of current.items.entries()) if (item.el) ownElements.current.set(`${current.pinId}#${i}`, new WeakRef(item.el));
+    setPins((list) => list.map((other) => (other.id === current.pinId ? result.data : other)));
+    setExtend((latest) => (latest?.pinId === current.pinId ? null : latest));
+    const total = result.data.moreElements.length + 1;
+    const what = total === 1 ? "ett element" : `${total} elementer`;
+    showToast(pin.deliverTo && pin.delivered ? `#${pin.number} gjelder ${what} nå. Økten får det med neste melding der.` : `#${pin.number} gjelder ${what} nå`);
+  }, [chainOf, cropAround, hidePek, showToast]);
 
   /**
    * A row in the pin list (#30): on this page, scroll to its element and open its card, or open its thread in the
@@ -918,7 +1112,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     const current = draftRef.current;
     if (!current || current.saving || current.editable === null || current.mode === "edit") return;
     if (el && current.el !== el) return;
-    if (current.notice || current.text.trim()) return;
+    if (current.notice || current.text.trim() || current.more.length > 0 || current.adding) return;
     editWanted.current = null;
     setDraft({ ...current, mode: "edit", text: current.editable, error: undefined });
   }, []);
@@ -1058,10 +1252,6 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     [showToast],
   );
 
-  const hidePek = useCallback((hidden: boolean) => {
-    setCapturing(hidden);
-    requestHide(hidden);
-  }, []);
 
   const save = useCallback(
     async (thenPick: boolean) => {
@@ -1073,6 +1263,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         return;
       }
       setDraft({ ...current, saving: true, error: undefined });
+      const moreChains = await Promise.all(current.more.map((item) => chainOf(item.el)));
       // Hide the overlay (and the library panel) so the screenshot shows the page as the user sees it.
       let rect = liveRect(current);
       const result = await whileHidden(hidePek, async () => {
@@ -1088,6 +1279,9 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             : current.area
               ? describeArea(document, current.el, current.chain, rect, { wholePage: current.area.wholePage, ignore, scroll: { x: scrollX, y: scrollY } })
               : describeTarget(current.el, current.selector, current.chain, rect),
+          moreElements: current.more.map((item, i) =>
+            describeTarget(item.el, item.selector, moreChains[i] ?? [], item.el.isConnected ? item.el.getBoundingClientRect() : item.rect),
+          ),
           page: describePage(),
           references: current.references.map((ref) => ({ bankId: ref.id })),
           ...(el && !current.area ? { lazy: lazyDetails(el) } : {}),
@@ -1095,7 +1289,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         return send("createPin", {
           draft: pinDraft,
           // A whole-page shot is scaled down: the agent needs the layout, not every pixel.
-          crop: {
+          crop: current.more.length > 0 ? cropAround([current.el, ...current.more.map((item) => item.el)]) : {
             rect: toRect(rect),
             viewport: { width: innerWidth, height: innerHeight },
             ...(current.area?.wholePage ? { maxWidth: 1600 } : {}),
@@ -1106,6 +1300,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       });
       if (result.ok) {
         if (!current.area && !current.quote) ownElements.current.set(result.data.id, new WeakRef(current.el));
+        for (const [i, item] of current.more.entries()) ownElements.current.set(`${result.data.id}#${i}`, new WeakRef(item.el));
         setPins((list) => [...list.filter((pin) => pin.id !== result.data.id), result.data]);
         setDraft(null);
         draftRef.current = null; // openPicker checks for an unsaved draft before the next render
@@ -1115,13 +1310,13 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           void send("freshPins", { op: "add", id: result.data.id });
         }
         if (thenPick) void openPicker([result.data], rect);
-        else showToast(`Pin #${result.data.number} lagret i køen`);
+        else showToast(`Pin #${result.data.number}${current.more.length > 0 ? ` (${current.more.length + 1} elementer)` : ""} lagret i køen`);
       } else {
         const latest = draftRef.current ?? current;
         setDraft({ ...latest, saving: false, error: result.error, errorDetail: result.message });
       }
     },
-    [resolveRepo, showToast, openPicker, host, hidePek],
+    [resolveRepo, showToast, openPicker, host, hidePek, chainOf, cropAround],
   );
 
   /** Keys while the picker has focus: ↑↓ choose, Tab permission mode, Enter send, Esc close. */
@@ -1302,12 +1497,43 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       setMarquee(null);
       setSelecting(null);
     };
+    /**
+     * A real pointer on the page that adds to a pin (#35): ⇧ while its box is open, any press after «＋ Flere» and on a
+     * saved pin being changed. ⌥⇧ is a reference and ⌥ alone points at something new, as always.
+     */
+    const picksWith = (event: MouseEvent): boolean => {
+      if (!event.isTrusted || isOurs(event) || isReferenceGesture(event) || refMode.armed || refMode.drafting) return false;
+      if (extendRef.current) return true;
+      const current = draftRef.current;
+      if (!canTakeMore(current) || current.saving) return false;
+      return current.adding || (event.shiftKey && !event.altKey);
+    };
     const onPointer = (event: MouseEvent) => {
       if (event.type === "pointerdown" && event.isTrusted) {
         // Anywhere in the answer's label (the field, its padding, the ⏎ chip) puts the cursor in the field. Asked of
         // our root: with a closed root, composedPath() from here stops at the host.
         const label = isOurs(event) ? shadow.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(".pek-reply") : null;
         replyArmed.current = label?.querySelector<HTMLTextAreaElement>("textarea[data-reply-pin]")?.dataset.replyPin ?? null;
+      }
+      // Adding to a pin (#35): the whole press is Pek's, from pointerdown to click, or the page's drag would never end.
+      if (event.type === "pointerdown") pickPress.current = null;
+      if (pickPress.current) {
+        const press = pickPress.current;
+        if (event.type === "click") pickPress.current = null;
+        if (event.type === "click" && event.detail === 0) return; // a key on one of the page's buttons, not this press
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type === "click" && event.isTrusted && event.button === 0 && event.target instanceof Element && !isOurs(event) && !dragged(press, { x: event.clientX, y: event.clientY })) {
+          toggleItem(event.target, firstElement.current);
+        }
+        return;
+      }
+      if (event.type === "pointerdown" && picksWith(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (gesture.current) endGesture();
+        pickPress.current = { x: event.clientX, y: event.clientY };
+        return;
       }
       // ⌥ + press started a gesture: its release and click are ours, even if ⌥ was let go meanwhile.
       const current = gesture.current;
@@ -1437,14 +1663,32 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         if (hoverRef.current) setHover(null);
         return;
       }
+      if (picksWith(event)) {
+        if (!extendRef.current && !draftRef.current?.adding) setDuck(true);
+        hoverElement(event.target instanceof Element ? event.target : null);
+        return;
+      }
+      setDuck(false);
       const pointing = event.altKey || modeRef.current;
       if (!pointing || draftRef.current) {
-        if (hoverRef.current && !pointing) setHover(null);
+        // A draft is open: only what is being added is lit.
+        if (hoverRef.current) setHover(null);
         return;
       }
       hoverElement(isOurs(event) ? null : event.target instanceof Element ? event.target : null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      // «＋ Flere», or a saved pin being changed (#35): the box is away, so Esc and Enter are the bar's. The page's
+      // own (a modal, a form) do not see them.
+      if ((draftRef.current?.adding || extendRef.current) && event.isTrusted && !event.isComposing && (event.key === "Escape" || event.key === "Enter") && !(shadow.activeElement instanceof HTMLTextAreaElement)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.repeat) return;
+        if (!extendRef.current) setAdding(false);
+        else if (event.key === "Enter") void saveExtend(firstElement.current);
+        else if (!extendRef.current.saving) setExtend(null);
+        return;
+      }
       if (isOurs(event)) {
         // Typing still works (no preventDefault); the page just never hears about it.
         event.stopImmediatePropagation();
@@ -1481,6 +1725,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           cancelDraft();
         } else if (event.key === "Enter" && !event.isComposing && (draftRef.current.mode === "edit" || !event.shiftKey)) {
           event.preventDefault();
+          if (event.repeat) return; // a held ⏎ that just closed «＋ Flere» must not also save
           if (draftRef.current.mode === "edit") void applyEdit();
           else void save(event.metaKey || event.ctrlKey);
         }
@@ -1511,6 +1756,11 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
+      // ⇧ let go, also while the cursor is in our own field (it usually is, #35): the box comes back.
+      if (event.key === "Shift") {
+        setDuck(false);
+        if (draftRef.current && !draftRef.current.adding) setHover(null);
+      }
       if (isOurs(event)) {
         event.stopImmediatePropagation();
         return;
@@ -1535,12 +1785,15 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       if (isOurs(event)) event.stopImmediatePropagation();
     };
     const onModeBlocked = (event: Event) => {
-      if (!modeRef.current || isOurs(event)) return;
+      const picking = !!draftRef.current?.adding || !!extendRef.current;
+      if ((!modeRef.current && !picking) || isOurs(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
     const onBlur = () => {
       setHover(null);
+      setDuck(false);
+      pickPress.current = null;
       setAltHeld(false);
       endGesture();
     };
@@ -1570,13 +1823,20 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       for (const type of ISOLATED_EVENTS) if (type !== "keydown" && type !== "keyup") window.removeEventListener(type, onIsolated, options);
       window.removeEventListener("blur", onBlur);
     };
-  }, [isOurs, shadow, saveComment, startDraft, startAreaDraft, startTextDraft, pointAt, toggleMode, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply]);
+  }, [isOurs, shadow, saveComment, startDraft, startAreaDraft, startTextDraft, pointAt, toggleMode, hoverElement, elementAtPointer, cancelDraft, save, resolveRepo, pickerKey, enterEditMode, applyEdit, sendReply, toggleItem, setAdding, saveExtend]);
 
   useEffect(() => {
-    if (!draft || draft.saving) return;
+    if (!draft || draft.saving || draft.adding) return;
     textareaRef.current?.focus();
     if (draft.mode === "edit") textareaRef.current?.select(); // type to replace, arrows to adjust
-  }, [draft?.el, draft?.saving, draft?.mode, draft?.quote?.range]);
+  }, [draft?.el, draft?.saving, draft?.mode, draft?.quote?.range, draft?.adding]);
+
+  // Changing a saved pin's elements (#35) gives way to anything else that opens, and to another page.
+  const otherOpen = draft !== null || picker !== null || list !== null || openPin !== null;
+  useEffect(() => {
+    if (otherOpen) setExtend((current) => (current?.saving ? current : null));
+  }, [otherOpen]);
+  useEffect(() => setExtend(null), [path]);
 
   // A sent pin's card names the session (not its id) and says what it does now: «levert til «Pek #3» · jobber»
   // (#25). Looked up when such a card opens or its pin is sent, and every 5 s while it stays open in a visible tab
@@ -1617,13 +1877,48 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
 
   if (capturing) return null;
 
+  const ignoreOurs = (candidate: Element) => candidate === host || host.contains(candidate);
+  /** Not rendered (display:none, a closed tab panel): its box is 0×0 at 0,0, so nothing is placed on it (plan §7.4). */
+  const shows = (el: Element) => el.getClientRects().length > 0;
+
+  /** Where one element of a pin is now (plan §7.4): found again once per DOM version. `key`: the pin, and which of its elements. */
+  const elementFor = (key: string, target: PinElement): Element | null => {
+    const cached = anchorCache.current.get(key);
+    if (cached && cached.version === domVersion && (!cached.el || cached.el.isConnected)) return cached.el;
+    let el = reanchor(document, target, ignoreOurs);
+    // Set in this page view and its text changed since (it rotates, #8): the element it was set on, while it
+    // lives and still has the same selector. A reused node in another place (React reconciling a new sibling
+    // into it) gets another selector, and the pin goes to the list rather than onto it (review 1.12).
+    const own = el ? null : ownElements.current.get(key)?.deref();
+    if (own?.isConnected && selectorFor(own) === target.selector) el = own;
+    anchorCache.current.set(key, { el, version: domVersion, at: Date.now() });
+    return el;
+  };
+
+  /** Every element of a pin, in order (#35); null for one that is not on the page now. An element counts once. */
+  const elementsOf = (pin: Pin): (Element | null)[] => {
+    if (pin.target.kind !== "element") return [];
+    const seen = new Set<Element>();
+    return [pin.target, ...(pin.moreElements ?? [])].map((target, i) => {
+      const el = elementFor(i === 0 ? pin.id : `${pin.id}#${i - 1}`, target);
+      if (!el || seen.has(el) || !shows(el)) return null;
+      seen.add(el);
+      return el;
+    });
+  };
+
   /**
    * An element pin's element, an area pin's container with the area inside it, or a text pin's words
    * (plan §7.4, §7.9, §7.12). A text pin's `rect` is its last line, where the dot sits; `rects` are the highlighter.
+   * Several elements (#35): the first that is on the page.
    */
   const anchorFor = (pin: Pin): { el: Element; rect: DOMRect; rects?: Rect[] } | null => {
     const target = pin.target;
-    const ignore = (candidate: Element) => candidate === host || host.contains(candidate);
+    if (target.kind === "element") {
+      const own = elementFor(pin.id, target);
+      const el = own && shows(own) ? own : pin.moreElements?.length ? (elementsOf(pin).find((other) => other !== null) ?? null) : null;
+      return el ? { el, rect: el.getBoundingClientRect() } : null;
+    }
     const cached = anchorCache.current.get(pin.id);
     const now = Date.now();
     let el: Element | null;
@@ -1640,19 +1935,11 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         if (stale || !pageIndex.current) pageIndex.current = { version: domVersion, at: now, index: textIndex(document.body) };
         range = locateText(document, target, pageIndex.current.index);
         el = range ? holderOf(range) : null;
-      } else if (target.kind === "element") {
-        el = reanchor(document, target, ignore);
-        // Set in this page view and its text changed since (it rotates, #8): the element it was set on, while it
-        // lives and still has the same selector. A reused node in another place (React reconciling a new sibling
-        // into it) gets another selector, and the pin goes to the list rather than onto it (review 1.12).
-        const own = el ? null : ownElements.current.get(pin.id)?.deref();
-        if (own?.isConnected && selectorFor(own) === target.selector) el = own;
-      } else el = locateArea(document, target, ignore)?.el ?? null;
+      } else el = locateArea(document, target, ignoreOurs)?.el ?? null;
       anchorCache.current.set(pin.id, { el, range, version: domVersion, at: now });
     }
-    // Not rendered (display:none, a closed tab panel): its box is 0×0 at 0,0, so the dot would sit at a
-    // fixed spot on the screen. «Uten element» rather than placed wrong (plan §7.4).
-    if (!el || el.getClientRects().length === 0) return null;
+    // «Uten element» rather than placed wrong (plan §7.4).
+    if (!el || !shows(el)) return null;
     if (range) {
       const rects = textRects(range);
       const last = rects.at(-1);
@@ -1702,7 +1989,31 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   // «Som denne» (plan §7.11): what is attached first, then the latest from the bank; a full row of 4 at least.
   const refChips = draft ? [...draft.references, ...recentRefs.filter((chip) => !draft.references.some((ref) => ref.id === chip.id))] : [];
   const showRefs = !!draft && draft.mode === "comment" && !draft.saving && refChips.length > 0;
-  const popoverHeight = POPOVER_HEIGHT + (showRefs ? REFS_ROW_HEIGHT + 26 : 0);
+
+  // Several elements in one pin (#35): what is picked, in the draft or on the saved pin being changed, and what is like it.
+  const extendPin = extend ? pagePins.find((pin) => pin.id === extend.pinId) : undefined;
+  const extendFirst = extendPin ? (elementsOf(extendPin)[0] ?? null) : null;
+  firstElement.current = extendFirst;
+  const pickedEls: (Element | null)[] = extend
+    ? [extendFirst, ...extend.items.map((item) => item.el)]
+    : canTakeMore(draft)
+      ? [draft.el, ...draft.more.map((item) => item.el)]
+      : [];
+  const itemFrames = pickedEls.map((el) => (el?.isConnected ? { rect: el.getBoundingClientRect(), ground: groundOf(el) } : { rect: null, ground: "dark" }));
+  const room = LIMITS.pinElements - pickedEls.length;
+  const connected = pickedEls.filter((el): el is Element => !!el?.isConnected);
+  const alikeKnown = alikeCache.current;
+  if (alikeKnown.version !== domVersion || alikeKnown.picked.length !== connected.length || alikeKnown.picked.some((el, i) => el !== connected[i])) {
+    const found = connected.length > 0 ? alike(connected, { ignore: ignoreOurs, visible: shows, max: Math.max(0, room) }) : [];
+    alikeCache.current = { picked: connected, version: domVersion, found };
+  }
+  const alikeEls = pickedEls.length > 0 ? alikeCache.current.found.filter((el) => el.isConnected) : [];
+  const likeButton = alikeEls.length > 0 && <LikeButton count={alikeEls.length} onShow={setShowAlike} onAdd={() => addItems(alikeEls)} />;
+  const nameOf = (el: Element | null) => ({ componentChain: (el && chainCache.current.get(el)) ?? [], tagName: el?.tagName.toLowerCase() ?? "element" });
+  const named = extend && extendPin?.target.kind === "element" ? [extendPin.target, ...extend.items.map((item) => item.target ?? nameOf(item.el))] : pickedEls.map(nameOf);
+  const draftTitle = draft && draft.more.length > 0 ? elementsLabel(named) : (draft?.label ?? "");
+  const takesMore = canTakeMore(draft) && !draft.saving;
+  const popoverHeight = POPOVER_HEIGHT + (showRefs ? REFS_ROW_HEIGHT + 26 : 0) + (takesMore ? MORE_ROW_HEIGHT : 0);
 
   let popoverStyle: CSSProperties | undefined;
   if (draftRect && draft?.area?.wholePage) {
@@ -1728,6 +2039,31 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     .filter((pin) => fresh.includes(pin.id) && ACTIVE_STATUSES.includes(pin.status) && !pin.deliverTo)
     .sort((a, b) => a.number - b.number)
     .slice(0, LIMITS.sendMany);
+
+  /** «3 elementer · BuyButton · 1 finnes ikke på siden nå» on a pin's card (#35). */
+  const elementsNote = (pin: Pin): string => {
+    const missing = elementsOf(pin).filter((el) => el === null).length;
+    return `${pinWhere(pin)}${missing > 0 ? ` · ${missing} finnes ikke på siden nå` : ""}`;
+  };
+
+  /** «Legg til flere» on a saved pin: its card closes, and clicks on the page add or take away until it is saved. */
+  const startExtend = (pin: Pin) => {
+    if (hasInput(draftRef.current)) {
+      showToast("Lagre eller avbryt utkastet først");
+      return;
+    }
+    const els = elementsOf(pin).slice(1);
+    setDraft(null);
+    setOpenPin(null);
+    setList(null);
+    setHover(null);
+    setExtend({
+      pinId: pin.id,
+      items: (pin.moreElements ?? []).map((target, i) => ({ el: els[i] ?? null, target, selector: target.selector })),
+      changed: false,
+      saving: false,
+    });
+  };
 
   /** The conversation on a pin, and a field for the answer while the agent waits for one (plan §7.10). */
   /**
@@ -1930,7 +2266,9 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     // «uten element» only for a pin that would have a dot now: a fixed pin's dot is just hidden (it opens on a click).
     // A pin for the whole page never has one, so it always opens in the list.
     const hidden = !wholePage && !shownOnPage(pin.status, showFixed);
-    const tag = !here ? null : wholePage ? "hele siden" : dot || hidden ? null : "uten element";
+    const several = here && !hidden && dot && (pin.moreElements?.length ?? 0) > 0 ? elementsOf(pin) : [];
+    const missing = several.filter((el) => el === null).length;
+    const tag = !here ? null : wholePage ? "hele siden" : missing > 0 ? `${several.length - missing} av ${several.length} her` : dot || hidden ? null : "uten element";
     const open = here && !dot && !hidden && expanded === pin.id;
     const isPicked = pickedShown.includes(pin.id);
     return (
@@ -1962,7 +2300,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           data-testid="pin-row"
           tabIndex={-1}
           title={here ? (dot ? "Vis på siden" : open ? "Lukk" : "Vis tråden") : `Gå til ${pathOf(pin.page.url)}`}
-          aria-label={`#${pin.number} ${pin.comment} – ${whereLabel(pin.target)} – ${pinStateLabel(pin)}`}
+          aria-label={`#${pin.number} ${pin.comment} – ${pinWhere(pin)} – ${pinStateLabel(pin)}`}
           onClick={(event) => {
             if (realPointerClick(event)) openFromList(pin, here);
           }}
@@ -1972,7 +2310,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
               root, never generated content (review 1.12). The list shows every page's pins. */}
           <span className="pek-pins__comment pek-gen" data-t={pin.comment} aria-hidden="true" />
           <span className="pek-pins__meta" aria-hidden="true">
-            <span className="pek-pins__where pek-gen" data-t={whereLabel(pin.target)} />
+            <span className="pek-pins__where pek-gen" data-t={pinWhere(pin)} />
             {tag && <span className="pek-pins__tag">{tag}</span>}
             <span className="pek-state" data-status={pin.status} data-delivered={pickedUp(pin) || undefined}>
               {pinStateLabel(pin)}
@@ -2231,8 +2569,9 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       {hoverRect && hover && (
         <>
           {/* Keyed by element: a new element restarts the shimmer's delay. */}
-          <div key={hover.selector} className="pek-outline" data-ground={groundOf(hover.el)} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
+          {!pickedEls.includes(hover.el) && <div key={hover.selector} className="pek-outline" data-ground={groundOf(hover.el)} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />}
           <div className="pek-label" data-surface={surfaceOf(hover.el)} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
+            {pickedEls.length > 0 && (extend || draft) ? `${pickedEls.includes(hover.el) ? "−" : "＋"} ` : ""}
             {hover.label}
           </div>
         </>
@@ -2243,11 +2582,33 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           <div className="pek-outline pek-outline--page" />
         ) : draftMarks ? (
           draftMarks.map((mark, index) => <div key={index} className="pek-highlight pek-highlight--active" style={{ top: mark.y, left: mark.x, width: mark.width, height: mark.height }} />)
+        ) : draft && draft.more.length > 0 ? (
+          <PickFrames kind="pin" items={itemFrames} onRemove={draft.saving ? undefined : removeItem} />
         ) : draft?.area ? (
           <div className="pek-area pek-area--active" style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
         ) : (
           <div className="pek-outline pek-outline--active" data-ground={draft ? groundOf(draft.el) : undefined} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />
         ))}
+
+      {extend && (
+        <PickFrames
+          kind="pin"
+          items={itemFrames}
+          onRemove={
+            extend.saving
+              ? undefined
+              : (index) => {
+                  const el = pickedEls[index];
+                  if (el) toggleItem(el, extendFirst);
+                }
+          }
+        />
+      )}
+      {showAlike &&
+        alikeEls.map((el, index) => {
+          const rect = el.getBoundingClientRect();
+          return <div key={index} className="pek-outline pek-outline--alike" data-testid="alike-frame" data-ground={groundOf(el)} style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }} />;
+        })}
 
       {selecting?.map((mark, index) => (
         <div key={index} className="pek-highlight pek-highlight--active" data-testid="selecting" style={{ top: mark.y, left: mark.x, width: mark.width, height: mark.height }} />
@@ -2271,6 +2632,13 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         />
       )}
 
+      {/* Several elements (#35): the dot is on the first, and the open card shows them all. */}
+      {openPlaced && (openPlaced.pin.moreElements?.length ?? 0) > 0 && (
+        <PickFrames
+          kind="pin"
+          items={elementsOf(openPlaced.pin).map((el) => (el ? { rect: el.getBoundingClientRect(), ground: groundOf(el) } : { rect: null, ground: "dark" }))}
+        />
+      )}
       {openPlaced && openPlaced.pin.target.kind === "area" && (
         <div className="pek-area pek-area--pin" style={{ top: openPlaced.rect.top, left: openPlaced.rect.left, width: openPlaced.rect.width, height: openPlaced.rect.height }} />
       )}
@@ -2330,6 +2698,11 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             </button>
           </div>
           {editing?.id === openPinData.id ? commentEditor(openPinData) : <p className="pek-card__comment">{openPinData.comment}</p>}
+          {(openPinData.moreElements?.length ?? 0) > 0 && (
+            <p className="pek-card__meta" data-testid="card-elements">
+              <span>{elementsNote(openPinData)}</span>
+            </p>
+          )}
           {openPinData.statusNote && (
             <p className="pek-card__note">
               <SparkIcon />
@@ -2352,6 +2725,21 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           )}
           <div className="pek-card__actions">
             {editButton(openPinData)}
+            {openPinData.target.kind === "element" && ACTIVE_STATUSES.includes(openPinData.status) && (
+              <button
+                type="button"
+                className="pek-button"
+                data-testid="extend"
+                aria-label="Legg til flere elementer"
+                title="Legg til flere elementer i denne pinen"
+                tabIndex={-1}
+                onClick={(event) => {
+                  if (realPointerClick(event)) startExtend(openPinData);
+                }}
+              >
+                <PlusIcon />
+              </button>
+            )}
             {ACTIVE_STATUSES.includes(openPinData.status) && (
               <button
                 type="button"
@@ -2518,7 +2906,40 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         </Dock>
       )}
 
-      {draft && popoverStyle && (draft.mode === "edit" && draftRect ? (
+      {/* «＋ Flere» (#35): the box gives way to a slim bar, and any click on the page adds or takes away. */}
+      {draft?.adding && (
+        <PickBar
+          kind="pin"
+          edge={edge}
+          surface={surfaceAt(innerWidth / 2, innerHeight - 44)}
+          title={draftTitle}
+          count={pickedEls.length}
+          max={LIMITS.pinElements}
+          like={likeButton}
+          done="Ferdig"
+          doneLabel="Ferdig med å velge: skriv hva som skal gjøres"
+          onDone={() => setAdding(false)}
+        />
+      )}
+      {extend && extendPin && (
+        <PickBar
+          kind="pin"
+          edge={edge}
+          surface={surfaceAt(innerWidth / 2, innerHeight - 44)}
+          title={`#${extendPin.number} · ${pickedEls.length > 1 ? elementsLabel(named) : extendPin.comment.slice(0, 60)}`}
+          count={pickedEls.length}
+          max={LIMITS.pinElements}
+          like={likeButton}
+          done="Lagre"
+          doneLabel={`Lagre elementene i #${extendPin.number}`}
+          onDone={() => void saveExtend(extendFirst)}
+          onCancel={() => setExtend(null)}
+          busy={extend.saving}
+          error={extend.error ? <Rich text={ERROR_TEXT[extend.error]} /> : undefined}
+        />
+      )}
+
+      {draft && !draft.adding && popoverStyle && (draft.mode === "edit" && draftRect ? (
         // Edit the text in place: same font as the element, inside our own layer (the page's DOM is untouched).
         <div
           className="pek-inline pek-enter"
@@ -2556,6 +2977,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       ) : (
         <div
           className="pek-popover pek-enter"
+          data-duck={duck || undefined}
           data-surface={surfaceOf(draft.el)}
           style={{ ...popoverStyle, zIndex: front === "draft" ? 2 : 1 }}
           onPointerDown={() => setFront("draft")}
@@ -2563,8 +2985,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           aria-label="Ny Pek-pin"
         >
           <div className="pek-popover__head">
-            <div className="pek-popover__label" title={draft.label}>{draft.label}</div>
-            {draft.editable !== null && !draft.notice && !draft.text.trim() && !draft.saving && (
+            <div className="pek-popover__label" title={draftTitle}>{draftTitle}</div>
+            {draft.editable !== null && draft.more.length === 0 && !draft.notice && !draft.text.trim() && !draft.saving && (
               <button
                 type="button"
                 className="pek-button pek-button--sm pek-popover__edit"
@@ -2583,7 +3005,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           <textarea
             ref={textareaRef}
             className="pek-popover__input"
-            placeholder="Hva vil du endre?"
+            placeholder={draft.more.length > 0 ? "Hva skal gjøres med alle?" : "Hva vil du endre?"}
             value={draft.text}
             disabled={draft.saving}
             rows={3}
@@ -2595,6 +3017,23 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
               if (text !== null) setDraft((current) => (current ? { ...current, text } : current));
             }}
           />
+          {takesMore && (
+            <div className="pek-more">
+              {likeButton}
+              <button
+                type="button"
+                className="pek-button pek-button--sm"
+                data-testid="add-more"
+                title={room > 0 ? "Legg til flere elementer i samme pin (eller hold ⇧ og klikk på dem)" : `En pin tar maks ${LIMITS.pinElements} elementer`}
+                tabIndex={-1}
+                onClick={(event) => {
+                  if (realPointerClick(event)) setAdding(true);
+                }}
+              >
+                {draft.more.length > 0 ? "＋ Flere / ta bort" : "＋ Flere"}
+              </button>
+            </div>
+          )}
           {showRefs && (
             <div className="pek-refs" aria-label="Referanser">
               <div className="pek-refs__head">
@@ -2627,7 +3066,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
                       className="pek-ref-chip"
                       data-attached={attached}
                       tabIndex={-1}
-                      title={`${chip.host}${chip.note ? ` – ${chip.note}` : ""}${attached ? " (klikk for å ta bort)" : " (klikk for å legge ved)"}`}
+                      title={`${chip.host}${chip.pictures ? ` · ${chip.pictures} bilder` : ""}${chip.note ? ` – ${chip.note}` : ""}${attached ? " (klikk for å ta bort)" : " (klikk for å legge ved)"}`}
                       aria-pressed={attached}
                       onClick={(event) => {
                         if (realPointerClick(event)) toggleReference(chip);

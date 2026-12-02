@@ -1,6 +1,6 @@
 import type { Pin } from "@pek/shared";
 import { describe, expect, it } from "vitest";
-import { counts, groupPins, matches, routeUrl, whereLabel } from "@/lib/pin-list";
+import { counts, elementsLabel, groupPins, matches, pinWhere, routeUrl, whereLabel } from "@/lib/pin-list";
 
 const rect = { x: 0, y: 0, width: 1, height: 1 };
 function pin(number: number, route: string, status: Pin["status"], target: Partial<Pin["target"]> = {}): Pin {
@@ -51,5 +51,18 @@ describe("the pin list on the rail (#30)", () => {
     expect(at("http://localhost:3000/%2Fsafe")).toBeNull(); // decodes to //safe
     expect(at("javascript:alert(1)")).toBeNull();
     expect(at("not a url")).toBeNull();
+  });
+});
+
+describe("several elements in one pin (#35)", () => {
+  const element = (...componentChain: string[]) => ({ kind: "element" as const, selector: "b", tagName: "button", classes: [], componentChain, rect: { x: 0, y: 0, width: 1, height: 1 } });
+
+  it("says how many and what, each name once", () => {
+    expect(elementsLabel([element("Card", "Buy"), element("Buy"), element()])).toBe("3 elementer · Buy, button");
+    expect(elementsLabel([element("A"), element("B"), element("C")])).toBe("3 elementer · A, B, …");
+    expect(pinWhere({ target: element("Buy"), moreElements: [element("Buy")] })).toBe("2 elementer · Buy");
+    expect(pinWhere({ target: element("Buy"), moreElements: [] })).toBe("Buy");
+    // From a daemon that does not know it.
+    expect(pinWhere({ target: element("Buy") } as never)).toBe("Buy");
   });
 });

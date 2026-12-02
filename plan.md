@@ -636,6 +636,42 @@ holde en tast. Besluttet 1.12 etter spørsmålene i issuen. Spike: `spikes/s11-t
 - **Protokoll 6:** en eldre daemon avviser `kind: "text"` med 400, så extensionen sjekker `/health` før den lagrer en
   tekstpin eller en tekstreferanse og sier «Daemonen er eldre enn extensionen». `PIN_SCHEMA_VERSION` er fortsatt 1.
 
+### 7.13 Flere i én: elementer i en pin, bilder i en referanse (M3, 2.12, [#35](https://github.com/egeiran/pek/issues/35))
+Tre retninger ble prøvd i en klikkbar skisse først (legg til mens boksen er åpen, samle i en kurv, dra en ramme).
+Besluttet 2.12: **legg til**, uten ramme, med forslag om like, prikk bare på den første, og man kan legge til mer i en
+lagret pin. Én ting er det vanligste, og det er uendret.
+
+- **Legge til:** boksen åpnes på det første elementet, som før. Så **⇧-klikk** på siden (i og utenfor Pek-modus), eller
+  **«＋ Flere»** i boksen, der vanlige klikk legger til og tar bort. ⌥⇧ er fortsatt en referanse på en dev-side, og ⌥-klikk
+  peker på noe nytt (men kaster aldri et utvalg: boksen ber deg lagre, avbryte eller holde ⇧).
+  - **Boksen viker:** ⇧ med pekeren over siden gjør boksen nesten gjennomsiktig og lar klikket gå gjennom; «＋ Flere»
+    bytter den med en smal linje nederst (Ferdig med klikk, Enter eller Esc; ordene i boksen er der når den kommer igjen).
+  - **Tall:** har pinen flere, får hvert element et firkantet tall i hjørnet (prikkene er runde). Et klikk på tallet
+    tar elementet bort, siden det kan være dekket av sine egne barn. Tas det første bort, blir det neste det første.
+  - **«＋ N like til»** (`lib/alike.ts`): det samme stedet i nabokortene (nærmeste gjentatte forelder, samme vei ned, samme
+    tagg og minst halvparten av klassene felles), ellers samme klasser andre steder. Peker du på knappen, vises hvilke det
+    er. Bare et forslag: ingenting legges til uten et klikk. Alt er begrenset i dybde og antall, siden siden styrer DOM-en.
+  - Bare ekte pekerhendelser teller. Hele trykket (fra `pointerdown` til klikket) er Peks eller sidens, aldri litt av
+    hvert, så sidens egne drag ikke henger igjen. Esc og Enter i linjen når ikke siden.
+- **Pin:** 1–10 elementer (`target` og `moreElements`, §5). Bare elementer: et område, markert tekst eller hele siden tar
+  ikke flere. `lazy` (stiler og HTML) gjelder bare det første. Ett skjermbilde rundt dem som syntes, med
+  nummererte rammer tegnet av background; de som ikke syntes, er ikke med, og `get_screenshot` sier det.
+  - **Prikken** står på det første som finnes på siden. Hvert element re-ankres for seg, og to kan ikke havne på det samme.
+    Kortet viser alle med tall og sier hvor mange som ikke finnes nå; listen sier «2 av 3 her».
+  - **Lagret pin:** «＋» på kortet åpner den samme linjen. Det prikken står på, blir med; Enter lagrer, Esc lar pinen være.
+    Bare på en aktiv pin. Er den levert til en økt, får økten den igjen (som en endret kommentar). Nytt bilde tas når det
+    første elementet syns, ellers beholdes det gamle.
+- **Referanse:** 1–6 bilder fra samme side i **én** referanse: ett kort, ett notat, én linje i `list_references`. Bare når den
+  første er et element. ⇧-klikk eller ⌥⇧-klikk mens boksen er åpen, eller «＋ Flere». Agenten får alle bildene i
+  rekkefølge, og de andre utsnittenes tekst og stiler i samme `<untrusted>`-blokk.
+  - **Bildene tas ved lagring** (`lib/stage.ts`): de som syns, fra ett skjermbilde; til resten ruller Pek (uten animasjon),
+    maks fem vinduer, 550 ms imellom (Chrome tar to i sekundet), og ruller tilbake uansett hvordan det går. Et bilde som
+    ikke lot seg ta, mangler bare (toasten sier det). Bildene ligger i background til lagringen rett etter og
+    går aldri tilbake til siden. Hvert er maks 1,8 MB (skaleres ned), og alt sammen maks 17 MB av daemonens 20.
+  - **Kortet** er en mosaikk background lager som miniatyr (én stor, to små, «+N»), så biblioteket, popoveren og valgene
+    viser den uten egen kode. «4 bilder» står på kortet. Bevegelse er bare av det første.
+- **Protokoll 9:** en eldre daemon ville droppet `moreElements` og `items` uten et ord, så extensionen sjekker først.
+
 ## 8. Hooken (`pek hook`)
 
 Registreres i `~/.claude/settings.json` (av `pek install`), samme kommando for to hendelser:
@@ -770,8 +806,9 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   med disse»). Tagger bare på referanser (§12). Avvik fra issuen: «N nye» nullstilles ikke når modusen startes igjen,
   bare når pinsene er sendt; «send referanser til en økt» er «Ny pin med disse» (en pin for hele siden), ikke en egen
   leveringsvei. §7.8, §7.11.
-- [ ] Flere elementer i én pin ([#35](https://github.com/egeiran/pek/issues/35), flyttet ut av #31 del 3): ⇧-klikk i
-  Pek-modus, ny `target`, endring i dataformatet.
+- [x] Flere elementer i én pin og flere bilder i én referanse ([#35](https://github.com/egeiran/pek/issues/35), flyttet ut
+  av #31 del 3; 2.12, §7.13): ⇧-klikk eller «＋ Flere», «＋ N like til», legge til i en lagret pin. `moreElements` ved siden
+  av `target` (ingen ny `kind`), `items` på en referanse, protokoll 9.
 - [x] «Fang» på Generelt og agentens forslag som plakater ([#32](https://github.com/egeiran/pek/issues/32)). «Fang» ble
   flyttet i #34. 1.12: forslagene står først i rutenettet som plakater: `suggest_reference` tar tittel, palett
   (`#rrggbb`) og font, siden Pek ikke kan hente et bilde (§5, §6, §7.11, §12). Skillene ber agenten fylle dem ut.
@@ -844,6 +881,12 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - **Eldre `pek mcp` og tekstpins** (§7.12): en Claude-økt som startet før oppdateringen, kjører den gamle shimen, og dens
   `summarizePin` kjenner ikke `kind: "text"` (den tror det er et område og kaster), så `list_pins` feiler for hele repoet
   til økten startes på nytt. Daemonen selv er sjekket med protokoll 6. Står i TESTING.
+- **Eldre `pek mcp` og flere i én** (§7.13): en Claude-økt som startet før oppdateringen, kjører den gamle shimen. Den
+  viser bare det første elementet i `list_pins` og det første bildet i en referanse (`get_pin` har alle elementene i
+  JSON-en). Hooken er alltid ny og sier «3 elementer». Start økten på nytt. Står i TESTING.
+- **Like-forslag leser bare DOM-en** (§7.13): det ser ikke hvilken komponent et element er, så to ulike knapper med like
+  klasser ved siden av hverandre kan foreslås sammen. Bare et forslag, og man ser hvilke før man tar dem.
+- **Referanser fra flere sider i én** (§7.13): et bilde fra en annen side kan ikke legges i en lagret referanse. Ikke spurt om.
 - **Fil og linje for markert tekst** ([#29](https://github.com/egeiran/pek/issues/29) nevner det): en tekstpin har, som en
   elementpin, ingen kildefil og linje (§7.3); agenten finner ordene med søk. Oppslaget fra tekstredigeringen (§7.7,
   `text-source.ts`) kunne gitt «står trolig i fil:linje» for en markering inne i én JSX-tekst. Ikke gjort 1.12.

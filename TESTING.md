@@ -7,6 +7,21 @@ Har du allerede satt opp M1, gå rett til **«Nytt i M3»** og **«Nytt i M2»**
 > Stiene under antar at repoet ligger i `~/dev/Prosjekter/pek`. Ligger det et annet sted, bytt ut den delen.
 > Bytter du Node-versjon med nvm, endres stien til `node`. Kjør da `pek uninstall` og `pek install` (eller `pek setup` og gjør det for hånd).
 
+## Nytt 2.12: Flere i én pin og i én referanse (#35)
+
+Last extensionen på nytt, start daemonen på nytt (protokoll 9), og start Claude-økter på nytt: en eldre økt ser bare det
+første elementet og det første bildet.
+
+- [ ] **⇧-klikk:** ⌥-klikk på en knapp i et kort, og ⇧-klikk på knappen i et annet. Begge får ramme og tall, boksen sier
+      «2 elementer», og siden merker ingenting. ⇧-klikk igjen tar det bort. Store bokstaver i feltet virker som før.
+- [ ] **Like:** «＋ N like til» i boksen. Hold pekeren over: de rammes inn. Klikk: de er med.
+- [ ] **«＋ Flere»:** boksen blir en smal linje nederst. Vanlige klikk legger til og tar bort, også på lenker. Enter eller
+      Esc går tilbake til boksen, med det du hadde skrevet.
+- [ ] **Lagre:** én prikk, på det første. Klikk den: alle får ramme og tall. Si «fiks pinsene mine»: agenten retter alle.
+- [ ] **Lagret pin:** «＋» på kortet, klikk på et element til, Enter. Er pinen sendt, får økten den igjen.
+- [ ] **Referanse:** på en annen side, ⌥⇧P og klikk på et kort, ⇧-klikk på et til (gjerne ett lenger ned). Lagre: Pek ruller
+      dit og tilbake. Biblioteket har ett kort med «3 bilder».
+
 ## Nytt 1.12: Skinnen (#30) og «Fang» på Generelt
 
 Last extensionen på nytt (daemonen er uendret).
@@ -195,6 +210,7 @@ som allerede kjører?
 | Pek-modus og markert tekst (§7.12, 1.12): tekstankring (mellomromsmodell, sitat, prefix/suffix, på tvers av elementer), stabile selectorer (#8), merkepennen i bildet, typografi, modus-køen, skjema og `summarizePin`, MCP med tekstpin og typografi i gjerdet | `pnpm -r test` | 431 grønne (shared 35, extension 135, daemon 261) |
 | Skinnen (#30) og «Fang» på Generelt (#32), 1.12: plasseringen på fire kanter, pin-listen (gruppering, filter, navigasjon bare til stien pinen står under) | `pnpm -r test` | 440 grønne (shared 36, extension 142, daemon 262) |
 | Mange om gangen (#31) og plakater (#32), 1.12: `POST /pins/send` (én Terminal-økt for alle, alt eller ingenting, tilbake slik det var når Terminal feiler, blandede repoer), en referanse lagt ved en levert pin leveres igjen, plakatens felt og farger (bare `#rrggbb`) gjennom HTTP og den bygde MCP-shimen, valget (klikk, ⇧-spenn, velg alle, bare det som vises), navnene i velgeren | `pnpm -r test` | 455 grønne (shared 38, extension 147, daemon 270) |
+| Flere i én i ekte Chrome (4 nye steg): ⇧-klikk legger til og tar bort uten at sidens knapp merker det, et script kan ikke; «＋ N like til», tallene, en prikk, rammene i bildet, `list_pins`/`get_screenshot`; «＋ Flere» (lenker følges ikke, Esc beholder ordene); lagret pin (reload, legge til, Esc, levert på nytt, det første elementet borte); fire bilder i én referanse på en annen side, ett av dem langt nede (rulles dit og tilbake), ett kort, alle til agenten, også fra en pin | `pnpm e2e` | 65/65 grønne (hele løkken) |
 | Mange om gangen i ekte Chrome (4 nye steg, og plakaten i forslagssteget): «N nye» og én Terminal for alle, også etter Esc, som et script ikke kan trykke; avkrysning i listen med ⇧-spenn og «Fjern» med én «Angre», som et script ikke kan krysse av; «Legg ved» på valgte pins; biblioteket (⇧-spenn, tagg på og av, behold, slett etter bekreftelse, «Ny pin med disse»); plakaten med farger, tittel, font og «hvorfor» i tooltip | `pnpm e2e` | 61/61 grønne (hele løkken) |
 | Skinnen i ekte Chrome (7 nye steg): rammen og den lysende knappen, draget i grepet og plassen etter reload, at siden ikke kan dra den, pin-listen og en pin som åpnes på en annen side, rammen ikke i bildet, ikonet slår modusen av og på, skinnen på en annen side («hele siden», «Fanget her» med angre), og det vanlige bygget med lukket root: svar til agenten på siden og at `window.find` ikke finner listens tekst; blinket når en pin finnes fra listen, og endring av en kommentar | `pnpm e2e` | 57/57 grønne (hele løkken) |
 | Pek-modus i ekte Chrome (6 nye steg): modusen på localhost (hover og klikk uten tast, siden får ikke klikket, står etter lagring, scroll, Esc, sidens modal ser ikke Esc, syntetiske trykk gjør ingenting); tekstpin med sitat, komponent og merkepenn i bildet, `list_pins`/`get_pin`; markering på tvers og etter reload; ⌥-klikk i egen markering, ikke i sidens; et roterende ord (#8); tekstreferanse med typografi på en annen side | `pnpm e2e` | 50/50 grønne (hele løkken) |

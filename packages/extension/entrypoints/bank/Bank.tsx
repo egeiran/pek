@@ -503,6 +503,7 @@ function Library() {
               <div className="pek-lib-card__meta">
                 <span className="pek-lib-card__host">{item.host}</span>
                 {item.kind === "text" && <span className="pek-lib-card__kind">tekst</span>}
+                {item.pictures > 1 && <span className="pek-lib-card__kind" data-testid="library-pictures">{item.pictures} bilder</span>}
                 <span className="pek-lib-card__expiry" data-soon={expiry.soon}>
                   {expiry.text}
                 </span>
