@@ -4,9 +4,11 @@
 import {
   BankReferenceCreate,
   BankReferenceUpdate,
+  LIMITS,
   PickAnswer,
   PickCreate,
   PinCreate,
+  PinElementsUpdate,
   PinMessage,
   PinReferenceInput,
   PinStatus,
@@ -39,7 +41,8 @@ import { EditError, type TextEdits } from "./text-edit.js";
 // 6: selected text: `target.kind: "text"` on pins, and text references with typography (plan §7.12).
 // 7: the user's comment can be changed (`PATCH /pins/:id` with `comment`); an older daemon dropped it without a word.
 // 8: several pins to one session (`POST /pins/send`, #31), and the agent's poster on a suggestion (#32).
-export const PROTOCOL = 8;
+// 9: several elements in one pin (`moreElements`, `PUT /pins/:id/elements`) and several pictures in one reference (#35).
+export const PROTOCOL = 9;
 
 /** Starts new Claude sessions for «Send til → ny økt». Absent when `claude` is not on PATH. */
 export interface Launcher {
@@ -93,6 +96,8 @@ const RefQuery = z.object({
 });
 const ImageQuery = z.enum(["image", "thumb", "filmstrip"]).default("image");
 const ReferenceIndex = z.coerce.number().int().min(1).max(10);
+/** `&item=k` (#35): the k-th picture of a reference, 1 being its own. */
+const ItemIndex = z.coerce.number().int().min(1).max(LIMITS.refPictures).default(1);
 
 function sendPng(res: ServerResponse, png: Buffer): void {
   res.writeHead(200, {
@@ -109,7 +114,8 @@ function slimForHook(pin: Pin): Pin {
   return {
     ...pin,
     lazy: { hasScreenshot: pin.lazy.hasScreenshot },
-    references: pin.references.map((ref) => ({ url: ref.url, kind: ref.kind, tags: [], ...(ref.bankId ? { bankId: ref.bankId } : {}) })),
+    moreElements: pin.moreElements.map(({ kind, selector, tagName, componentChain, rect }) => ({ kind, selector, tagName, componentChain, rect, classes: [] })),
+    references: pin.references.map((ref) => ({ url: ref.url, kind: ref.kind, tags: [], items: [], ...(ref.bankId ? { bankId: ref.bankId } : {}) })),
   };
 }
 
@@ -292,7 +298,7 @@ export function createPekServer(options: ServerOptions): Server {
       }
       if (parts[2] === "image" && method === "GET") {
         const variant: ImageVariant = parse(ImageQuery, url.searchParams.get("variant") ?? undefined);
-        const png = await bank.image(id, variant);
+        const png = await bank.image(id, variant, parse(ItemIndex, url.searchParams.get("item") ?? undefined));
         if (!png) throw new HttpError(404, "no_image");
         return sendPng(res, png);
       }
@@ -419,13 +425,19 @@ export function createPekServer(options: ServerOptions): Server {
         return send(res, 200, await store.update(id, update));
       }
       if (sub === "screenshot" && method === "GET") {
-        // ?reference=n: the image of the pin's n-th reference (1-based); &filmstrip=1 for its filmstrip.
+        // ?reference=n: the image of the pin's n-th reference (1-based); &filmstrip=1 for its filmstrip, &item=k for
+        // one of its other pictures (#35).
         const rawIndex = url.searchParams.get("reference");
         const png = rawIndex
-          ? await store.referenceImage(id, parse(ReferenceIndex, rawIndex), url.searchParams.get("filmstrip") === "1")
+          ? await store.referenceImage(id, parse(ReferenceIndex, rawIndex), url.searchParams.get("filmstrip") === "1", parse(ItemIndex, url.searchParams.get("item") ?? undefined))
           : await store.screenshot(id);
         if (!png) throw new HttpError(404, "no_screenshot");
         return sendPng(res, png);
+      }
+      if (sub === "elements" && method === "PUT") {
+        // «Legg til flere» on a saved pin (#35): only the browser; MCP never sends it.
+        const { moreElements, screenshotPngBase64 } = parse(PinElementsUpdate, await readJson(req, maxBodyBytes));
+        return send(res, 200, await store.setElements(id, moreElements, screenshotPngBase64));
       }
       if (sub === "references" && method === "POST") {
         const { bankId } = parse(PinReferenceInput, await readJson(req, maxBodyBytes));

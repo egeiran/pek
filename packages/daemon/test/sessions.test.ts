@@ -375,6 +375,35 @@ describe("HTTP: POST /pins/send, several pins to one session (#31)", () => {
     expect((await get(daemon, sentBefore.id)).deliverTo).toBe(A);
   });
 
+  it("puts back the ones marked before a pin that could not be", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const first = await createPin(daemon, "sendt til A før");
+    const second = await createPin(daemon, "feiler");
+    await post(daemon, `/pins/${first.id}/send`, { to: "session", sessionId: A });
+    const sendTo = daemon.store.sendTo.bind(daemon.store);
+    daemon.store.sendTo = async (id, sessionId) => {
+      if (id === second.id) throw new Error("disk full");
+      return sendTo(id, sessionId);
+    };
+    const B = "bbbbbbbb-2222-4222-8222-222222222222";
+    expect((await post(daemon, "/pins/send", { ids: [first.id, second.id], send: { to: "session", sessionId: B } })).status).toBe(500);
+    expect((await get(daemon, first.id)).deliverTo).toBe(A);
+    expect(await deliver(daemon, repo, B)).toEqual([]);
+  });
+
+  it("takes 20 at a time, the same id counted once, and refuses more", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const ids: string[] = [];
+    for (let i = 0; i < 21; i++) ids.push((await createPin(daemon, `pin ${i}`)).id);
+    expect((await post(daemon, "/pins/send", { ids, send: { to: "session", sessionId: A } })).status).toBe(400);
+    const twenty = ids.slice(0, 20);
+    const res = await post(daemon, "/pins/send", { ids: [...twenty, ...twenty], send: { to: "session", sessionId: A } });
+    expect(res.status).toBe(200);
+    expect(await deliver(daemon, repo, A)).toEqual([...twenty].sort());
+  });
+
   it("needs claude for a new session", async () => {
     const repo = tempRepo();
     const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });

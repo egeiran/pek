@@ -252,6 +252,63 @@ describe("references on pins (copies, so the bank can clean up without breaking 
   });
 });
 
+describe("several pictures in one reference (#35)", () => {
+  const item = (overrides: Record<string, unknown> = {}) => ({ selector: "a.two", text: "Plan 2", size: { width: 10, height: 20 }, imagePngBase64: TINY_PNG_BASE64, ...overrides });
+  const pictures = async (call: (method: string, path: string) => Promise<Response>, path: (n: number) => string) =>
+    Promise.all([1, 2, 3, 4].map(async (n) => (await call("GET", path(n))).status));
+
+  it("keeps them as one reference, serves each picture, and deletes them all with it", async () => {
+    const { daemon, call, capture } = await setup();
+    const ref = await capture({ items: [item(), item({ selector: "a.three", imagePngBase64: undefined }), item({ selector: "a.four" })] });
+    expect(ref.items.map((i) => [i.selector, i.hasImage])).toEqual([["a.two", true], ["a.three", false], ["a.four", true]]);
+    expect(await pictures(call, (n) => `/refs/${ref.id}/image?item=${n}`)).toEqual([200, 200, 404, 200]);
+    for (const bad of ["0", "7", "-1", "x", "1.5"]) expect((await call("GET", `/refs/${ref.id}/image?item=${bad}`)).status, bad).toBe(400);
+    expect(readdirSync(refsDir(daemon)).filter((name) => name.includes(".i")).sort()).toEqual([`${ref.id}.i2.png`, `${ref.id}.i4.png`]);
+    // The sweep (every list) takes pictures without a reference, never one that has it.
+    await call("GET", "/refs");
+    expect(existsSync(join(refsDir(daemon), `${ref.id}.i4.png`))).toBe(true);
+    await call("DELETE", `/refs/${ref.id}`);
+    expect(readdirSync(refsDir(daemon))).toEqual([]);
+  });
+
+  it("counts every picture against the bank's size", async () => {
+    const big = Buffer.concat([Buffer.from(TINY_PNG_BASE64, "base64"), Buffer.alloc(100 * 1024)]).toString("base64");
+    const { capture, list, advance } = await setup({ bankLimits: { maxItems: 100, maxBytes: 380 * 1024, maxSuggestions: 20 } });
+    const several = await capture({ items: [item({ imagePngBase64: big }), item({ imagePngBase64: big })] });
+    advance(1000);
+    const next = await capture({ imagePngBase64: big });
+    expect(await list()).toEqual([next.id, several.id]);
+    advance(1000);
+    const last = await capture({ imagePngBase64: big });
+    expect(await list()).toEqual([last.id, next.id]); // the one with the pictures was the oldest, and its 200 KB went
+  });
+
+  it("copies all of them to a pin, so the bank can let the reference go", async () => {
+    const { repo, call, capture } = await setup();
+    const ref = await capture({ items: [item(), item({ imagePngBase64: undefined })] });
+    const pin = Pin.parse(await (await call("POST", "/pins", pinCreate({ references: [{ bankId: ref.id }] }))).json());
+    await call("DELETE", `/refs/${ref.id}`);
+    expect(pin.references[0]?.items).toMatchObject([{ selector: "a.two", text: "Plan 2", screenshotFile: `shots/${pin.id}.ref1.i2.png` }, { selector: "a.two" }]);
+    expect(pin.references[0]?.items[1]?.screenshotFile).toBeUndefined();
+    expect(await pictures(call, (n) => `/pins/${pin.id}/screenshot?reference=1&item=${n}`)).toEqual([200, 200, 404, 404]);
+    expect(existsSync(join(repo, ".pek", "shots", `${pin.id}.ref1.i2.png`))).toBe(true);
+    // A committed symlink in its place is not a picture.
+    rmSync(join(repo, ".pek", "shots", `${pin.id}.ref1.i2.png`));
+    symlinkSync("/etc/hosts", join(repo, ".pek", "shots", `${pin.id}.ref1.i2.png`));
+    expect((await call("GET", `/pins/${pin.id}/screenshot?reference=1&item=2`)).status).toBe(404);
+  });
+
+  it("refuses more than five extra, long HTML, pictures that are not PNGs, and extras on a text reference", async () => {
+    const { call } = await setup();
+    const post = (body: Record<string, unknown>) => call("POST", "/refs", { url: "https://a.test/", ...body });
+    expect((await post({ items: Array.from({ length: 6 }, () => item()) })).status).toBe(400);
+    expect((await post({ items: [item({ outerHTML: "x".repeat(1501) })] })).status).toBe(400);
+    expect((await post({ items: [item({ imagePngBase64: Buffer.from("GIF89a").toString("base64") })] })).status).toBe(400);
+    expect((await post({ kind: "text", items: [item()] })).status).toBe(400);
+    expect((await post({ items: Array.from({ length: 5 }, () => item()) })).status).toBe(201);
+  });
+});
+
 describe("untrusted files in the bank", () => {
   it("skips a file whose id does not match its name, and never serves a symlinked image", async () => {
     const { daemon, call, capture, list } = await setup();
@@ -408,7 +465,7 @@ describe("review fixes (29.11)", () => {
     expect(sent.pins).toHaveLength(1);
     expect(raw).not.toContain("xxxx");
     expect(raw).not.toContain("lazy</p>");
-    expect(sent.pins[0]?.references[0]).toEqual({ url: "https://example.com/pricing", kind: "element", tags: [], bankId: ref.id });
+    expect(sent.pins[0]?.references[0]).toEqual({ url: "https://example.com/pricing", kind: "element", tags: [], items: [], bankId: ref.id });
   });
 
   it("B4: a pick from a session in a linked worktree shows on the main checkout's dev page", async () => {

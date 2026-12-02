@@ -7,6 +7,7 @@ import {
   PIN_SCHEMA_VERSION,
   summarizePin,
   type PinCreate,
+  type PinElement,
   type PinMessage,
   type PinReference,
   type PinStatus,
@@ -43,7 +44,7 @@ export const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
 
 export class StoreError extends Error {
   constructor(
-    readonly code: "not_found" | "bad_screenshot" | "bad_repo" | "thread_full" | "too_many_references" | "not_active",
+    readonly code: "not_found" | "bad_screenshot" | "bad_repo" | "bad_target" | "thread_full" | "too_many_references" | "not_active",
     message: string,
   ) {
     super(message);
@@ -121,16 +122,7 @@ export class PinStore {
    * go to shots/<id>.ref<n>.png, so the pin keeps them whatever the bank does later.
    */
   async create(repo: string, input: PinCreate, copies: readonly ReferenceCopy[] = []): Promise<Pin> {
-    let png: Buffer | null = null;
-    if (input.screenshotPngBase64) {
-      png = Buffer.from(input.screenshotPngBase64, "base64");
-      if (!png.subarray(0, 8).equals(PNG_MAGIC)) throw new StoreError("bad_screenshot", "screenshot is not a PNG");
-      if (png.length > MAX_SCREENSHOT_BYTES) {
-        // The comment matters more than the picture: save the pin without it.
-        this.log(`skjermbildet er for stort (${png.length} byte), lagrer pinen uten`);
-        png = null;
-      }
-    }
+    const png = this.decodeScreenshot(input.screenshotPngBase64);
     return this.withLock(repo, async () => {
       await this.assertPekDirSafe(repo);
       await mkdir(this.pinsDir(repo), { recursive: true });
@@ -157,6 +149,7 @@ export class PinStore {
         status: "open",
         delivered: false,
         target: input.target,
+        moreElements: input.moreElements ?? [],
         page: input.page,
         lazy: { ...input.lazy, hasScreenshot: png !== null },
         references,
@@ -196,13 +189,17 @@ export class PinStore {
     });
   }
 
-  /** The image of reference n (1-based) on a pin, or its filmstrip. Found by position, never by the file's own field. */
-  async referenceImage(id: string, n: number, filmstrip = false): Promise<Buffer | null> {
+  /**
+   * The image of reference n (1-based) on a pin, or its filmstrip, or (`item` 2 and up, #35) one of its other pictures.
+   * Found by position, never by the file's own field.
+   */
+  async referenceImage(id: string, n: number, filmstrip = false, item = 1): Promise<Buffer | null> {
     const pin = await this.get(id);
     const reference = pin?.references[n - 1];
-    if (!pin || !reference || !Number.isInteger(n)) return null;
-    if (!(filmstrip ? reference.filmstripFile : reference.screenshotFile)) return null;
-    const path = join(this.shotsDir(pin.repo), `${pin.id}.ref${n}${filmstrip ? ".strip" : ""}.png`);
+    if (!pin || !reference || !Number.isInteger(n) || !Number.isInteger(item)) return null;
+    const file = item > 1 ? reference.items[item - 2]?.screenshotFile : filmstrip ? reference.filmstripFile : reference.screenshotFile;
+    if (!file) return null;
+    const path = join(this.shotsDir(pin.repo), `${pin.id}.ref${n}${item > 1 ? `.i${item}` : filmstrip ? ".strip" : ""}.png`);
     try {
       if ((await lstat(path)).isSymbolicLink()) return null;
       const png = await readFile(path);
@@ -210,6 +207,40 @@ export class PinStore {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The other elements of a saved pin, the whole list (#35): only while the pin is still to be done. Delivered to a
+   * session already: its hook brings the pin again, as after a changed comment. The picture follows when a new one is
+   * sent; else the old one stays.
+   */
+  async setElements(id: string, moreElements: PinElement[], screenshotPngBase64?: string): Promise<Pin> {
+    const png = this.decodeScreenshot(screenshotPngBase64);
+    const repo = isValidPinId(id) ? await this.repoOf(id) : null;
+    if (!repo) throw new StoreError("not_found", `pin ${id} not found`);
+    return this.withLock(repo, async () => {
+      await this.assertPekDirSafe(repo);
+      const pin = await this.readPin(repo, id);
+      if (!pin) throw new StoreError("not_found", `pin ${id} not found`);
+      if (!ACTIVE.includes(pin.status)) throw new StoreError("not_active", `#${pin.number} er ikke aktiv`);
+      if (pin.target.kind !== "element") throw new StoreError("bad_target", `#${pin.number} er ikke på et element`);
+      // Checked before the picture is written: a pin that will not take the list keeps the picture it has.
+      const again = pin.deliverTo && pin.delivered;
+      const next = Pin.parse({
+        ...pin,
+        moreElements,
+        lazy: { ...pin.lazy, hasScreenshot: pin.lazy.hasScreenshot || png !== null },
+        ...(again ? { delivered: false } : {}),
+        updatedAt: new Date().toISOString(),
+      });
+      if (png) {
+        await mkdir(this.shotsDir(repo), { recursive: true });
+        await writeFileAtomic(this.shotFile(repo, id), png);
+      }
+      await this.writePin(next);
+      await this.writeQueue(repo);
+      return next;
+    });
   }
 
   async update(id: string, update: PinUpdate): Promise<Pin> {
@@ -358,10 +389,21 @@ export class PinStore {
 
   // ---- internals ----
 
+  /** A screenshot as PNG bytes; null when there is none, or it is too big. */
+  private decodeScreenshot(base64: string | undefined): Buffer | null {
+    if (!base64) return null;
+    const png = Buffer.from(base64, "base64");
+    if (!png.subarray(0, 8).equals(PNG_MAGIC)) throw new StoreError("bad_screenshot", "screenshot is not a PNG");
+    if (png.length <= MAX_SCREENSHOT_BYTES) return png;
+    // The comment matters more than the picture: save the pin without it.
+    this.log(`skjermbildet er for stort (${png.length} byte), lagrer pinen uten`);
+    return null;
+  }
+
   /** Writes a reference's images next to the pin's own screenshot and returns the pin's copy. */
   private async storeReference(repo: string, id: string, n: number, copy: ReferenceCopy): Promise<PinReference> {
-    const reference: PinReference = { ...copy.reference, tags: copy.reference.tags ?? [] };
-    if (copy.image || copy.filmstrip) await mkdir(this.shotsDir(repo), { recursive: true });
+    const reference: PinReference = { ...copy.reference, tags: copy.reference.tags ?? [], items: [] };
+    if (copy.image || copy.filmstrip || copy.items.some((item) => item.image)) await mkdir(this.shotsDir(repo), { recursive: true });
     if (copy.image) {
       await writeFileAtomic(join(this.shotsDir(repo), `${id}.ref${n}.png`), copy.image);
       reference.screenshotFile = `shots/${id}.ref${n}.png`;
@@ -369,6 +411,11 @@ export class PinStore {
     if (copy.filmstrip) {
       await writeFileAtomic(join(this.shotsDir(repo), `${id}.ref${n}.strip.png`), copy.filmstrip);
       reference.filmstripFile = `shots/${id}.ref${n}.strip.png`;
+    }
+    for (const [i, item] of copy.items.entries()) {
+      const file = `${id}.ref${n}.i${i + 2}.png`;
+      if (item.image) await writeFileAtomic(join(this.shotsDir(repo), file), item.image);
+      reference.items.push({ ...item.fields, ...(item.image ? { screenshotFile: `shots/${file}` } : {}) });
     }
     return reference;
   }

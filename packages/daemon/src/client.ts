@@ -108,9 +108,11 @@ export class DaemonClient {
     return this.json("POST", `/pins/${encodeURIComponent(id)}/replies`);
   }
 
-  /** The pin's own screenshot, or with `reference` (1-based) that reference's image or filmstrip. */
-  async screenshot(id: string, reference?: { n: number; filmstrip?: boolean }): Promise<Buffer> {
-    const query = reference ? `?${new URLSearchParams({ reference: String(reference.n), ...(reference.filmstrip ? { filmstrip: "1" } : {}) })}` : "";
+  /** The pin's own screenshot, or with `reference` (1-based) that reference's image, filmstrip or `item`-th picture. */
+  async screenshot(id: string, reference?: { n: number; filmstrip?: boolean; item?: number }): Promise<Buffer> {
+    const query = reference
+      ? `?${new URLSearchParams({ reference: String(reference.n), ...(reference.filmstrip ? { filmstrip: "1" } : {}), ...(reference.item ? { item: String(reference.item) } : {}) })}`
+      : "";
     const response = await this.request("GET", `/pins/${encodeURIComponent(id)}/screenshot${query}`);
     return Buffer.from(await response.arrayBuffer());
   }
@@ -154,8 +156,8 @@ export class DaemonClient {
     return this.json("PUT", "/taste", { markdown });
   }
 
-  async refImage(id: string, variant: "image" | "thumb" | "filmstrip"): Promise<Buffer> {
-    const response = await this.request("GET", `/refs/${encodeURIComponent(id)}/image?variant=${variant}`);
+  async refImage(id: string, variant: "image" | "thumb" | "filmstrip", item?: number): Promise<Buffer> {
+    const response = await this.request("GET", `/refs/${encodeURIComponent(id)}/image?variant=${variant}${item ? `&item=${item}` : ""}`);
     return Buffer.from(await response.arrayBuffer());
   }
 

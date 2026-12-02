@@ -6,8 +6,10 @@
 import {
   BANK,
   BankReference,
+  LIMITS,
   referenceExpiresAt,
   type BankReferenceCreate,
+  type BankReferenceItem,
   type BankReferenceUpdate,
   type PinReference,
   type ReferenceSuggestion,
@@ -24,6 +26,11 @@ const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const MAX_IMAGE_BYTES = { image: 10 * 1024 * 1024, thumb: 512 * 1024, filmstrip: 8 * 1024 * 1024 } as const;
 export type ImageVariant = keyof typeof MAX_IMAGE_BYTES;
 const SUFFIX: Record<ImageVariant, string> = { image: ".png", thumb: ".thumb.png", filmstrip: ".strip.png" };
+/** The other pictures of a reference (#35): the second is `.i2.png`, up to LIMITS.refPictures. */
+const itemSuffix = (n: number) => `.i${n}.png`;
+const ITEM_SUFFIXES = Array.from({ length: LIMITS.refPictures - 1 }, (_, i) => itemSuffix(i + 2));
+/** Every file a reference can have. */
+const ALL_SUFFIXES = [".json", ...Object.values(SUFFIX), ...ITEM_SUFFIXES];
 
 export class RefError extends Error {
   constructor(
@@ -46,9 +53,11 @@ export interface RefFilter {
 
 /** What a pin gets when a reference is attached: the copy plus its images. */
 export interface ReferenceCopy {
-  reference: Omit<PinReference, "screenshotFile" | "filmstripFile">;
+  reference: Omit<PinReference, "screenshotFile" | "filmstripFile" | "items">;
   image: Buffer | null;
   filmstrip: Buffer | null;
+  /** The other pictures (#35), in order. */
+  items: { fields: Omit<BankReferenceItem, "hasImage">; image: Buffer | null }[];
 }
 
 export function isPng(buffer: Buffer): boolean {
@@ -132,15 +141,17 @@ export class RefStore {
     const image = decodePng(input.imagePngBase64, "image");
     const thumb = decodePng(input.thumbPngBase64, "thumb");
     const filmstrip = decodePng(input.filmstripPngBase64, "filmstrip");
-    const { imagePngBase64: _i, thumbPngBase64: _t, filmstripPngBase64: _f, ...fields } = input;
+    const items = (input.items ?? []).map(({ imagePngBase64, ...fields }) => ({ fields, image: decodePng(imagePngBase64, "image") }));
+    const { imagePngBase64: _i, thumbPngBase64: _t, filmstripPngBase64: _f, items: _items, ...fields } = input;
     return this.withLock(async () => {
       const existing = await this.sweep();
-      const incoming = (image?.length ?? 0) + (thumb?.length ?? 0) + (filmstrip?.length ?? 0) + 8 * 1024;
+      const incoming = (image?.length ?? 0) + (thumb?.length ?? 0) + (filmstrip?.length ?? 0) + items.reduce((sum, item) => sum + (item.image?.length ?? 0), 0) + 8 * 1024;
       // Decided before anything is deleted: a bank that cannot make room says so and loses nothing.
       const victims = await this.planRoom(existing.filter((ref) => ref.state === "saved"), incoming);
       const at = new Date(this.now()).toISOString();
       const ref = BankReference.parse({
         ...fields,
+        items: items.map((item) => ({ ...item.fields, hasImage: item.image !== null })),
         id: await this.freshId(),
         state: "saved",
         agentTags: [],
@@ -161,6 +172,7 @@ export class RefStore {
         if (image) await writeFileAtomic(this.file(ref.id, SUFFIX.image), image);
         if (thumb) await writeFileAtomic(this.file(ref.id, SUFFIX.thumb), thumb);
         if (filmstrip) await writeFileAtomic(this.file(ref.id, SUFFIX.filmstrip), filmstrip);
+        for (const [i, item] of items.entries()) if (item.image) await writeFileAtomic(this.file(ref.id, itemSuffix(i + 2)), item.image);
         await this.write(ref);
       } catch (error) {
         await this.removeFiles(ref.id);
@@ -256,9 +268,11 @@ export class RefStore {
     });
   }
 
-  async image(id: string, variant: ImageVariant): Promise<Buffer | null> {
+  /** `item` 2 and up: one of a reference's other pictures (#35). */
+  async image(id: string, variant: ImageVariant, item = 1): Promise<Buffer | null> {
     const ref = await this.get(id);
     if (!ref) return null;
+    if (item > 1) return ref.items[item - 2]?.hasImage ? this.readPng(this.file(id, itemSuffix(item))) : null;
     const has = variant === "image" ? ref.hasImage : variant === "thumb" ? ref.hasThumb : ref.hasFilmstrip;
     return has ? this.readPng(this.file(id, SUFFIX[variant])) : null;
   }
@@ -297,6 +311,9 @@ export class RefStore {
       },
       image: used.hasImage ? await this.readPng(this.file(id, SUFFIX.image)) : null,
       filmstrip: used.hasFilmstrip ? await this.readPng(this.file(id, SUFFIX.filmstrip)) : null,
+      items: await Promise.all(
+        used.items.map(async ({ hasImage, ...fields }, i) => ({ fields, image: hasImage ? await this.readPng(this.file(id, itemSuffix(i + 2))) : null })),
+      ),
     };
   }
 
@@ -443,7 +460,7 @@ export class RefStore {
 
   private async sizeOf(id: string): Promise<number> {
     let total = 0;
-    for (const suffix of [".json", ...Object.values(SUFFIX)]) {
+    for (const suffix of ALL_SUFFIXES) {
       try {
         total += (await stat(this.file(id, suffix))).size;
       } catch {
@@ -454,7 +471,7 @@ export class RefStore {
   }
 
   private async removeFiles(id: string): Promise<void> {
-    for (const suffix of [".json", ...Object.values(SUFFIX)]) await rm(this.file(id, suffix), { force: true });
+    for (const suffix of ALL_SUFFIXES) await rm(this.file(id, suffix), { force: true });
   }
 
   private async freshId(): Promise<string> {

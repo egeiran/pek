@@ -239,6 +239,46 @@ describe("reading and updating pins", () => {
     expect(((await refused.json()) as { error: string }).error).toBe("not_active");
   });
 
+  it("PUT elements sets a pin's other elements and its picture, and delivers it again to the session that has it (#35)", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const call = async (method: string, path: string, body?: unknown) =>
+      fetch(`${daemon.url}${path}`, { method, headers: daemon.headers(), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const element = (n: number) => ({ kind: "element", selector: `#b${n}`, tagName: "button", componentChain: ["Card"], rect: { x: 0, y: 0, width: 1, height: 1 } });
+    const created = Pin.parse(await (await call("POST", "/pins", pinCreate({ moreElements: [element(2)] }))).json());
+    expect(created.moreElements.map((e) => e.selector)).toEqual(["#b2"]);
+    expect(created.lazy.hasScreenshot).toBe(false);
+    const session = "aaaaaaaa-1111-4111-8111-111111111111";
+    await call("POST", `/pins/${created.id}/send`, { to: "session", sessionId: session });
+    await call("POST", "/deliver", { repo, sessionId: session });
+
+    const put = await call("PUT", `/pins/${created.id}/elements`, { moreElements: [element(2), element(3)], screenshotPngBase64: TINY_PNG_BASE64 });
+    expect(put.status).toBe(200);
+    const updated = Pin.parse(await put.json());
+    expect(updated).toMatchObject({ delivered: false, deliverTo: session, lazy: { hasScreenshot: true } });
+    expect((await call("GET", `/pins/${created.id}/screenshot`)).status).toBe(200);
+    expect(readFileSync(join(repo, ".pek", "QUEUE.md"), "utf8")).toContain("– 3 elementer: 1) ");
+    // The hook gets what its line needs, and no more.
+    const again = (await (await call("POST", "/deliver", { repo, sessionId: session })).json()) as { pins: Pin[] };
+    expect(again.pins[0]?.moreElements.map((e) => e.selector)).toEqual(["#b2", "#b3"]);
+
+    // Without a picture the old one stays; an empty list is one element again.
+    const single = Pin.parse(await (await call("PUT", `/pins/${created.id}/elements`, { moreElements: [] })).json());
+    expect(single).toMatchObject({ moreElements: [], lazy: { hasScreenshot: true } });
+
+    expect((await call("PUT", `/pins/${created.id}/elements`, { moreElements: Array.from({ length: 10 }, (_, i) => element(i)) })).status).toBe(400);
+    expect((await call("PUT", `/pins/${created.id}/elements`, { moreElements: [], screenshotPngBase64: Buffer.from("GIF89a").toString("base64") })).status).toBe(400);
+    expect((await call("PUT", `/pins/nope/elements`, { moreElements: [] })).status).toBe(404);
+    await call("PATCH", `/pins/${created.id}`, { status: "fixed" });
+    expect((await call("PUT", `/pins/${created.id}/elements`, { moreElements: [] })).status).toBe(409);
+
+    // Only a pin on an element takes more: an area, the whole page or selected text does not.
+    const area = { kind: "area", viewportRect: { x: 0, y: 0, width: 9, height: 9 }, documentRect: { x: 0, y: 0, width: 9, height: 9 }, elementsInside: [], wholePage: true };
+    expect((await call("POST", "/pins", pinCreate({ target: area, moreElements: [element(1)] }))).status).toBe(400);
+    const page = Pin.parse(await (await call("POST", "/pins", pinCreate({ target: area }))).json());
+    expect((await call("PUT", `/pins/${page.id}/elements`, { moreElements: [element(1)] })).status).toBe(400);
+  });
+
   it("appends messages to the thread", async () => {
     const { daemon } = await setup();
     const pin = await createPin(daemon);
