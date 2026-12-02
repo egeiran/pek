@@ -129,8 +129,8 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 - **Endre en pin:** blyanten på kortet gjør kommentaren til et felt (Enter lagrer, Esc avbryter), så lenge pinen ikke er
   ferdig. Er den allerede levert til en økt, får økten den nye teksten med neste melding der.
 - **Mange om gangen:** pinsene du lager i Pek-modus, venter på skinnen som en lime knapp med tallet på dem. Den sender
-  alle til én økt, også til én ny Terminal-økt. I pin-listen har hver pin en boks (⇧-klikk velger alle imellom, og hver
-  side har «velg alle»); de valgte kan sendes, fjernes (med én «Angre») eller få en referanse fra biblioteket.
+  alle til én økt, også til én ny Terminal-økt. I pin-listen har hver pin en boks (⇧-klikk velger alle imellom), og
+  øverst står «Velg alle»; de valgte kan sendes, fjernes (med én «Angre») eller få en referanse fra biblioteket.
 - **Kortet** på en prikk viser kommentaren, agentens notat og tråden, og har knapper for å sende pinen til en økt og
   fjerne den. For en sendt pin står det hvor den er og hva økten gjør nå («levert til «Pek #3» · jobber»). Har agenten spurt, klikker du i svarfeltet (eller «Svar» i toasten), skriver og trykker Enter.
 - **Biblioteket** er et flytende panel over siden (siden beholder bredden): dra det i toppen, slipp det nær en kant så

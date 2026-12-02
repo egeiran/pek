@@ -20,7 +20,7 @@ Last extensionen på nytt (daemonen er uendret).
 - [ ] **Send N nye (#31):** slå på Pek-modus (⌥⇧P), pek på tre ting og lagre dem med Enter. En lime knapp med «3» står
       på skinnen. Trykk Esc (modusen av): knappen står. Klikk den: velgeren sier «Send #a, #b og #c til». Velg «Ny økt i
       Terminal»: ett vindu, og prompten nevner alle tre. Knappen er borte.
-- [ ] **Velg i listen (#31):** åpne pin-listen, kryss av én pin og ⇧-klikk en lenger ned: alle imellom er valgt. Linjen
+- [ ] **Velg i listen (#31):** åpne pin-listen. «Velg alle» øverst velger alle, på alle sider, og tar dem av igjen. Kryss av én pin og ⇧-klikk en lenger ned: alle imellom er valgt. Linjen
       nederst sier «N valgt». «Fjern»: de forsvinner; «Angre» i toasten: hver er tilbake slik den var. Velg to aktive og
       trykk biblioteksknappen i linjen: biblioteket åpnes og sier «Klikk et bilde for å legge det ved #a og #b». Klikk et
       bilde: begge pinsene har referansen (`.pek/pins/`).

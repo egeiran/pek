@@ -1929,9 +1929,25 @@ async function main(): Promise<void> {
     await panel.waitFor();
     const rows = panel.locator(".pek-pins__page").first().locator("li");
     assert((await rows.count()) >= 3, `pins on this page: ${await rows.count()}`);
+    const picked = panel.locator(".pek-pins__bulk-n");
+    // «Velg alle» over the list: every pin shown, on all pages, and none again. A script cannot.
+    const everything = panel.locator("[data-testid=pick-everything]");
+    const shown = await panel.locator("li[data-pin-id]").count();
+    await app.evaluate(() => document.querySelector("pek-overlay")?.shadowRoot?.querySelector<HTMLElement>("[data-testid=pick-everything]")?.click());
+    await app.waitForTimeout(150);
+    assertEqual(await picked.count(), 0, "a page script picking all");
+    await everything.click();
+    await waitFor("all picked", async () => ((await picked.textContent()) ?? "").startsWith(`${shown} valgt`));
+    assertEqual(await everything.getAttribute("aria-checked"), "true", "the box on all");
+    await app.screenshot({ path: join(shotsDir, "31-pins-all.png") });
+    await rows.nth(1).locator("[data-testid=pin-check]").click();
+    await waitFor("one off: mixed", async () => (await everything.getAttribute("aria-checked")) === "mixed");
+    await everything.click();
+    await waitFor("all again", async () => (await everything.getAttribute("aria-checked")) === "true");
+    await everything.click();
+    await waitFor("none", async () => (await picked.count()) === 0);
     await rows.nth(0).locator("[data-testid=pin-check]").click();
     await rows.nth(2).locator("[data-testid=pin-check]").click({ modifiers: ["Shift"] });
-    const picked = panel.locator(".pek-pins__bulk-n");
     await waitFor("three picked", async () => (await picked.textContent()) === "3 valgt");
     await app.evaluate(() => document.querySelector("pek-overlay")?.shadowRoot?.querySelectorAll<HTMLElement>("[data-testid=pin-check]")[3]?.click());
     await app.waitForTimeout(150);
@@ -1943,6 +1959,17 @@ async function main(): Promise<void> {
     await waitFor("all three removed", () => ids.every((id) => ["wontfix", "verified"].includes(pinsOnDisk().find((pin) => pin.id === id)?.status ?? "")));
     await app.locator("pek-overlay .pek-toast__action", { hasText: "Angre" }).click();
     await waitFor("each back as it was", () => ids.every((id) => pinsOnDisk().find((pin) => pin.id === id)?.status === before.get(id)));
+    // The picker and the list are never open at once: the list would lie on top of it.
+    if (!(await panel.count())) await app.locator("pek-overlay [data-testid=pins]").click();
+    await panel.waitFor();
+    await rows.nth(0).locator("[data-testid=pin-check]").click();
+    await panel.locator("[data-testid=bulk-send]").click();
+    const picker = app.locator("pek-overlay .pek-picker");
+    await picker.waitFor();
+    assertEqual(await panel.count(), 0, "the list behind the picker");
+    await app.locator("pek-overlay [data-testid=pins]").click();
+    await panel.waitFor();
+    await waitFor("the picker closed", async () => (await picker.count()) === 0);
   });
 
   await step("«Legg ved» on picked pins (#31): the library opens on them, and a click puts the reference on each", async () => {

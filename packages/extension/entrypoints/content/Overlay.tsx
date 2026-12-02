@@ -984,6 +984,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     }
     setDraft(null);
     setOpenPin(null);
+    setList(null); // one of the two at a time: the list would lie on top of the picker (2.12)
     setPicker({ pins, rect, ...(beside ? { beside } : {}), sessions: null, selected: 0, permissionMode: "auto", sending: false });
     const result = await send("listSessions", { repo: first.repo });
     setPicker((current) =>
@@ -1007,6 +1008,11 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       }
     }
   }, [showToast]);
+
+  // The list (or the daemon panel) opened over the picker: the picker closes as with Esc (2.12).
+  useEffect(() => {
+    if (list) closePicker();
+  }, [list, closePicker]);
 
   const sendFromPicker = useCallback(
     async (index?: number) => {
@@ -2024,6 +2030,31 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     );
   };
 
+  /** «Velg alle» over the list (2.12): every pin shown, on all pages. A label you can see, not only a box. */
+  const pickEverything = () => {
+    const state = coverage(pickedShown, shownOrder);
+    return (
+      <button
+        type="button"
+        role="checkbox"
+        className="pek-pins__all"
+        data-testid="pick-everything"
+        aria-checked={state === "all" ? true : state === "some" ? "mixed" : false}
+        title={state === "all" ? "Ta bort valget på alle" : "Velg alle i listen, på alle sider"}
+        tabIndex={-1}
+        onClick={(event) => {
+          if (!realPointerClick(event)) return;
+          pickAnchor.current = null;
+          setPicked((list) => toggleAll(shownOnly(list, shownOrder), shownOrder));
+        }}
+      >
+        <span className="pek-pins__check" aria-hidden="true">{state === "some" ? <span className="pek-pins__mixed" /> : <CheckIcon />}</span>
+        Velg alle
+        <span className="pek-pins__count">{shownOrder.length}</span>
+      </button>
+    );
+  };
+
   /** «Velg alle» for one page's pins in the list: a box that is ticked, mixed or empty. */
   const pickAll = (ids: string[], label: string) => {
     const state = coverage(pickedShown, ids);
@@ -2046,13 +2077,19 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     );
   };
 
+  /** A page's own box only when it says something the others do not: several pins there, and other pages too. */
+  const pageBox = (here: Pin[]) => here.length > 1 && here.length < shownOrder.length;
+
   /** What can be done with the pins picked in the list (#31). Sending takes active pins, at most 20 at a time. */
   const bulkBar = (chosen: Pin[]) => {
     const active = chosen.every((pin) => ACTIVE_STATUSES.includes(pin.status));
     const tooMany = chosen.length > LIMITS.sendMany;
     return (
       <div className="pek-pins__bulk" role="toolbar" aria-label="De valgte pinsene" data-testid="pins-bulk">
-        <span className="pek-pins__bulk-n">{chosen.length} valgt</span>
+        <span className="pek-pins__bulk-n">
+          {chosen.length} valgt
+          {active && tooMany && <span className="pek-pins__bulk-max"> · maks {LIMITS.sendMany} om gangen</span>}
+        </span>
         <button
           type="button"
           className="pek-button pek-button--ghost pek-button--sm"
@@ -2165,10 +2202,11 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       {groups.here.length === 0 && groups.elsewhere.length === 0 && (
         <p className="pek-pins__empty">{pinFilter === "active" ? "Ingen aktive pins i repoet." : pinFilter === "waiting" ? "Ingen pins venter på deg." : "Ingen fiksede pins."}</p>
       )}
+      {shownOrder.length > 1 && pickEverything()}
       {groups.here.length > 0 && (
         <section className="pek-pins__page">
           <div className="pek-pins__section">
-            {pickAll(groups.here.map((pin) => pin.id), "Velg alle på denne siden")}
+            {pageBox(groups.here) && pickAll(groups.here.map((pin) => pin.id), "Velg alle på denne siden")}
             <h3 className="pek-pins__route" data-route="here">Denne siden</h3>
           </div>
           <ul>{groups.here.map((pin) => pinRow(pin, true))}</ul>
@@ -2177,7 +2215,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       {groups.elsewhere.map((group) => (
         <section key={group.route} className="pek-pins__page">
           <div className="pek-pins__section">
-            {pickAll(group.pins.map((pin) => pin.id), `Velg alle på ${group.route}`)}
+            {pageBox(group.pins) && pickAll(group.pins.map((pin) => pin.id), `Velg alle på ${group.route}`)}
             <h3 className="pek-pins__route pek-gen" data-route={group.route} data-t={group.route} />
           </div>
           <ul>{group.pins.map((pin) => pinRow(pin, false))}</ul>

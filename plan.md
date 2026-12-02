@@ -405,7 +405,8 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
       knappene. Listen holdes av background per fane
       (`storage.session`), så den står etter en omlasting, og den nullstilles ikke når modusen slås på igjen: en Esc for
       mye skal ikke miste bunken. ⌘⏎ sender fortsatt bare den ene pinen.
-    - **Velg i listen:** en boks foran hver pin (⇧-klikk velger alle imellom), og «velg alle» for hver side. Med de
+    - **Velg i listen:** en boks foran hver pin (⇧-klikk velger alle imellom), «Velg alle» øverst for hele listen
+      (alle sider), og en boks for siden når den har flere pins. Listen og velgeren er aldri åpne samtidig. Med de
       valgte: «Send» (bare aktive, maks 20, samme velger), «Fjern» (`wontfix`/`verified`, én «Angre» setter hver tilbake
       slik den var) og «Legg ved» (biblioteket åpnes ved siden av skinnen, og et klikk på et bilde legger det ved alle
       de valgte; en pin som allerede har 10, hoppes over, og biblioteket sier det). «Send» og «Legg ved» tar maks 20

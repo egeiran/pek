@@ -1027,11 +1027,46 @@
   height: 11px;
 }
 
-.pek-pins__check:hover {
+/* «Velg alle»: the box over the list, with its label (2.12). */
+.pek-pins__all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 6px 0 2px;
+  padding: 5px 8px 5px 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pek-pins__all .pek-pins__check {
+  box-sizing: border-box; /* a span here, a button (border-box) in the rows */
+  margin: 0 2px 0 6px;
+}
+
+.pek-pins__all .pek-pins__count {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.pek-pins__all:hover {
+  background: var(--chip);
+}
+
+.pek-pins__check:hover,
+.pek-pins__all:hover .pek-pins__check {
   border-color: var(--text);
   background: var(--chip);
 }
 
+.pek-pins__all[aria-checked="true"] .pek-pins__check,
+.pek-pins__all[aria-checked="mixed"] .pek-pins__check,
 .pek-pins__check[aria-checked="true"],
 .pek-pins__check[aria-checked="mixed"] {
   border-color: var(--accent-edge);
@@ -1066,6 +1101,11 @@
 .pek-pins__bulk-n {
   font-weight: 700;
   white-space: nowrap;
+}
+
+.pek-pins__bulk-max {
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .pek-pins__bulk .pek-button--primary svg {
