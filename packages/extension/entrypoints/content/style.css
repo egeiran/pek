@@ -1009,13 +1009,13 @@
   height: 18px;
   margin: 8px 4px 0 6px;
   padding: 0;
-  border: 1.5px solid var(--border);
+  /* Always seen (2.12): --border is too faint for a control, and a box that only shows on hover is not found. */
+  border: 1.5px solid var(--muted);
   border-radius: 5px;
   background: transparent;
   color: transparent;
   cursor: pointer;
-  opacity: 0.4;
-  transition: opacity var(--dur-fast), background-color var(--dur-fast);
+  transition: border-color var(--dur-fast), background-color var(--dur-fast);
 }
 
 .pek-pins__section .pek-pins__check {
@@ -1027,10 +1027,9 @@
   height: 11px;
 }
 
-.pek-pins__line:hover .pek-pins__check,
-.pek-pins__section:hover .pek-pins__check,
-.pek-pins[data-picking] .pek-pins__check {
-  opacity: 1;
+.pek-pins__check:hover {
+  border-color: var(--text);
+  background: var(--chip);
 }
 
 .pek-pins__check[aria-checked="true"],

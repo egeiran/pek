@@ -384,7 +384,7 @@ function Library() {
   const posters = !query && !tag ? suggestions : [];
 
   return (
-    <div className="pek-layer pek-fonts pek-lib" data-theme={theme} data-surface={surface} data-mode={SETTINGS ? "settings" : "panel"} data-picking={chosen.length > 0 || undefined}>
+    <div className="pek-layer pek-fonts pek-lib" data-theme={theme} data-surface={surface} data-mode={SETTINGS ? "settings" : "panel"}>
       {SETTINGS && <SettingsView />}
 
       {picks.map((open) => (

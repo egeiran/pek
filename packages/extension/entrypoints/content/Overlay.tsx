@@ -2123,7 +2123,6 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     <div
       className="pek-pins pek-loose__list"
       data-surface={railSurface}
-      data-picking={pickedShown.length > 0 || undefined}
       role="dialog"
       aria-label="Pins i repoet"
       data-testid="pins-panel"

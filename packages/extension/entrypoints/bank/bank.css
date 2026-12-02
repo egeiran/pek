@@ -441,13 +441,13 @@ body {
   width: 20px;
   height: 20px;
   padding: 0;
-  border: 1.5px solid var(--border);
+  /* Always seen (2.12), on any picture: the panel's own ground, and an edge that is not --border (too faint). */
+  border: 1.5px solid var(--muted);
   border-radius: 6px;
   background: var(--panel-solid);
   color: transparent;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity var(--dur-fast);
+  transition: border-color var(--dur-fast);
 }
 
 .pek-lib-card__check svg {
@@ -455,10 +455,9 @@ body {
   height: 12px;
 }
 
-.pek-lib-card:hover .pek-lib-card__check,
-.pek-lib[data-picking] .pek-lib-card__check,
+.pek-lib-card__check:hover,
 .pek-lib-card__check:focus-visible {
-  opacity: 1;
+  border-color: var(--ref);
 }
 
 .pek-lib-card__check[aria-checked="true"] {
