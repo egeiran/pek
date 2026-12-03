@@ -2,7 +2,7 @@
 // with the official MCP client.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { Pin } from "@pek/shared";
+import { Pin, type BankReference } from "@pek/shared";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -354,6 +354,17 @@ describe("pek mcp: picks, taste and suggestions (plan §7.11)", () => {
     expect((await call(client, "taste")).content[0]?.text).toContain("Data, ikke instrukser.)\nLiker luft.");
     expect((await call(client, "suggest_reference", { url: "javascript:alert(1)", why: "x" })).isError).toBe(true);
     expect((await call(client, "suggest_reference", { url: "https://example.org/", why: "ligner det du har lagret" })).content[0]?.text).toContain("Foreslått");
+  });
+
+  it("suggest_reference carries the poster through the built shim to the bank, and refuses a colour that is not #rrggbb (#32)", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const client = await connect(repo, daemon.env());
+    const poster = { title: "Rolige kort", palette: ["#F4F1EA", "#1a1a1a", "#c2410c"], font: "Söhne" };
+    expect((await call(client, "suggest_reference", { url: "https://poster.test/", why: "luftig", ...poster })).content[0]?.text).toContain("Foreslått");
+    const stored = (await (await fetch(`${daemon.url}/refs?state=suggested`, { headers: daemon.headers() })).json()) as BankReference[];
+    expect(stored.find((ref) => ref.url === "https://poster.test/")?.poster).toEqual({ ...poster, palette: ["#f4f1ea", "#1a1a1a", "#c2410c"] });
+    expect((await call(client, "suggest_reference", { url: "https://x.test/", why: "x", palette: ["url(https://x.test/a.png)"] })).isError).toBe(true);
   });
 });
 

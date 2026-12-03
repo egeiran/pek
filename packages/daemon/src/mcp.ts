@@ -4,7 +4,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { BANK, hostOf, LIMITS, noteIsUsers, oneLine, PinStatus, REFERENCE_DATA_NOTE, referenceKindLabel, summarizeReference, summarizePin, type BankReference, type Pick, type Pin, type PinReference } from "@pek/shared";
+import { BANK, hostOf, LIMITS, noteIsUsers, oneLine, PinStatus, REFERENCE_DATA_NOTE, referenceKindLabel, SuggestionPoster, summarizeReference, summarizePin, type BankReference, type Pick, type Pin, type PinReference } from "@pek/shared";
 import { z } from "zod";
 import { DaemonClient, DaemonError } from "./client.js";
 import { findRepoRoot, repoFamily } from "./repo-root.js";
@@ -370,17 +370,29 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
       title: "Suggest a reference for the user's bank",
       description:
         "Propose a page the user would likely want to keep as inspiration (it matches their taste or what they said " +
-        "they like). Never for your own notes or work. Only the address and why; they capture it themselves.",
+        "they like). Never for your own notes or work. They capture it themselves. Pek fetches no images: give a " +
+        "short title, the colours and the font you saw, so the card shows the look without reading.",
       inputSchema: {
         url: z.string().max(LIMITS.url).describe("http(s) address of the page."),
         selector: z.string().max(LIMITS.selector).optional(),
         why: z.string().min(1).max(LIMITS.refWhy).describe("One sentence, in the user's language."),
+        title: z.string().max(LIMITS.posterTitle).optional().describe("A few words for the card, in the user's language."),
+        palette: z.array(z.string()).max(LIMITS.posterColors).optional().describe("3–5 main colours, #rrggbb only."),
+        font: z.string().max(LIMITS.posterFont).optional().describe("The main font's name."),
       },
     },
-    ({ url, selector, why }) =>
+    ({ url, selector, why, title, palette, font }) =>
       guarded(async () => {
         if (!/^https?:\/\//i.test(url)) throw new ToolFailure("Bare http(s)-adresser.");
-        const ref = await client.suggestRef({ url, why, ...(selector ? { selector } : {}) });
+        // With the shared schema: the colours go in a style on the card, #rrggbb or nothing (the daemon checks again).
+        const parsed = SuggestionPoster.safeParse({
+          ...(title?.trim() ? { title } : {}),
+          ...(palette?.length ? { palette } : {}),
+          ...(font?.trim() ? { font } : {}),
+        });
+        if (!parsed.success) throw new ToolFailure("Plakaten: en kort tittel, 1–5 farger som #rrggbb, og navnet på fonten.");
+        const poster = parsed.data;
+        const ref = await client.suggestRef({ url, why, ...(selector ? { selector } : {}), ...poster });
         return text(`Foreslått (${ref.id}). Brukeren ser det i biblioteket og fanger det selv hvis hen vil ha det.`);
       }),
   );

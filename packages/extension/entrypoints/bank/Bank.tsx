@@ -7,21 +7,22 @@
 //   - bank.html?mode=settings: the References tab in the settings, with where to capture and the
 //     taste profile above a wider library.
 import type { Pick } from "@pek/shared";
-import { BANK } from "@pek/shared/limits";
+import { BANK, LIMITS } from "@pek/shared/limits";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ERROR_TEXT, type DraftTarget, type LibraryItem, type PekErrorCode, type SuggestionItem } from "@/lib/messages";
+import { normalizeTag } from "@/lib/design-capture";
+import { ERROR_TEXT, type LibraryItem, type LibraryTarget, type PekErrorCode, type SuggestionItem } from "@/lib/messages";
 import { expiryLabel } from "@/lib/panel";
+import { pinsLabel } from "@/lib/picker";
+import { shownOnly, span, toggle, toggleAll } from "@/lib/selection";
 import { send } from "@/lib/send";
 import { typographyLine } from "@/lib/typography";
-import { CheckIcon, ChevronIcon, ExternalIcon, GearIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon } from "@/lib/ui/icons";
+import { CheckIcon, CloseIcon, ExternalIcon, GearIcon, PinIcon, PlusIcon, SearchIcon, SparkIcon, TrashIcon } from "@/lib/ui/icons";
 import { Rich } from "@/lib/ui/rich";
 import { useLook, usePageSurface } from "@/lib/ui/use-look";
 
 const PAGE = 24;
 const params = new URLSearchParams(location.search);
 const SETTINGS = params.get("mode") === "settings";
-
-type Draft = (DraftTarget & { attached: string[] }) | null;
 
 /** Only real clicks: the library is ours, but keep the same rule as every other Pek control. */
 function real(event: { isTrusted: boolean; detail: number }): boolean {
@@ -204,19 +205,23 @@ function Library() {
   const [items, setItems] = useState<LibraryItem[] | null>(null);
   const [total, setTotal] = useState(0);
   const [tags, setTags] = useState<string[]>([]);
-  const [draft, setDraft] = useState<Draft>(null);
+  const [target, setTarget] = useState<LibraryTarget | null>(null);
+  const [devTab, setDevTab] = useState(false);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<PekErrorCode | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  /** Cards picked for doing something to several at once (#31). Only those still shown count. */
+  const [picked, setPicked] = useState<string[]>([]);
+  const anchor = useRef<string | null>(null);
+  const [newTag, setNewTag] = useState("");
   const loading = useRef(0);
 
   const load = useCallback(async () => {
     const ticket = ++loading.current;
-    const [list, target, open, suggested] = await Promise.all([
+    const [list, attach, open, suggested] = await Promise.all([
       send("libraryReferences", { q: query, ...(tag ? { tag } : {}), limit }),
       send("libraryDraft", {}),
       send("openPicks", {}),
@@ -233,7 +238,8 @@ function Library() {
     setItems(list.data.items);
     setTotal(list.data.total);
     setTags(list.data.tags);
-    setDraft(target.ok ? target.data : null);
+    setTarget(attach.ok ? attach.data.target : null);
+    setDevTab(attach.ok && attach.data.devTab);
     setPicks(open.ok ? open.data : []);
     setSuggestions(suggested.ok ? suggested.data : []);
   }, [query, tag, limit]);
@@ -260,10 +266,21 @@ function Library() {
     };
   }, [load]);
 
+  const say = (text: string) => {
+    setNotice(text);
+    setTimeout(() => setNotice((current) => (current === text ? null : current)), 4000);
+  };
+
   const toggleAttach = async (item: LibraryItem) => {
+    // Picked pins only get references: one they all have already stays (#31).
+    if (target?.kind === "pins" && target.attached.includes(item.id)) return;
     const result = await send("toggleOnDraft", { id: item.id });
-    if (result.ok) setDraft((current) => (current ? { ...current, attached: result.data.attached } : current));
-    else void load();
+    if (!result.ok) {
+      if (result.error === "too_many_references") say(ERROR_TEXT.too_many_references);
+      return void load();
+    }
+    setTarget((current) => (current ? { ...current, attached: result.data.attached } : current));
+    if (result.data.skipped) say(`${result.data.skipped} av pinsene har allerede 10 referanser, og fikk den ikke.`);
   };
 
   const toggleKeep = async (item: LibraryItem) => {
@@ -284,7 +301,58 @@ function Library() {
     void load();
   };
 
-  const attached = new Set(draft?.attached ?? []);
+  // ---- several at once (#31) ----
+
+  const shown = (items ?? []).map((item) => item.id);
+  const chosen = shownOnly(picked, shown);
+  const chosenItems = (items ?? []).filter((item) => chosen.includes(item.id));
+
+  const pick = (id: string, shiftKey: boolean) => {
+    // The anchor is read now: the updater runs at render, after it has moved to this card.
+    const from = shiftKey ? anchor.current : null;
+    setPicked((list) => (from !== null ? span(shown, shownOnly(list, shown), from, id) : toggle(shownOnly(list, shown), id)));
+    anchor.current = id;
+  };
+
+  const bulk = async (change: { keep?: boolean; addTag?: string; removeTag?: string; remove?: true }, done: (n: number) => string) => {
+    const ids = chosen;
+    if (!ids.length) return;
+    const result = await send("bulkReferences", { ids, ...change });
+    // Whatever happened, show the bank as it is now.
+    void load();
+    if (!result.ok) return say(ERROR_TEXT[result.error]);
+    say(
+      done(result.data.done) +
+        (result.data.skipped ? ` ${result.data.skipped} hadde allerede ${LIMITS.refTags} tagger.` : "") +
+        (result.data.failed ? ` ${result.data.failed} fantes ikke lenger.` : ""),
+    );
+    if (change.remove) setPicked([]);
+  };
+
+  const addTag = async () => {
+    const t = normalizeTag(newTag);
+    if (!t) return say("En tagg er ett ord: bokstaver, tall, - og _.");
+    setNewTag("");
+    await bulk({ addTag: t }, (n) => `#${t} lagt til på ${n}.`);
+  };
+
+  const attachChosen = async () => {
+    if (target) {
+      const result = await send("attachMany", { ids: chosen });
+      if (!result.ok) return say(ERROR_TEXT[result.error]);
+      setTarget((current) => (current ? { ...current, attached: result.data.attached } : current));
+      const where = target.kind === "pins" ? pinsLabel(target.numbers) : "utkastet";
+      say(result.data.skipped ? `Lagt ved ${where}, men ${result.data.skipped} fikk ikke plass (maks 10 per pin).` : `Lagt ved ${where}.`);
+      return;
+    }
+    // No draft and no picked pins: a pin for the whole page, with these on it, to send to a session (#31).
+    const result = await send("newPinWith", { ids: chosen });
+    if (!result.ok) return say(result.error === "not_allowed" ? "Åpne biblioteket fra skinnen på localhost-siden din, så kan de bli en pin." : ERROR_TEXT[result.error]);
+    setPicked([]);
+    say("Ny pin for hele siden, med referansene på. Skriv hva du vil, og send den til en økt.");
+  };
+
+  const attached = new Set(target?.attached ?? []);
   const surface = SETTINGS ? pageSurface : theme === "auto" && params.get("surface") === "light" ? "light" : "dark";
   // Same colour scheme as the page around the iframe, or Chrome paints the iframe opaque (settings mode).
   document.documentElement.style.colorScheme = surface;
@@ -304,18 +372,29 @@ function Library() {
     );
   }
 
+  const targetLine = !target
+    ? devTab
+      ? "⌥-klikk noe på siden for et utkast å legge ved, eller velg kort og lag en ny pin med dem"
+      : "⌥-klikk noe på localhost for å få et utkast å legge ved"
+    : target.kind === "pins"
+      ? `Klikk et bilde for å legge det ved ${pinsLabel(target.numbers)}`
+      : `Klikk et bilde for å legge det ved utkastet på ${target.origin.replace(/^https?:\/\//, "")}`;
+  const keepAll = chosenItems.length > 0 && chosenItems.every((item) => item.keep);
+  const chosenTags = [...new Set(chosenItems.flatMap((item) => item.tags))].slice(0, 8);
+  const posters = !query && !tag ? suggestions : [];
+
   return (
     <div className="pek-layer pek-fonts pek-lib" data-theme={theme} data-surface={surface} data-mode={SETTINGS ? "settings" : "panel"}>
       {SETTINGS && <SettingsView />}
 
-      {picks.map((pick) => (
-        <button key={pick.id} type="button" className="pek-lib__banner" data-testid="pick-banner" onClick={(event) => real(event) && setPickId(pick.id)}>
+      {picks.map((open) => (
+        <button key={open.id} type="button" className="pek-lib__banner" data-testid="pick-banner" onClick={(event) => real(event) && setPickId(open.id)}>
           <span className="pek-lib__ask-label">Agenten venter på et valg</span>
-          {pick.question}
+          {open.question}
         </button>
       ))}
       {notice && (
-        <p className="pek-lib__notice" role="status">
+        <p className="pek-lib__notice" role="status" data-testid="library-notice">
           {notice}
         </p>
       )}
@@ -354,51 +433,9 @@ function Library() {
         </div>
       )}
 
-      {suggestions.length > 0 && (
-        <div className="pek-lib__suggestions">
-          <button
-            type="button"
-            className="pek-lib__suggestions-toggle"
-            aria-expanded={showSuggestions}
-            data-testid="suggestions-toggle"
-            onClick={(event) => real(event) && setShowSuggestions((open) => !open)}
-          >
-            <ChevronIcon />
-            Forslag fra agenten ({suggestions.length})
-          </button>
-          {showSuggestions && (
-            <ul className="pek-lib__suggestion-list">
-              {suggestions.map((suggestion) => (
-                <li key={suggestion.id} className="pek-lib__suggestion" data-testid="suggestion">
-                  <span className="pek-lib-card__host">{suggestion.host}</span>
-                  <p>{suggestion.why}</p>
-                  <div className="pek-lib-card__actions">
-                    <a className="pek-button pek-button--sm" href={suggestion.url} target="_blank" rel="noreferrer noopener" title="Åpne siden, og fang det du liker i Pek-modus (⌥⇧P)">
-                      <ExternalIcon /> Åpne
-                    </a>
-                    <button
-                      type="button"
-                      className="pek-button pek-button--sm pek-button--danger"
-                      title="Avvis forslaget"
-                      onClick={(event) => {
-                        if (!real(event)) return;
-                        setSuggestions((list) => list.filter((it) => it.id !== suggestion.id));
-                        void send("deleteReference", { id: suggestion.id }).then(() => load());
-                      }}
-                    >
-                      Avvis
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
       {!SETTINGS && (
-        <p className="pek-lib__draft" data-testid="library-draft" data-open={draft !== null}>
-          {draft ? `Klikk et bilde for å legge det ved utkastet på ${draft.origin.replace(/^https?:\/\//, "")}` : "⌥-klikk noe på localhost for å få et utkast å legge ved"}
+        <p className="pek-lib__draft" data-testid="library-draft" data-open={target !== null} data-target={target?.kind}>
+          {targetLine}
         </p>
       )}
 
@@ -408,25 +445,60 @@ function Library() {
         </p>
       )}
 
-      {items !== null && items.length === 0 && !error && (
+      {items !== null && items.length === 0 && posters.length === 0 && !error && (
         <p className="pek-lib__empty">{query || tag ? "Ingen referanser passer." : "Banken er tom. Trykk ⌥⇧P på en side du liker, og klikk et element eller dra over tekst."}</p>
       )}
 
       <ul className="pek-lib__grid">
+        {/* The agent's suggestions first: they wait for a yes or no, and go by themselves after 14 days (#32). */}
+        {posters.map((suggestion) => (
+          <Poster
+            key={suggestion.id}
+            suggestion={suggestion}
+            onDismiss={() => {
+              setSuggestions((list) => list.filter((it) => it.id !== suggestion.id));
+              void send("deleteReference", { id: suggestion.id }).then(() => load());
+            }}
+          />
+        ))}
         {(items ?? []).map((item) => {
           const expiry = expiryLabel(item.expiresAt, now);
           const isAttached = attached.has(item.id);
+          const isPicked = chosen.includes(item.id);
+          const onPins = target?.kind === "pins";
           return (
-            <li key={item.id} className="pek-lib-card" data-attached={isAttached} data-testid="library-card">
+            <li key={item.id} className="pek-lib-card" data-attached={isAttached} data-picked={isPicked || undefined} data-testid="library-card">
+              <button
+                type="button"
+                role="checkbox"
+                className="pek-lib-card__check"
+                aria-checked={isPicked}
+                aria-label="Velg"
+                title="Velg (⇧-klikk for alle imellom)"
+                data-testid="library-check"
+                onClick={(event) => real(event) && pick(item.id, event.shiftKey)}
+              >
+                <CheckIcon />
+              </button>
               <button
                 type="button"
                 className="pek-lib-card__thumb"
-                disabled={!draft}
+                disabled={!target}
                 aria-pressed={isAttached}
-                title={draft ? (isAttached ? "Ta bort fra utkastet" : "Legg ved utkastet") : "Ingen pin under arbeid"}
+                title={
+                  !target
+                    ? "Ingen pin under arbeid"
+                    : onPins
+                      ? isAttached
+                        ? "Ligger på alle de valgte pinsene"
+                        : `Legg ved ${pinsLabel(target.numbers)}`
+                      : isAttached
+                        ? "Ta bort fra utkastet"
+                        : "Legg ved utkastet"
+                }
                 onClick={(event) => real(event) && void toggleAttach(item)}
               >
-                <Thumb item={item} mark={draft ? (isAttached ? "check" : "plus") : null} />
+                <Thumb item={item} mark={target ? (isAttached ? "check" : "plus") : null} />
               </button>
               <div className="pek-lib-card__meta">
                 <span className="pek-lib-card__host">{item.host}</span>
@@ -438,7 +510,7 @@ function Library() {
               {item.typography && <p className="pek-lib-card__type" title="Typografien teksten står i">{typographyLine(item.typography)}</p>}
               {item.note && <p className="pek-lib-card__note">{item.note}</p>}
               {item.description && <p className="pek-lib-card__desc">{item.description}</p>}
-              {item.tags.length > 0 && <p className="pek-lib-card__tags">{item.tags.map((t) => `#${t}`).join(" ")}</p>}
+              {item.tags.length > 0 && <p className="pek-lib-card__tags" data-testid="library-tags">{item.tags.map((t) => `#${t}`).join(" ")}</p>}
               <div className="pek-lib-card__actions">
                 <button
                   type="button"
@@ -474,6 +546,106 @@ function Library() {
         </button>
       )}
 
+      {/* The bar for the picked cards and the footer stick to the bottom together. */}
+      <div className="pek-lib__bottom">
+      {chosen.length > 0 && (
+        <div className="pek-lib__bulk" role="toolbar" aria-label="De valgte referansene" data-testid="library-bulk">
+          <div className="pek-lib__bulk-row">
+            <span className="pek-lib__bulk-n">{chosen.length} valgt</span>
+            <button type="button" className="pek-button pek-button--ghost pek-button--sm" data-testid="library-pick-all" onClick={(event) => real(event) && setPicked((list) => toggleAll(shownOnly(list, shown), shown))}>
+              {chosen.length === shown.length ? "Ingen" : "Alle"}
+            </button>
+            <span style={{ marginLeft: "auto" }} />
+            <button
+              type="button"
+              className="pek-button pek-button--sm pek-button--icon pek-lib__keep"
+              aria-pressed={keepAll}
+              data-testid="library-bulk-keep"
+              title={keepAll ? "La dem utløpe igjen" : "Behold alle: utløper aldri"}
+              onClick={(event) => real(event) && void bulk({ keep: !keepAll }, (n) => (keepAll ? `${n} kan utløpe igjen.` : `${n} beholdes.`))}
+            >
+              <PinIcon />
+            </button>
+            <button
+              type="button"
+              className={`pek-button pek-button--sm pek-button--danger${confirmDelete === BULK ? "" : " pek-button--icon"}`}
+              data-testid="library-bulk-delete"
+              data-confirm={confirmDelete === BULK}
+              title={confirmDelete === BULK ? "Klikk igjen for å slette alle de valgte" : "Slett de valgte"}
+              onClick={(event) => {
+                if (!real(event)) return;
+                if (confirmDelete !== BULK) {
+                  setConfirmDelete(BULK);
+                  setTimeout(() => setConfirmDelete((current) => (current === BULK ? null : current)), 3000);
+                  return;
+                }
+                setConfirmDelete(null);
+                void bulk({ remove: true }, (n) => `${n} slettet.`);
+              }}
+            >
+              {confirmDelete === BULK ? `Slett ${chosen.length}?` : <TrashIcon />}
+            </button>
+            {!SETTINGS && (
+              <button
+                type="button"
+                className="pek-button pek-button--ref pek-button--sm"
+                data-testid="library-bulk-attach"
+                disabled={(!target && !devTab) || chosen.length > LIMITS.references}
+                title={
+                  chosen.length > LIMITS.references
+                    ? `En pin tar maks ${LIMITS.references} referanser: velg færre`
+                    : target
+                    ? target.kind === "pins"
+                      ? `Legg dem ved ${pinsLabel(target.numbers)}`
+                      : "Legg dem ved utkastet (maks 10)"
+                    : devTab
+                      ? "En ny pin for hele siden, med disse på: skriv hva du vil, og send den til en økt"
+                      : "Åpne biblioteket fra skinnen på localhost-siden din, så kan de bli en pin"
+                }
+                onClick={(event) => real(event) && void attachChosen()}
+              >
+                {target ? "Legg ved" : "Ny pin med disse"}
+              </button>
+            )}
+          </div>
+          <div className="pek-lib__bulk-row">
+            <form
+              className="pek-lib__bulk-tag"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void addTag();
+              }}
+            >
+              <input
+                type="text"
+                value={newTag}
+                maxLength={31}
+                placeholder="#tagg på alle"
+                spellCheck={false}
+                aria-label="Tagg på alle de valgte"
+                data-testid="library-bulk-tag"
+                onChange={(event) => setNewTag(event.target.value)}
+              />
+              <button type="submit" className="pek-button pek-button--sm pek-button--icon" aria-label="Legg til taggen" title="Legg til taggen på alle" disabled={!newTag.trim()}>
+                <PlusIcon />
+              </button>
+            </form>
+            {chosenTags.map((t) => (
+              <button
+                key={t}
+                type="button"
+                className="pek-lib__tag pek-lib__tag--off"
+                data-testid="library-bulk-untag"
+                title={`Ta bort #${t} fra alle de valgte`}
+                onClick={(event) => real(event) && void bulk({ removeTag: t }, (n) => `#${t} tatt bort fra ${n}.`)}
+              >
+                #{t} <CloseIcon />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <footer className="pek-lib__foot">
         <span>
           {total} {total === 1 ? "referanse" : "referanser"} · ryddes etter {BANK.expiryDays} dager uten bruk
@@ -484,6 +656,52 @@ function Library() {
           </button>
         )}
       </footer>
+      </div>
     </div>
+  );
+}
+
+/** The confirm state of «Slett» for the picked cards, beside the one of each card (an id). */
+const BULK = "\u0000bulk";
+
+/**
+ * An agent's suggestion as a small poster (#32): its colours as stripes where a picture would be, its title large,
+ * the host small and the font below. Marked as the agent's (the spark, a dashed blue edge); «why» is in the tooltip.
+ * Without colours, the host stands large on the reference colour, so the card is never empty. Everything from the
+ * agent is text; the colours are #rrggbb (checked by the daemon and again by background).
+ */
+function Poster({ suggestion, onDismiss }: { suggestion: SuggestionItem; onDismiss: () => void }) {
+  const palette = (suggestion.palette ?? []).filter((color) => /^#[0-9a-f]{6}$/i.test(color));
+  return (
+    <li className="pek-lib-card pek-lib-card--poster" data-testid="suggestion" title={`Fra agenten: ${suggestion.why}`}>
+      <div className="pek-lib-poster" aria-hidden="true">
+        {palette.length ? (
+          <span className="pek-lib-poster__stripes" data-testid="poster-stripes">
+            {palette.map((color, index) => (
+              <span key={index} style={{ background: color }} />
+            ))}
+          </span>
+        ) : (
+          <span className="pek-lib-poster__host">{suggestion.host}</span>
+        )}
+        <span className="pek-lib-poster__badge">
+          <SparkIcon /> fra agenten
+        </span>
+      </div>
+      <p className="pek-lib-poster__title">{suggestion.title ?? suggestion.host}</p>
+      <div className="pek-lib-card__meta">
+        <span className="pek-lib-card__host">{suggestion.host}</span>
+        {suggestion.font && <span className="pek-lib-poster__font">{suggestion.font}</span>}
+      </div>
+      <p className="pek-lib-poster__why">{suggestion.why}</p>
+      <div className="pek-lib-card__actions">
+        <a className="pek-button pek-button--sm" href={suggestion.url} target="_blank" rel="noreferrer noopener" title="Åpne siden, og fang det du liker i Pek-modus (⌥⇧P)">
+          <ExternalIcon /> Åpne
+        </a>
+        <button type="button" className="pek-button pek-button--sm pek-button--danger" title="Avvis forslaget" data-testid="suggestion-dismiss" onClick={(event) => real(event) && onDismiss()}>
+          Avvis
+        </button>
+      </div>
+    </li>
   );
 }

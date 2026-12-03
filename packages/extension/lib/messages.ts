@@ -15,6 +15,7 @@ export type PekErrorCode =
   | "not_active"
   | "launch_failed"
   | "bank_full"
+  | "too_many_references"
   | "not_allowed"
   | "not_invoked"
   | "unknown";
@@ -57,7 +58,19 @@ export interface SuggestionItem {
   host: string;
   why: string;
   expiresAt: number | null;
+  /** The agent's poster (#32): text shown as text, colours that are #rrggbb (checked again by background). */
+  title?: string;
+  palette?: string[];
+  font?: string;
 }
+
+/**
+ * What a click on a picture in the library attaches to (#31): a pin draft (in the panel's own tab, else the newest
+ * anywhere), or the pins picked in the list in the panel's own tab. Pins only get references; none is taken off.
+ */
+export type LibraryTarget =
+  | { kind: "draft"; origin: string; attached: string[] }
+  | { kind: "pins"; numbers: number[]; attached: string[] };
 
 /** Where a capture can be attached: a pin draft open in a localhost tab (only its origin is told). */
 export interface DraftTarget {
@@ -83,6 +96,13 @@ export interface RequestMap {
   };
   listSessions: { request: { repo: string }; response: SessionInfo[] };
   sendPin: { request: { id: string; send: SendRequest }; response: { pin: Pin; delivery: Delivery } };
+  /** Several pins to one session (#31, protocol 8): «Send N til økt», and the ones picked in the list. */
+  sendPins: { request: { ids: string[]; send: SendRequest }; response: { pins: Pin[]; delivery: Delivery } };
+  /**
+   * The pins made in Pek-modus in this tab (#31): «N nye» on the rail are the ones still sent nowhere. Kept by
+   * background per tab, so they are still there after the page reloads or moves on.
+   */
+  freshPins: { request: { op: "get" } | { op: "add"; id: string }; response: string[] };
   /** The user's answer to the agent's question on a pin (plan §7.10). */
   replyToPin: { request: { id: string; text: string }; response: Pin };
   /** Change the user's own comment on an active pin (1.12, protocol 7). */
@@ -127,9 +147,23 @@ export interface RequestMap {
   // ---- the library (extension page in the floating panel; refused from content scripts) ----
   libraryReferences: { request: { q?: string; tag?: string; limit: number }; response: { items: LibraryItem[]; total: number; tags: string[] } };
   updateReference: { request: { id: string; keep: boolean }; response: null };
-  /** The pin draft the library attaches to: in the panel's own tab, else the newest anywhere. */
-  libraryDraft: { request: Record<string, never>; response: (DraftTarget & { attached: string[] }) | null };
-  toggleOnDraft: { request: { id: string }; response: { attached: string[] } };
+  /**
+   * What the library attaches to, and whether its own tab is a dev page (then «Ny pin med disse» can start a pin
+   * there, #31).
+   */
+  libraryDraft: { request: Record<string, never>; response: { target: LibraryTarget | null; devTab: boolean } };
+  /** A click on a picture: on or off the draft; onto all the picked pins (never off). `skipped`: pins that were full. */
+  toggleOnDraft: { request: { id: string }; response: { attached: string[]; skipped: number } };
+  /** The library's picked cards onto the target (#31): only added, never taken off. */
+  attachMany: { request: { ids: string[] }; response: { attached: string[]; skipped: number } };
+  /** «Ny pin med disse» (#31): a pin for the whole page in the panel's own dev tab, with these references on it. */
+  newPinWith: { request: { ids: string[] }; response: null };
+  /** The library's picked cards (#31): keep, a tag on or off, or delete. `skipped`: cards that had 8 tags already. */
+  bulkReferences: {
+    request: { ids: string[]; keep?: boolean; addTag?: string; removeTag?: string; remove?: true };
+    /** `failed`: cards that could not be changed (gone already); the rest are done anyway. */
+    response: { done: number; skipped: number; failed: number };
+  };
   librarySuggestions: { request: Record<string, never>; response: SuggestionItem[] };
   /** «Velg referanser»: open picks (the overlay asks for its repo's; the library for all). */
   openPicks: { request: { repo?: string }; response: Pick[] };
@@ -153,6 +187,7 @@ export const ERROR_TEXT: Record<PekErrorCode, string> = {
   launch_failed: "Klarte ikke å åpne Terminal.",
   not_active: "Bare åpne pins kan sendes til en økt.",
   bank_full: "Banken er full: alt i den er merket «behold». Fjern noen i innstillingene.",
+  too_many_references: "Pinen har allerede 10 referanser.",
   not_invoked: "Chrome tillater opptak bare etter ⌥⇧P (eller et klikk på Pek-ikonet) i denne fanen. Trykk ⌥⇧P og prøv igjen.",
   not_allowed: "Pek tillater ikke det fra denne siden.",
   unknown: "Noe gikk galt.",

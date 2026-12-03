@@ -172,7 +172,11 @@ export class PinStore {
   }
 
   /** «Legg ved utkastet»/the bank: one more reference on a pin that is already saved. */
-  async addReference(id: string, copy: ReferenceCopy): Promise<Pin> {
+  /**
+   * `redeliver`: the user added it (the browser, #31), so a session the pin was sent to and that has it already gets
+   * it again, with the reference, like a changed comment. An answer to the agent's own pick does not: it has the answer.
+   */
+  async addReference(id: string, copy: ReferenceCopy, options: { redeliver?: boolean } = {}): Promise<Pin> {
     const repo = isValidPinId(id) ? await this.repoOf(id) : null;
     if (!repo) throw new StoreError("not_found", `pin ${id} not found`);
     return this.withLock(repo, async () => {
@@ -184,7 +188,8 @@ export class PinStore {
         throw new StoreError("too_many_references", `#${pin.number} har allerede ${LIMITS.references} referanser`);
       }
       const reference = await this.storeReference(repo, id, pin.references.length + 1, copy);
-      const next = Pin.parse({ ...pin, references: [...pin.references, reference], updatedAt: new Date().toISOString() });
+      const again = options.redeliver && pin.deliverTo && pin.delivered && ACTIVE.includes(pin.status);
+      const next = Pin.parse({ ...pin, references: [...pin.references, reference], ...(again ? { delivered: false } : {}), updatedAt: new Date().toISOString() });
       await this.writePin(next);
       await this.writeQueue(repo);
       return next;

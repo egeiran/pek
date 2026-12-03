@@ -12,6 +12,7 @@ import {
   PinStatus,
   PinUpdate,
   ReferenceSuggestion,
+  SendManyRequest,
   SendRequest,
   TasteUpdate,
   TextEditRequest,
@@ -37,7 +38,8 @@ import { EditError, type TextEdits } from "./text-edit.js";
 // 5: the reference bank (/refs) and references on pins (plan §7.11).
 // 6: selected text: `target.kind: "text"` on pins, and text references with typography (plan §7.12).
 // 7: the user's comment can be changed (`PATCH /pins/:id` with `comment`); an older daemon dropped it without a word.
-export const PROTOCOL = 7;
+// 8: several pins to one session (`POST /pins/send`, #31), and the agent's poster on a suggestion (#32).
+export const PROTOCOL = 8;
 
 /** Starts new Claude sessions for «Send til → ny økt». Absent when `claude` is not on PATH. */
 export interface Launcher {
@@ -358,6 +360,51 @@ export function createPekServer(options: ServerOptions): Server {
       return send(res, 200, { pins: pins.map(slimForHook), waiting: waiting.map((pin) => ({ id: pin.id, number: pin.number })) });
     }
 
+    // «Send N til økt» (#31): before /pins/:id, which would take «send» for an id.
+    if (method === "POST" && path === "/pins/send") {
+      const { ids, send: request } = parse(SendManyRequest, await readJson(req, maxBodyBytes));
+      // All checked before any is touched: the batch goes whole, or not at all.
+      const before: Pin[] = [];
+      for (const id of ids) {
+        const pin = await store.get(id);
+        if (!pin) throw new HttpError(404, "not_found", `pin ${id} finnes ikke`);
+        before.push(pin);
+      }
+      const repo = before[0]!.repo;
+      if (before.some((pin) => pin.repo !== repo)) throw new HttpError(400, "mixed_repos", "pinsene er i forskjellige repoer");
+      const inactive = before.filter((pin) => !["open", "in_progress", "needs_input"].includes(pin.status));
+      if (inactive.length) {
+        throw new HttpError(409, "not_active", `${inactive.map((pin) => `#${pin.number}`).join(", ")} er ikke aktive; bare åpne pins kan sendes`);
+      }
+      const numbers = before.map((pin) => `#${pin.number}`).join(" ");
+      if (request.to === "terminal" && !launcher) throw new HttpError(503, "no_claude", "fant ikke `claude` på PATH da daemonen startet");
+      // One new session for all of them: its own hook delivers them together on its first prompt.
+      const sessionId = request.to === "session" ? request.sessionId : randomUUID();
+      // Whole or not at all: a pin that cannot be marked puts back the ones marked before it.
+      const restore = async () => {
+        for (const pin of before) await store.restoreDelivery(pin.id, sessionId, pin).catch(() => {});
+      };
+      const sent: Pin[] = [];
+      try {
+        for (const pin of before) sent.push(await store.sendTo(pin.id, sessionId));
+      } catch (error) {
+        await restore();
+        throw error;
+      }
+      if (request.to === "session") {
+        log(`pins ${numbers} sendt til økt ${sessionId.slice(0, 8)}`);
+        return send(res, 200, { pins: sent, delivery: { kind: "session", sessionId } });
+      }
+      try {
+        await launcher!.terminal({ repo, sessionId, pins: sent, permissionMode: request.permissionMode });
+      } catch (error) {
+        await restore();
+        throw new HttpError(500, "launch_failed", `klarte ikke å åpne Terminal: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      log(`pins ${numbers}: ny økt i Terminal (${sessionId.slice(0, 8)}, ${request.permissionMode})`);
+      return send(res, 200, { pins: sent, delivery: { kind: "terminal", sessionId } });
+    }
+
     if (parts[0] === "pins" && parts[1] && parts.length <= 3) {
       // Valid ids are [A-Za-z0-9_-]: nothing to decode, and a stray % (e.g. %E0) is simply invalid.
       const id = requireId(parts[1]);
@@ -387,7 +434,8 @@ export function createPekServer(options: ServerOptions): Server {
         if (pin.references.some((ref) => ref.bankId === bankId)) return send(res, 200, pin); // already on it
         const [copy] = await copies([{ bankId }], pin.repo);
         if (!copy) throw new HttpError(404, "no_reference", `referanse ${bankId} finnes ikke i banken`);
-        return send(res, 200, await store.addReference(id, copy));
+        // From the browser: a session that already has the pin gets it again, with the reference (#31).
+        return send(res, 200, await store.addReference(id, copy, { redeliver: true }));
       }
       if (sub === "send" && method === "POST") {
         const request = parse(SendRequest, await readJson(req, maxBodyBytes));

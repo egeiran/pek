@@ -10,10 +10,12 @@ import { afterText, dotPosition } from "@/lib/dot";
 import type { Rect } from "@/lib/crop";
 import { hoverLabel, toComponentChain } from "@/lib/component-chain";
 import { ERROR_TEXT, type PekErrorCode, type PinDraft, type ReferenceChip } from "@/lib/messages";
-import { isReferenceGesture, onHide, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
+import { isReferenceGesture, onHide, onPanelClosed, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
+import { horizontal, type Edge } from "@/lib/rail";
+import { coverage, shownOnly, span, toggle, toggleAll } from "@/lib/selection";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { editableText, fallbackComment, fallbackReason, sameText } from "@/lib/text-edit";
-import { deliveryLabel, nextPermission, PERMISSION_LABEL, pickerOptions, sessionMeta, sessionPrompt, sessionTitle, type PickerOption } from "@/lib/picker";
+import { deliveryLabel, nextPermission, PERMISSION_LABEL, pickerOptions, pinsLabel, sessionMeta, sessionPrompt, sessionTitle, type PickerOption } from "@/lib/picker";
 import { requestChainEntries } from "@/lib/probe-client";
 import { onModeToggle } from "@/lib/mode";
 import { reanchor } from "@/lib/reanchor";
@@ -87,14 +89,22 @@ interface Toast {
 
 /** «Send til økt» for a saved pin (plan §7.6). */
 interface Picker {
-  pin: Pin;
+  /** One pin, or several (#31): «Send N til økt», or the ones picked in the list. All in this repo. */
+  pins: Pin[];
   rect: DOMRect;
+  /** Opened from the rail: beside it, on this edge's side. */
+  beside?: Edge;
   sessions: SessionInfo[] | null; // null while loading
   selected: number;
   permissionMode: PermissionMode;
   sending: boolean;
   error?: PekErrorCode;
   errorDetail?: string;
+}
+
+/** Which pins a picker is for, so a late answer is never applied to another picker. */
+function pickerKeyOf(picker: Pick<Picker, "pins">): string {
+  return picker.pins.map((pin) => pin.id).join(" ");
 }
 
 interface RepoState {
@@ -143,7 +153,23 @@ function pickerHeight(options: readonly PickerOption[] | null): number {
   return 70 + options.reduce((sum, option) => sum + (option.kind === "session" && sessionPrompt(option.session) ? 60 : 44), 0);
 }
 
-function pickerStyle(rect: DOMRect, height: number): CSSProperties {
+/**
+ * Where the picker goes: under (or over) what opened it. `beside`: opened from the rail (#31), so beside the rail,
+ * towards the middle, as the list is, never on top of the rail's own buttons. `rect` is then the rail across, at the
+ * height (or width) of the button.
+ */
+function pickerStyle(rect: DOMRect, height: number, beside?: Edge): CSSProperties {
+  if (beside) {
+    const gap = 10;
+    const top = (value: number) => Math.min(Math.max(8, value), Math.max(8, innerHeight - height - 8));
+    const left = (value: number) => Math.min(Math.max(8, value), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
+    const middleY = top(rect.top + rect.height / 2 - height / 2);
+    const middleX = left(rect.left + rect.width / 2 - POPOVER_WIDTH / 2);
+    if (beside === "right") return { top: middleY, left: left(rect.left - gap - POPOVER_WIDTH), width: POPOVER_WIDTH };
+    if (beside === "left") return { top: middleY, left: left(rect.right + gap), width: POPOVER_WIDTH };
+    if (beside === "top") return { top: top(rect.bottom + gap), left: middleX, width: POPOVER_WIDTH };
+    return { top: top(rect.top - gap - height), left: middleX, width: POPOVER_WIDTH };
+  }
   const below = rect.bottom + 8 + height < innerHeight;
   const top = below ? rect.bottom + 8 : Math.max(8, rect.top - 8 - height);
   const left = Math.min(Math.max(8, rect.left), Math.max(8, innerWidth - POPOVER_WIDTH - 8));
@@ -210,6 +236,20 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const pendingOpen = useRef<{ id: string; until: number } | null>(null);
   /** The elements of the pins placed now, for «scroll to it» from the list. */
   const placedEls = useRef(new Map<string, Element>());
+  /** Pins picked in the list (#31): sent, removed or given a reference together. Only those still shown count. */
+  const [picked, setPicked] = useState<string[]>([]);
+  const pickAnchor = useRef<string | null>(null);
+  /**
+   * «Legg ved referanse» on the picked pins (#31): the library, opened beside the rail, attaches to these until it is
+   * closed or a draft opens. A snapshot: the list closes when the library opens.
+   */
+  const [attachTo, setAttachTo] = useState<string[] | null>(null);
+  const attachToRef = useRef(attachTo);
+  attachToRef.current = attachTo;
+  useEffect(() => {
+    if (list !== "pins") setPicked([]);
+  }, [list]);
+  useEffect(() => onPanelClosed(() => setAttachTo(null)), []);
   /** A pin just found from the list: its sight blinks on it for a moment, after the smooth scroll (1.12). */
   const [locate, setLocate] = useState<string | null>(null);
   /** The user's comment being changed on a card or in the list (1.12): which pin, and the words so far. */
@@ -237,6 +277,16 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const [mode, setMode] = useState(false);
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  /**
+   * The pins made in Pek-modus in this tab (#31), kept by background: «N nye» on the rail are those of them still to
+   * be done and sent nowhere. Not reset when the mode starts again: an Esc too many must not lose the batch.
+   */
+  const [fresh, setFresh] = useState<string[]>([]);
+  useEffect(() => {
+    void send("freshPins", { op: "get" }).then((result) => {
+      if (result.ok) setFresh(result.data);
+    });
+  }, []);
   /** The highlighter while a text drag is under way. */
   const [selecting, setSelecting] = useState<Rect[] | null>(null);
   /**
@@ -414,6 +464,37 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           void send("setPinStatus", { id: pin.id, status: pin.status }).then((back) =>
             back.ok ? replace(back.data) : showToast(ERROR_TEXT[back.error]),
           ),
+      });
+    },
+    [showToast],
+  );
+
+  /** «Fjern» on the pins picked in the list (#31): one «Angre» puts each back as it was. */
+  const removePins = useCallback(
+    async (chosen: Pin[]) => {
+      const replace = (updated: Pin[]) => {
+        const byId = new Map(updated.map((pin) => [pin.id, pin]));
+        setPins((list) => list.map((pin) => byId.get(pin.id) ?? pin));
+      };
+      const results = await Promise.all(chosen.map((pin) => send("setPinStatus", { id: pin.id, status: removedStatus(pin.status) })));
+      const done = chosen.filter((_, index) => results[index]?.ok);
+      replace(results.flatMap((result) => (result.ok ? [result.data] : [])));
+      setPicked([]);
+      const failed = results.find((result) => !result.ok);
+      if (!done.length) return showToast(failed && !failed.ok ? ERROR_TEXT[failed.error] : "Ingenting ble fjernet");
+      const label =
+        done.length < chosen.length
+          ? `${done.length} av ${chosen.length} fjernet`
+          : done.length === 1
+            ? `Pin #${done[0]!.number} fjernet`
+            : `${pinsLabel(done.map((pin) => pin.number))} fjernet`;
+      showToast(label, {
+        label: "Angre",
+        run: () =>
+          void Promise.all(done.map((pin) => send("setPinStatus", { id: pin.id, status: pin.status }))).then((back) => {
+            replace(back.flatMap((result) => (result.ok ? [result.data] : [])));
+            if (back.some((result) => !result.ok)) showToast("Kunne ikke angre alle");
+          }),
       });
     },
     [showToast],
@@ -622,7 +703,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
 
   /** ⌥ + drag, or the rail's «hele siden»: a pin for an area, held by the smallest element around it. */
   const startAreaDraft = useCallback(
-    async (area: Rect, wholePage = false) => {
+    /** `references`: «Ny pin med disse» from the library (#31), a pin for the whole page with them already on it. */
+    async (area: Rect, wholePage = false, references: ReferenceChip[] = []) => {
       // Else Enter in the new draft would go to the picker and send the earlier pin.
       if (pickerRef.current) setPicker(null);
       setOpenPin(null);
@@ -649,7 +731,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         saving: false,
         error: state.repo ? undefined : state.error,
         editable: null,
-        references: [],
+        references: references.slice(0, LIMITS.references),
         mode: "comment",
         area: { offset: offsetIn(container.getBoundingClientRect(), area), wholePage },
       });
@@ -893,17 +975,20 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     void watchEdit(current, newText, where, undo, () => undone);
   }, [cancelDraft, showToast, watchEdit]);
 
-  const openPicker = useCallback(async (pin: Pin, rect: DOMRect) => {
+  const openPicker = useCallback(async (pins: Pin[], rect: DOMRect, beside?: Edge) => {
+    const first = pins[0];
+    if (!first) return;
     if (hasInput(draftRef.current)) {
       showToast("Lagre eller avbryt utkastet først");
       return;
     }
     setDraft(null);
     setOpenPin(null);
-    setPicker({ pin, rect, sessions: null, selected: 0, permissionMode: "auto", sending: false });
-    const result = await send("listSessions", { repo: pin.repo });
+    setList(null); // one of the two at a time: the list would lie on top of the picker (2.12)
+    setPicker({ pins, rect, ...(beside ? { beside } : {}), sessions: null, selected: 0, permissionMode: "auto", sending: false });
+    const result = await send("listSessions", { repo: first.repo });
     setPicker((current) =>
-      current && current.pin.id === pin.id
+      current && pickerKeyOf(current) === pickerKeyOf({ pins })
         ? result.ok
           ? { ...current, sessions: result.data }
           : { ...current, sessions: [], error: result.error, errorDetail: result.message }
@@ -915,9 +1000,19 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     const current = pickerRef.current;
     setPicker(null);
     if (current && !current.sending) {
-      showToast(current.pin.deliverTo ? `Pin #${current.pin.number}: uendret` : `Pin #${current.pin.number} ligger i køen`);
+      const one = current.pins.length === 1 ? current.pins[0] : undefined;
+      if (one) showToast(one.deliverTo ? `Pin #${one.number}: uendret` : `Pin #${one.number} ligger i køen`);
+      else {
+        const label = pinsLabel(current.pins.map((pin) => pin.number));
+        showToast(current.pins.some((pin) => pin.deliverTo) ? `${label}: uendret` : `${label} ligger i køen`);
+      }
     }
   }, [showToast]);
+
+  // The list (or the daemon panel) opened over the picker: the picker closes as with Esc (2.12).
+  useEffect(() => {
+    if (list) closePicker();
+  }, [list, closePicker]);
 
   const sendFromPicker = useCallback(
     async (index?: number) => {
@@ -931,25 +1026,33 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           ? { to: "session", sessionId: option.session.sessionId }
           : { to: "terminal", permissionMode: current.permissionMode };
       setPicker({ ...current, selected: index ?? current.selected, sending: true, error: undefined });
-      const result = await send("sendPin", { id: current.pin.id, send: request });
+      // One pin the way it always went; several in one request, so a new Terminal session is one for all (#31).
+      const only = current.pins.length === 1 ? current.pins[0] : undefined;
+      const result = only
+        ? await send("sendPin", { id: only.id, send: request }).then((r) => (r.ok ? { ...r, data: { pins: [r.data.pin], delivery: r.data.delivery } } : r))
+        : await send("sendPins", { ids: current.pins.map((pin) => pin.id), send: request });
       // The user may have closed this picker (or opened another) while the request ran.
-      const same = (latest: Picker | null) => latest?.pin.id === current.pin.id;
+      const same = (latest: Picker | null) => latest !== null && pickerKeyOf(latest) === pickerKeyOf(current);
       if (!result.ok) {
         setPicker((latest) => (latest && same(latest) ? { ...latest, sending: false, error: result.error, errorDetail: result.message } : latest));
         return;
       }
-      setPins((list) => list.map((pin) => (pin.id === result.data.pin.id ? result.data.pin : pin)));
+      const sent = result.data.pins;
+      const byId = new Map(sent.map((pin) => [pin.id, pin]));
+      setPins((list) => list.map((pin) => byId.get(pin.id) ?? pin));
       setPicker((latest) => (same(latest) ? null : latest));
-      const number = result.data.pin.number;
-      const title = option.kind === "session" ? sessionTitle(option.session) : `Pek #${number}`;
-      setSentTo((current) => ({ ...current, [result.data.pin.id]: title }));
+      const numbers = sent.map((pin) => pin.number);
+      const what = pinsLabel(numbers);
+      const title = option.kind === "session" ? sessionTitle(option.session) : `Pek ${numbers.map((n) => `#${n}`).join(" ")}`;
+      setSentTo((current) => ({ ...current, ...Object.fromEntries(sent.map((pin) => [pin.id, title])) }));
+      const subject = sent.length === 1 ? `Pin ${what}` : what;
       // A busy session takes it when its turn ends (the Stop hook, plan §7.6); an idle one at the next prompt.
       showToast(
         option.kind === "terminal"
-          ? `Pin #${number}: ny økt åpnes i Terminal (${PERMISSION_LABEL[current.permissionMode]})`
+          ? `${subject}: ny økt åpnes i Terminal (${PERMISSION_LABEL[current.permissionMode]})`
           : option.session.status === "busy"
-            ? `Pin #${number} står i kø hos «${title}». Når agenten er ferdig, spør den deg om den skal ta den.`
-            : `Pin #${number} sendt til «${title}». Skriv noe der, så får agenten den.`,
+            ? `${subject} står i kø hos «${title}». Når agenten er ferdig, spør den deg om den skal ta ${sent.length === 1 ? "den" : "dem"}.`
+            : `${subject} sendt til «${title}». Skriv noe der, så får agenten ${sent.length === 1 ? "den" : "dem"}.`,
       );
     },
     [showToast],
@@ -1006,7 +1109,12 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         setPins((list) => [...list.filter((pin) => pin.id !== result.data.id), result.data]);
         setDraft(null);
         draftRef.current = null; // openPicker checks for an unsaved draft before the next render
-        if (thenPick) void openPicker(result.data, rect);
+        if (modeRef.current) {
+          // «N nye» on the rail (#31): what this mode has made in this tab, to send in one go.
+          setFresh((list) => [...list.filter((id) => id !== result.data.id), result.data.id]);
+          void send("freshPins", { op: "add", id: result.data.id });
+        }
+        if (thenPick) void openPicker([result.data], rect);
         else showToast(`Pin #${result.data.number} lagret i køen`);
       } else {
         const latest = draftRef.current ?? current;
@@ -1080,8 +1188,47 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
 
   // From background: a capture elsewhere was attached to this draft («Legg ved utkastet»).
   useEffect(() => {
-    const onMessage = (message: unknown, _sender: unknown, sendResponse: (answer: boolean | string[] | null) => void) => {
-      const data = message as { type?: string; chip?: ReferenceChip } | null;
+    const onMessage = (message: unknown, _sender: unknown, sendResponse: (answer: unknown) => void) => {
+      const data = message as { type?: string; chip?: ReferenceChip; chips?: ReferenceChip[] } | null;
+      // The library in this tab (#31): what a click on a picture attaches to. A draft first; else the pins picked in
+      // the list when its «Legg ved» opened the library, with the references all of them have already.
+      if (data?.type === "pek:library-target") {
+        const current = draftRef.current;
+        if (current?.mode === "comment") {
+          sendResponse({ kind: "draft", refs: current.references.map((ref) => ref.id) });
+          return;
+        }
+        const ids = attachToRef.current ?? [];
+        const chosen = pinsRef.current
+          .filter((pin) => ids.includes(pin.id) && ACTIVE_STATUSES.includes(pin.status))
+          .sort((a, b) => a.number - b.number)
+          .slice(0, LIMITS.sendMany);
+        if (!chosen.length) {
+          sendResponse(null);
+          return;
+        }
+        const onAll = (bankId: string) => chosen.every((pin) => pin.references.some((ref) => ref.bankId === bankId));
+        const bankIds = [...new Set(chosen.flatMap((pin) => pin.references.flatMap((ref) => (ref.bankId ? [ref.bankId] : []))))];
+        sendResponse({ kind: "pins", ids: chosen.map((pin) => pin.id), numbers: chosen.map((pin) => pin.number), attached: bankIds.filter(onAll) });
+        return;
+      }
+      // Background put references on pins of this repo (#31): show them.
+      if (data?.type === "pek:pins-changed") {
+        void refreshPins();
+        sendResponse(true);
+        return;
+      }
+      // «Ny pin med disse» in the library (#31): a pin for the whole page, with the picked references on it.
+      if (data?.type === "pek:new-pin-with" && Array.isArray(data.chips)) {
+        // Not over a draft: an open pin draft takes the references itself, and an edit with changes is not thrown away.
+        if (draftRef.current?.mode === "comment" || hasInput(draftRef.current)) {
+          sendResponse(false);
+          return;
+        }
+        void startAreaDraft({ x: 0, y: 0, width: innerWidth, height: innerHeight }, true, data.chips);
+        sendResponse(true);
+        return;
+      }
       if (data?.type === "pek:has-draft") {
         sendResponse(draftRef.current?.mode === "comment");
         return;
@@ -1126,7 +1273,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     };
     browser.runtime.onMessage.addListener(onMessage);
     return () => browser.runtime.onMessage.removeListener(onMessage);
-  }, []);
+  }, [refreshPins, startAreaDraft]);
 
   // ---- Pek-modus (plan §7.12) ----
 
@@ -1464,7 +1611,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   // The picker takes focus so its keys stay inside the overlay (and out of the page).
   useEffect(() => {
     if (picker) pickerElRef.current?.focus();
-  }, [picker?.pin.id]);
+  }, [picker ? pickerKeyOf(picker) : null]);
 
   // ---- render ----
 
@@ -1576,6 +1723,11 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   placedIds.current = new Set(placed.map((entry) => entry.pin.id));
   placedEls.current = new Map(placed.map((entry) => [entry.pin.id, entry.el]));
   const pinCounts = counts(pins);
+  // «N nye» (#31): made in Pek-modus in this tab, still to be done and sent nowhere, oldest first.
+  const freshPins = pins
+    .filter((pin) => fresh.includes(pin.id) && ACTIVE_STATUSES.includes(pin.status) && !pin.deliverTo)
+    .sort((a, b) => a.number - b.number)
+    .slice(0, LIMITS.sendMany);
 
   /** The conversation on a pin, and a field for the answer while the agent waits for one (plan §7.10). */
   /**
@@ -1763,6 +1915,15 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
    * One pin in the list (#30). On this page with a dot: a click shows it there. On this page without one (no element,
    * whole page): a click opens its thread and actions here. On another page: a click goes there.
    */
+  const groups = list === "pins" ? groupPins(pins, path, pinFilter) : null;
+  // The list's own order, for ⇧-click; a pick counts only while its pin is shown (another filter, a refresh).
+  const shownOrder = groups ? [...groups.here, ...groups.elsewhere.flatMap((group) => group.pins)].map((pin) => pin.id) : [];
+  const pickedShown = shownOnly(picked, shownOrder);
+  const pickedPins = pickedShown
+    .map((id) => pins.find((pin) => pin.id === id))
+    .filter((pin): pin is Pin => pin !== undefined)
+    .sort((a, b) => a.number - b.number);
+
   const pinRow = (pin: Pin, here: boolean) => {
     const dot = here && placedIds.current.has(pin.id);
     const wholePage = pin.target.kind === "area" && pin.target.wholePage;
@@ -1771,8 +1932,30 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     const hidden = !wholePage && !shownOnPage(pin.status, showFixed);
     const tag = !here ? null : wholePage ? "hele siden" : dot || hidden ? null : "uten element";
     const open = here && !dot && !hidden && expanded === pin.id;
+    const isPicked = pickedShown.includes(pin.id);
     return (
-      <li key={pin.id} data-pin-id={pin.id} className="pek-pins__row" data-open={open || undefined}>
+      <li key={pin.id} data-pin-id={pin.id} className="pek-pins__row" data-open={open || undefined} data-picked={isPicked || undefined}>
+        <div className="pek-pins__line">
+        <button
+          type="button"
+          role="checkbox"
+          className="pek-pins__check"
+          data-testid="pin-check"
+          aria-checked={isPicked}
+          aria-label={`Velg #${pin.number}`}
+          title={`Velg #${pin.number} (⇧-klikk for flere på rad)`}
+          tabIndex={-1}
+          onClick={(event) => {
+            // Only a real click picks: a script on the page must not choose what is sent or removed (#31).
+            if (!realPointerClick(event)) return;
+            // The anchor is read now: the updater runs at render, after it has moved to this pin.
+            const anchor = event.shiftKey ? pickAnchor.current : null;
+            setPicked((list) => (anchor !== null ? span(shownOrder, list, anchor, pin.id) : toggle(list, pin.id)));
+            pickAnchor.current = pin.id;
+          }}
+        >
+          <CheckIcon />
+        </button>
         <button
           type="button"
           className="pek-pins__main"
@@ -1796,6 +1979,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             </span>
           </span>
         </button>
+        </div>
         {open && (
           <div className="pek-pins__detail">
             {editing?.id === pin.id && commentEditor(pin)}
@@ -1820,7 +2004,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
                   onClick={(event) => {
                     if (!realPointerClick(event)) return;
                     setList(null);
-                    void openPicker(pin, event.currentTarget.getBoundingClientRect());
+                    void openPicker([pin], event.currentTarget.getBoundingClientRect());
                   }}
                 >
                   <SendIcon />
@@ -1846,9 +2030,140 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     );
   };
 
-  const groups = list === "pins" ? groupPins(pins, path, pinFilter) : null;
+  /** «Velg alle» over the list (2.12): every pin shown, on all pages. A label you can see, not only a box. */
+  const pickEverything = () => {
+    const state = coverage(pickedShown, shownOrder);
+    return (
+      <button
+        type="button"
+        role="checkbox"
+        className="pek-pins__all"
+        data-testid="pick-everything"
+        aria-checked={state === "all" ? true : state === "some" ? "mixed" : false}
+        title={state === "all" ? "Ta bort valget på alle" : "Velg alle i listen, på alle sider"}
+        tabIndex={-1}
+        onClick={(event) => {
+          if (!realPointerClick(event)) return;
+          pickAnchor.current = null;
+          setPicked((list) => toggleAll(shownOnly(list, shownOrder), shownOrder));
+        }}
+      >
+        <span className="pek-pins__check" aria-hidden="true">{state === "some" ? <span className="pek-pins__mixed" /> : <CheckIcon />}</span>
+        Velg alle
+        <span className="pek-pins__count">{shownOrder.length}</span>
+      </button>
+    );
+  };
+
+  /** «Velg alle» for one page's pins in the list: a box that is ticked, mixed or empty. */
+  const pickAll = (ids: string[], label: string) => {
+    const state = coverage(pickedShown, ids);
+    return (
+      <button
+        type="button"
+        role="checkbox"
+        className="pek-pins__check"
+        data-testid="pick-all"
+        aria-checked={state === "all" ? true : state === "some" ? "mixed" : false}
+        aria-label={label}
+        title={label}
+        tabIndex={-1}
+        onClick={(event) => {
+          if (realPointerClick(event)) setPicked((list) => toggleAll(list, ids));
+        }}
+      >
+        {state === "some" ? <span className="pek-pins__mixed" /> : <CheckIcon />}
+      </button>
+    );
+  };
+
+  /** A page's own box only when it says something the others do not: several pins there, and other pages too. */
+  const pageBox = (here: Pin[]) => here.length > 1 && here.length < shownOrder.length;
+
+  /** What can be done with the pins picked in the list (#31). Sending takes active pins, at most 20 at a time. */
+  const bulkBar = (chosen: Pin[]) => {
+    const active = chosen.every((pin) => ACTIVE_STATUSES.includes(pin.status));
+    const tooMany = chosen.length > LIMITS.sendMany;
+    return (
+      <div className="pek-pins__bulk" role="toolbar" aria-label="De valgte pinsene" data-testid="pins-bulk">
+        <span className="pek-pins__bulk-n">
+          {chosen.length} valgt
+          {active && tooMany && <span className="pek-pins__bulk-max"> · maks {LIMITS.sendMany} om gangen</span>}
+        </span>
+        <button
+          type="button"
+          className="pek-button pek-button--ghost pek-button--sm"
+          data-testid="bulk-none"
+          tabIndex={-1}
+          onClick={(event) => {
+            if (realPointerClick(event)) setPicked([]);
+          }}
+        >
+          Ingen
+        </button>
+        <span style={{ marginLeft: "auto" }} />
+        {active && (
+          <button
+            type="button"
+            className="pek-button pek-button--sm pek-button--icon"
+            data-testid="bulk-attach"
+            aria-label="Legg ved en referanse fra biblioteket"
+            disabled={tooMany}
+            title={tooMany ? `Maks ${LIMITS.sendMany} om gangen` : "Legg ved en referanse fra biblioteket på alle de valgte"}
+            tabIndex={-1}
+            onClick={(event) => {
+              if (!realPointerClick(event)) return;
+              setAttachTo(chosen.map((pin) => pin.id));
+              setList(null); // the library opens where the list is
+              requestPanel({ beside: true, open: true });
+            }}
+          >
+            <LibraryIcon />
+          </button>
+        )}
+        <button
+          type="button"
+          className="pek-button pek-button--danger pek-button--sm pek-button--icon"
+          data-testid="bulk-remove"
+          aria-label="Fjern de valgte"
+          title="Fjern de valgte: skjul dem fra siden, hooken og list_pins"
+          tabIndex={-1}
+          onClick={(event) => {
+            if (realPointerClick(event)) void removePins(chosen);
+          }}
+        >
+          <TrashIcon />
+        </button>
+        {active && (
+          <button
+            type="button"
+            className="pek-button pek-button--primary pek-button--sm"
+            data-testid="bulk-send"
+            disabled={tooMany}
+            title={tooMany ? `Maks ${LIMITS.sendMany} om gangen` : `Send ${pinsLabel(chosen.map((pin) => pin.number))} til én økt`}
+            tabIndex={-1}
+            onClick={(event) => {
+              if (!realPointerClick(event)) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              setList(null);
+              void openPicker(chosen, rect);
+            }}
+          >
+            <SendIcon /> Send
+          </button>
+        )}
+      </div>
+    );
+  };
+
   const pinsPanel = groups && (
-    <div className="pek-pins pek-loose__list" data-surface={railSurface} role="dialog" aria-label="Pins i repoet" data-testid="pins-panel">
+    <div
+      className="pek-pins pek-loose__list"
+      data-surface={railSurface}
+      role="dialog"
+      aria-label="Pins i repoet"
+      data-testid="pins-panel"
+    >
       <div className="pek-pins__head">
         <span className="pek-pins__title">Pins</span>
         <button
@@ -1874,7 +2189,9 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             aria-selected={pinFilter === filter}
             tabIndex={-1}
             onClick={(event) => {
-              if (realPointerClick(event)) setPinFilter(filter);
+              if (!realPointerClick(event)) return;
+              setPinFilter(filter);
+              setPicked([]); // a pick is for what you see
             }}
           >
             {FILTER_LABEL[filter]}
@@ -1885,18 +2202,26 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       {groups.here.length === 0 && groups.elsewhere.length === 0 && (
         <p className="pek-pins__empty">{pinFilter === "active" ? "Ingen aktive pins i repoet." : pinFilter === "waiting" ? "Ingen pins venter på deg." : "Ingen fiksede pins."}</p>
       )}
+      {shownOrder.length > 1 && pickEverything()}
       {groups.here.length > 0 && (
         <section className="pek-pins__page">
-          <h3 className="pek-pins__route" data-route="here">Denne siden</h3>
+          <div className="pek-pins__section">
+            {pageBox(groups.here) && pickAll(groups.here.map((pin) => pin.id), "Velg alle på denne siden")}
+            <h3 className="pek-pins__route" data-route="here">Denne siden</h3>
+          </div>
           <ul>{groups.here.map((pin) => pinRow(pin, true))}</ul>
         </section>
       )}
       {groups.elsewhere.map((group) => (
         <section key={group.route} className="pek-pins__page">
-          <h3 className="pek-pins__route pek-gen" data-route={group.route} data-t={group.route} />
+          <div className="pek-pins__section">
+            {pageBox(group.pins) && pickAll(group.pins.map((pin) => pin.id), `Velg alle på ${group.route}`)}
+            <h3 className="pek-pins__route pek-gen" data-route={group.route} data-t={group.route} />
+          </div>
           <ul>{group.pins.map((pin) => pinRow(pin, false))}</ul>
         </section>
       ))}
+      {pickedPins.length > 0 && bulkBar(pickedPins)}
     </div>
   );
 
@@ -2036,7 +2361,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
                 title="Send til økt"
                 tabIndex={-1}
                 onClick={(event) => {
-                  if (realPointerClick(event)) void openPicker(openPinData, openPinRect);
+                  if (realPointerClick(event)) void openPicker([openPinData], openPinRect);
                 }}
               >
                 <SendIcon />
@@ -2101,6 +2426,29 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             <PinsIcon />
             {pinCounts.active > 0 && <span className="pek-rail__n">{pinCounts.active}</span>}
           </button>
+          {freshPins.length > 0 && (
+            <button
+              type="button"
+              className="pek-rail__btn"
+              data-kind="send-fresh"
+              data-testid="send-fresh"
+              aria-label={`Send ${freshPins.length} nye til økt (${pinsLabel(freshPins.map((pin) => pin.number))})`}
+              title={`Send ${freshPins.length} nye til økt: ${pinsLabel(freshPins.map((pin) => pin.number))}, laget i Pek-modus her og ikke sendt ennå`}
+              tabIndex={-1}
+              onClick={(event) => {
+                if (!realPointerClick(event)) return;
+                setList(null);
+                // Beside the rail, not on it: the rail across, at the button.
+                const button = event.currentTarget.getBoundingClientRect();
+                const rail = event.currentTarget.closest(".pek-rail")?.getBoundingClientRect() ?? button;
+                const across = horizontal(edge) ? new DOMRect(button.left, rail.top, button.width, rail.height) : new DOMRect(rail.left, button.top, rail.width, button.height);
+                void openPicker(freshPins, across, edge);
+              }}
+            >
+              <SendIcon />
+              <span className="pek-rail__n">{freshPins.length}</span>
+            </button>
+          )}
           <button
             type="button"
             className="pek-rail__btn"
@@ -2335,12 +2683,14 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           ref={pickerElRef}
           className="pek-popover pek-picker pek-enter"
           data-surface={surfaceAt(picker.rect.left + picker.rect.width / 2, picker.rect.top + picker.rect.height / 2)}
-          style={pickerStyle(picker.rect, pickerHeight(picker.sessions ? pickerOptions(picker.sessions) : null))}
+          style={pickerStyle(picker.rect, pickerHeight(picker.sessions ? pickerOptions(picker.sessions) : null), picker.beside)}
           role="dialog"
-          aria-label={`Send pin #${picker.pin.number} til en Claude-økt`}
+          aria-label={`Send ${pinsLabel(picker.pins.map((pin) => pin.number))} til en Claude-økt`}
           tabIndex={-1}
         >
-          <div className="pek-popover__label">Send #{picker.pin.number} til</div>
+          <div className="pek-popover__label" data-testid="picker-label">
+            Send {pinsLabel(picker.pins.map((pin) => pin.number))} til
+          </div>
           {!picker.sessions ? (
             <div className="pek-keys">Finner økter …</div>
           ) : (

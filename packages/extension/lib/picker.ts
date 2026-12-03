@@ -22,6 +22,13 @@ export function pickerOptions(sessions: readonly SessionInfo[]): PickerOption[] 
   return [...usable.map((session): PickerOption => ({ kind: "session", session })), { kind: "terminal" }];
 }
 
+/** The pins the picker sends (#31): «#3», «#3 og #4», «#3, #4 og #5»; more than four: «7 pins». */
+export function pinsLabel(numbers: readonly number[]): string {
+  if (numbers.length > 4) return `${numbers.length} pins`;
+  const tags = numbers.map((n) => `#${n}`);
+  return tags.length <= 1 ? (tags[0] ?? "") : `${tags.slice(0, -1).join(", ")} og ${tags.at(-1)}`;
+}
+
 export function nextPermission(mode: PermissionMode): PermissionMode {
   const index = PERMISSION_MODES.indexOf(mode);
   return PERMISSION_MODES[(index + 1) % PERMISSION_MODES.length] ?? "auto";

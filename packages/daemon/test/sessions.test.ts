@@ -300,6 +300,89 @@ describe("HTTP: /sessions, /pins/:id/send and session-aware /deliver", () => {
   });
 });
 
+describe("HTTP: POST /pins/send, several pins to one session (#31)", () => {
+  const post = (daemon: TestDaemon, path: string, body: unknown) =>
+    fetch(`${daemon.url}${path}`, { method: "POST", headers: daemon.headers(), body: JSON.stringify(body) });
+  const createPin = async (daemon: TestDaemon, comment: string, origin = ORIGIN) =>
+    (await (await post(daemon, "/pins", pinCreate({ comment, page: { url: `${origin}/`, origin, route: "/", viewport: { width: 1280, height: 800, dpr: 2 } } }))).json()) as Pin;
+  const get = async (daemon: TestDaemon, id: string) => (await (await fetch(`${daemon.url}/pins/${id}`, { headers: daemon.headers() })).json()) as Pin;
+  const deliver = async (daemon: TestDaemon, repo: string, sessionId: string) =>
+    ((await (await post(daemon, "/deliver", { repo, sessionId })).json()) as { pins: Pin[] }).pins.map((pin) => pin.id).sort();
+
+  it("opens one Terminal session for all of them, with every number in the prompt", async () => {
+    const calls: Parameters<Launcher["terminal"]>[0][] = [];
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }), launcher: { terminal: async (o) => void calls.push(o) } });
+    const pins = [await createPin(daemon, "en"), await createPin(daemon, "to"), await createPin(daemon, "tre")];
+    const res = await post(daemon, "/pins/send", { ids: pins.map((pin) => pin.id), send: { to: "terminal", permissionMode: "acceptEdits" } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { pins: Pin[]; delivery: { kind: string; sessionId: string } };
+    expect(calls).toHaveLength(1); // one session, not three
+    expect(calls[0]).toMatchObject({ repo, sessionId: body.delivery.sessionId, permissionMode: "acceptEdits" });
+    expect(calls[0]!.pins.map((pin) => pin.number)).toEqual([1, 2, 3]);
+    expect(body.pins.every((pin) => pin.deliverTo === body.delivery.sessionId && pin.sendNow)).toBe(true);
+    expect(await deliver(daemon, repo, body.delivery.sessionId)).toEqual(pins.map((pin) => pin.id).sort());
+  });
+
+  it("sends them all to an existing session", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const a = await createPin(daemon, "en");
+    const b = await createPin(daemon, "to");
+    const res = await post(daemon, "/pins/send", { ids: [a.id, b.id, a.id], send: { to: "session", sessionId: A } });
+    expect(((await res.json()) as { pins: Pin[] }).pins).toHaveLength(2); // the same id twice is one pin
+    expect(await deliver(daemon, repo, A)).toEqual([a.id, b.id].sort());
+  });
+
+  it("sends none when one is done, unknown, or in another repo, and nothing is left half sent", async () => {
+    const calls: unknown[] = [];
+    const repo = tempRepo();
+    const other = tempRepo();
+    const OTHER = "http://localhost:4000";
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo, [OTHER]: other }), launcher: { terminal: async (o) => void calls.push(o) } });
+    const a = await createPin(daemon, "aktiv");
+    const done = await createPin(daemon, "ferdig");
+    await fetch(`${daemon.url}/pins/${done.id}`, { method: "PATCH", headers: daemon.headers(), body: JSON.stringify({ status: "fixed" }) });
+    const elsewhere = await createPin(daemon, "i et annet repo", OTHER);
+
+    const notActive = await post(daemon, "/pins/send", { ids: [a.id, done.id], send: { to: "terminal" } });
+    expect(notActive.status).toBe(409);
+    expect(await notActive.json()).toMatchObject({ error: "not_active" });
+    expect((await post(daemon, "/pins/send", { ids: [a.id, "nope"], send: { to: "terminal" } })).status).toBe(404);
+    const mixed = await post(daemon, "/pins/send", { ids: [a.id, elsewhere.id], send: { to: "session", sessionId: A } });
+    expect(mixed.status).toBe(400);
+    expect(await mixed.json()).toMatchObject({ error: "mixed_repos" });
+    expect((await post(daemon, "/pins/send", { ids: [], send: { to: "terminal" } })).status).toBe(400);
+    expect(calls).toHaveLength(0);
+    expect((await get(daemon, a.id)).deliverTo).toBeUndefined();
+  });
+
+  it("puts every pin back as it was when Terminal cannot be opened", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({
+      resolver: fakeResolver({ [ORIGIN]: repo }),
+      launcher: {
+        terminal: async () => {
+          throw new Error("no Terminal");
+        },
+      },
+    });
+    const queued = await createPin(daemon, "i køen");
+    const sentBefore = await createPin(daemon, "sendt til A før");
+    await post(daemon, `/pins/${sentBefore.id}/send`, { to: "session", sessionId: A });
+    expect((await post(daemon, "/pins/send", { ids: [queued.id, sentBefore.id], send: { to: "terminal" } })).status).toBe(500);
+    expect((await get(daemon, queued.id)).deliverTo).toBeUndefined();
+    expect((await get(daemon, sentBefore.id)).deliverTo).toBe(A);
+  });
+
+  it("needs claude for a new session", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const pin = await createPin(daemon, "en");
+    expect((await post(daemon, "/pins/send", { ids: [pin.id], send: { to: "terminal" } })).status).toBe(503);
+  });
+});
+
 describe("hookOutput", () => {
   it("keeps what one repo delivered when the other call fails (worktree family)", async () => {
     const repo = tempRepo();

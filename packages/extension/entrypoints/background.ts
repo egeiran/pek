@@ -1,6 +1,7 @@
 // Background service worker: the only place that talks to the daemon (S5: host_permissions
 // let it skip CORS), and the only place that can take screenshots.
 import { referenceExpiresAt, type BankReference, type Pick, type Pin } from "@pek/shared";
+import { LIMITS } from "@pek/shared/limits";
 import { cleanMarks, cropRect, marksInCrop, type Rect } from "@/lib/crop";
 import type { DraftTarget, LibraryItem, Message, PekErrorCode, ReferenceChip, RequestMap, RequestType, Result, SuggestionItem } from "@/lib/messages";
 import { addressOnly } from "@/lib/design-capture";
@@ -49,6 +50,8 @@ async function daemon<T>(path: string, init: RequestInit = {}): Promise<T> {
               ? "not_active"
             : body.error === "bank_full"
               ? "bank_full"
+            : body.error === "too_many_references"
+              ? "too_many_references"
             : body.error === "no_route"
               ? "old_daemon" // a daemon from before /sessions and /send
               : response.status === 400
@@ -158,17 +161,63 @@ async function draftRefs(tabId: number): Promise<string[] | null> {
   return Array.isArray(ids) ? (ids as string[]) : null;
 }
 
-/** For the library: the draft in the panel's own tab if it has one, else the newest anywhere. */
-async function libraryTarget(tabId: number | undefined): Promise<{ tabId: number; origin: string; attached: string[] } | null> {
+type TabTarget =
+  | { kind: "draft"; tabId: number; origin: string; attached: string[] }
+  | { kind: "pins"; tabId: number; origin: string; ids: string[]; numbers: number[]; attached: string[] };
+
+const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+
+/** What the overlay in `tabId` (a dev page) has for the library (#31): its draft, or the pins picked in its list. */
+async function ownTarget(tabId: number, origin: string): Promise<TabTarget | null> {
+  const answer = browser.tabs.sendMessage(tabId, { type: "pek:library-target" }).catch(() => null);
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 400));
+  const data = (await Promise.race([answer, timeout])) as { kind?: unknown; refs?: unknown; ids?: unknown; numbers?: unknown; attached?: unknown } | null;
+  if (data?.kind === "draft" && strings(data.refs)) return { kind: "draft", tabId, origin, attached: data.refs };
+  if (data?.kind === "pins" && strings(data.ids) && strings(data.attached) && Array.isArray(data.numbers) && data.numbers.every((n) => Number.isInteger(n))) {
+    // Ids and numbers belong together, in the same order: cut alike.
+    return { kind: "pins", tabId, origin, ids: data.ids.slice(0, LIMITS.sendMany), numbers: (data.numbers as number[]).slice(0, LIMITS.sendMany), attached: data.attached };
+  }
+  return null;
+}
+
+/** For the library: what the panel's own tab has (a draft, or picked pins), else the newest draft anywhere. */
+async function libraryTarget(tabId: number | undefined): Promise<TabTarget | null> {
   if (tabId !== undefined) {
     const tab = await browser.tabs.get(tabId).catch(() => null);
-    const own = tab?.url && isDevUrl(tab.url) ? await draftRefs(tabId) : null;
-    if (own && tab?.url) return { tabId, origin: new URL(tab.url).origin, attached: own };
+    const own = tab?.url && isDevUrl(tab.url) ? await ownTarget(tabId, new URL(tab.url).origin) : null;
+    if (own) return own;
   }
   const newest = await newestDraft();
   if (!newest) return null;
   const attached = await draftRefs(newest.tabId);
-  return attached ? { ...newest, attached } : null;
+  return attached ? { kind: "draft", ...newest, attached } : null;
+}
+
+/** A bank reference onto each of these pins (#31); a pin that has it already counts. `skipped`: those that were full. */
+async function attachToPins(target: Extract<TabTarget, { kind: "pins" }>, bankIds: string[]): Promise<{ attached: string[]; skipped: number }> {
+  const attached = new Set(target.attached);
+  let skipped = 0;
+  for (const bankId of bankIds) {
+    if (attached.has(bankId)) continue;
+    let all = true;
+    for (const pinId of target.ids) {
+      try {
+        await daemon(`/pins/${encodeURIComponent(pinId)}/references`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ bankId }),
+        });
+      } catch (error) {
+        if (!(error instanceof PekError) || error.code !== "too_many_references") throw error;
+        all = false;
+        skipped++;
+      }
+    }
+    if (all) attached.add(bankId);
+  }
+  // The overlay shows the pins again, with their references.
+  await browser.tabs.sendMessage(target.tabId, { type: "pek:pins-changed" }).catch(() => null);
+  return { attached: [...attached], skipped };
 }
 
 async function newestDraft(): Promise<{ tabId: number; origin: string } | null> {
@@ -287,6 +336,18 @@ async function forgetRecent(tabId: number, id: string): Promise<void> {
   const ids = ((await browser.storage.session.get(key))[key] ?? {}) as Record<string, number>;
   delete ids[id];
   await browser.storage.session.set({ [key]: ids });
+}
+
+/** «N nye» (#31): the pins made in Pek-modus in a tab, newest last. More than a session can take is plenty. */
+const FRESH_MAX = 50;
+function freshKey(tabId: number): string {
+  return `pek:fresh:${tabId}`;
+}
+
+/** An older daemon (started before an update) that lacks what this needs: «Daemonen er eldre enn extensionen». */
+async function needProtocol(protocol: number, what: string): Promise<void> {
+  const health = await daemon<{ protocol?: number }>("/health");
+  if ((health.protocol ?? 1) < protocol) throw new PekError("old_daemon", `the daemon predates ${what}`);
 }
 
 /** "example.com": for captions, without port or www. */
@@ -444,10 +505,28 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ from: "user", text }),
     }),
+  sendPins: async ({ ids, send }) => {
+    // Protocol 8: an older daemon has no /pins/send (it would take «send» for a pin id and answer 404).
+    await needProtocol(8, "sending several pins at once");
+    return daemon(`/pins/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ids, send }),
+    });
+  },
+  freshPins: async (request, sender) => {
+    const tabId = sender.tab?.id;
+    if (tabId === undefined) return [];
+    const key = freshKey(tabId);
+    const ids = ((await browser.storage.session.get(key))[key] ?? []) as string[];
+    if (request.op === "get") return ids;
+    const next = [...ids.filter((id) => id !== request.id), request.id].slice(-FRESH_MAX);
+    await browser.storage.session.set({ [key]: next });
+    return next;
+  },
   editPinComment: async ({ id, comment }) => {
     // Protocol 7: an older daemon would drop `comment` without a word, and the edit would seem to have worked.
-    const health = await daemon<{ protocol?: number }>("/health");
-    if ((health.protocol ?? 1) < 7) throw new PekError("old_daemon", "the daemon predates changing a comment");
+    await needProtocol(7, "changing a comment");
     return daemon<Pin>(`/pins/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
@@ -608,11 +687,32 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   },
   libraryDraft: async (_request, sender) => {
     const target = await libraryTarget(sender.tab?.id);
-    return target ? { origin: target.origin, attached: target.attached } : null;
+    const tab = sender.tab?.id !== undefined ? await browser.tabs.get(sender.tab.id).catch(() => null) : null;
+    return {
+      target: !target
+        ? null
+        : target.kind === "draft"
+          ? { kind: "draft", origin: target.origin, attached: target.attached }
+          : { kind: "pins", numbers: target.numbers, attached: target.attached },
+      devTab: Boolean(tab?.url && isDevUrl(tab.url)),
+    };
   },
   librarySuggestions: async () => {
     const refs = await daemon<BankReference[]>("/refs?state=suggested");
-    return refs.map((ref): SuggestionItem => ({ id: ref.id, url: ref.url, host: hostOf(ref.url), why: ref.suggestedWhy ?? "", expiresAt: referenceExpiresAt(ref) }));
+    return refs.map((ref): SuggestionItem => {
+      // The poster's colours go into a style on the card: #rrggbb or nothing, whatever the file says (#32).
+      const palette = (ref.poster?.palette ?? []).filter((color) => /^#[0-9a-f]{6}$/i.test(color)).slice(0, LIMITS.posterColors);
+      return {
+        id: ref.id,
+        url: ref.url,
+        host: hostOf(ref.url),
+        why: ref.suggestedWhy ?? "",
+        expiresAt: referenceExpiresAt(ref),
+        ...(ref.poster?.title ? { title: ref.poster.title.slice(0, LIMITS.posterTitle) } : {}),
+        ...(palette.length ? { palette } : {}),
+        ...(ref.poster?.font ? { font: ref.poster.font.slice(0, LIMITS.posterFont) } : {}),
+      };
+    });
   },
   openPicks: ({ repo }) => daemon<Pick[]>(repo ? `/picks?repo=${encodeURIComponent(repo)}` : "/picks"),
   pickCandidates: async ({ id }) => {
@@ -627,10 +727,74 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   toggleOnDraft: async ({ id }, sender) => {
     const target = await libraryTarget(sender.tab?.id);
     if (!target) throw new PekError("not_allowed", "no pin draft is open");
+    if (target.kind === "pins") return attachToPins(target, [id]);
     const chip = await chipOf(await daemon<BankReference>(`/refs/${encodeURIComponent(id)}`));
     const attached = await browser.tabs.sendMessage(target.tabId, { type: "pek:toggle-reference", chip }).catch(() => null);
-    if (!Array.isArray(attached)) throw new PekError("not_allowed", "the draft is gone");
-    return { attached: attached as string[] };
+    if (!strings(attached)) throw new PekError("not_allowed", "the draft is gone");
+    return { attached, skipped: 0 };
+  },
+  attachMany: async ({ ids }, sender) => {
+    const target = await libraryTarget(sender.tab?.id);
+    if (!target) throw new PekError("not_allowed", "no pin draft is open");
+    const wanted = [...new Set(ids)].slice(0, LIMITS.references);
+    if (target.kind === "pins") return attachToPins(target, wanted);
+    // The draft: only on, never off (a toggle would take off one that was there already).
+    let attached = target.attached;
+    for (const id of wanted) {
+      if (attached.includes(id)) continue;
+      if (attached.length >= LIMITS.references) break;
+      const chip = await chipOf(await daemon<BankReference>(`/refs/${encodeURIComponent(id)}`));
+      const next = await browser.tabs.sendMessage(target.tabId, { type: "pek:toggle-reference", chip }).catch(() => null);
+      if (!strings(next)) throw new PekError("not_allowed", "the draft is gone");
+      attached = next;
+    }
+    return { attached, skipped: wanted.filter((id) => !attached.includes(id)).length };
+  },
+  newPinWith: async ({ ids }, sender) => {
+    const tabId = sender.tab?.id;
+    const tab = tabId !== undefined ? await browser.tabs.get(tabId).catch(() => null) : null;
+    if (tabId === undefined || !tab?.url || !isDevUrl(tab.url)) throw new PekError("not_allowed", "the library is not on a dev page");
+    const chips = await Promise.all([...new Set(ids)].slice(0, LIMITS.references).map(async (id) => chipOf(await daemon<BankReference>(`/refs/${encodeURIComponent(id)}`))));
+    const started = await browser.tabs.sendMessage(tabId, { type: "pek:new-pin-with", chips }).catch(() => false);
+    if (started !== true) throw new PekError("not_allowed", "a draft is open there already");
+    return null;
+  },
+  bulkReferences: async ({ ids, keep, addTag, removeTag, remove }) => {
+    let done = 0;
+    let skipped = 0;
+    let failed = 0;
+    // Each card on its own: one that is gone already (swept, deleted elsewhere) does not stop the rest.
+    for (const id of [...new Set(ids)].slice(0, 200)) {
+      const path = `/refs/${encodeURIComponent(id)}`;
+      try {
+        if (remove) {
+          await daemon(path, { method: "DELETE" });
+          done++;
+          continue;
+        }
+        const patch: { keep?: boolean; tags?: string[]; agentTags?: string[] } = {};
+        if (keep !== undefined) patch.keep = keep;
+        if (addTag || removeTag) {
+          const ref = await daemon<BankReference>(path);
+          let tags = ref.tags.filter((t) => t !== removeTag);
+          if (addTag && !tags.includes(addTag)) {
+            if (tags.length >= LIMITS.refTags) skipped++;
+            else tags = [...tags, addTag];
+          }
+          if (tags.length !== ref.tags.length || tags.some((t, i) => t !== ref.tags[i])) patch.tags = tags;
+          // The library shows the agent's tags with yours: taken off, it goes from both.
+          if (removeTag && ref.agentTags.includes(removeTag)) patch.agentTags = ref.agentTags.filter((t) => t !== removeTag);
+        }
+        if (Object.keys(patch).length) {
+          await daemon(path, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
+          done++;
+        }
+      } catch (error) {
+        if (error instanceof PekError && ["daemon_down", "no_token", "bad_token"].includes(error.code)) throw error;
+        failed++;
+      }
+    }
+    return { done, skipped, failed };
   },
 };
 
@@ -640,6 +804,9 @@ const EXTENSION_ONLY: ReadonlySet<RequestType> = new Set<RequestType>([
   "updateReference",
   "libraryDraft",
   "toggleOnDraft",
+  "attachMany",
+  "newPinWith",
+  "bulkReferences",
   "librarySuggestions",
   "pickCandidates",
   "answerPick",
@@ -728,7 +895,7 @@ export default defineBackground(() => {
   // Stale drafts (a closed tab, a page that moved on) are dropped by newestDraft, which asks the tab itself.
   browser.tabs.onRemoved.addListener((tabId) => {
     filmstrips.delete(tabId);
-    void browser.storage.session.remove([stripKey(tabId), recentKey(tabId), openKey(tabId)]);
+    void browser.storage.session.remove([stripKey(tabId), recentKey(tabId), openKey(tabId), freshKey(tabId)]);
   });
   // The toolbar icon turns on Pek-modus in this tab, as ⌥⇧P (#30; being a click on the extension, it grants activeTab).
   browser.action.onClicked.addListener((tab) => void onToolbar(tab));
