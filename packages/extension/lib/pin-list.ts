@@ -63,6 +63,19 @@ export function whereLabel(target: Pin["target"]): string {
   return target.componentChain.at(-1) ?? target.tagName;
 }
 
+/** «3 elementer · ProductCard, NavButton»: what several elements in one pin are, the same name once (#35). */
+export function elementsLabel(elements: readonly { componentChain: readonly string[]; tagName: string }[]): string {
+  const names = [...new Set(elements.map((element) => element.componentChain.at(-1) ?? element.tagName))];
+  const shown = names.slice(0, 2).map((name) => short(name, 24)).join(", ");
+  return `${elements.length} elementer · ${shown}${names.length > 2 ? ", …" : ""}`;
+}
+
+/** What a pin points at, in a few words: as `whereLabel`, or «3 elementer · …». */
+export function pinWhere(pin: Pick<Pin, "target" | "moreElements">): string {
+  const more = pin.moreElements ?? []; // a daemon from before protocol 9 does not send it
+  return pin.target.kind === "element" && more.length > 0 ? elementsLabel([pin.target, ...more]) : whereLabel(pin.target);
+}
+
 /**
  * Where to go for a pin on another page: the same origin as this page, at the path of the pin's address, the one
  * the list shows it under (not `page.route`, which a pin file could set to something else). No query or fragment,

@@ -6,27 +6,31 @@
 // sessions is ever shown or fetched (background refuses it from those pages anyway).
 import { LIMITS } from "@pek/shared/limits";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
+import { alike } from "@/lib/alike";
 import { containerFor, dragged, elementsInside, MIN_AREA, normalizeRect } from "@/lib/area";
 import { toRect } from "@/lib/capture";
 import type { Rect } from "@/lib/crop";
-import { captureArea, captureElement, captureText, parseTags } from "@/lib/design-capture";
+import { captureArea, captureElement, captureItem, captureText, parseTags } from "@/lib/design-capture";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { backgroundsOf, pagePrefersDark, surfaceFor, type Surface } from "@/lib/look";
 import { ERROR_TEXT, type DraftTarget, type PekErrorCode } from "@/lib/messages";
-import { isReferenceGesture, onArm, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
+import { inPek, isPekHost, isReferenceGesture, onArm, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
 import { selectorFor } from "@/lib/selector";
 import { caretAt, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { send, whileHidden } from "@/lib/send";
+import { ShiftHold } from "@/lib/shift-hold";
+import { rememberScroll, stagePictures } from "@/lib/stage";
 import { BankPanel } from "./BankPanel";
 import { CheckIcon, CloseIcon, Kbd, LibraryIcon, PagePlusIcon, PointerIcon, StackIcon } from "@/lib/ui/icons";
 import { useRailEdge } from "@/lib/ui/use-rail";
 import { Dock } from "./Dock";
+import { LikeButton, PickBar, PickFrames } from "./PickBar";
 import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
 import { Rich } from "@/lib/ui/rich";
 import { useLook } from "@/lib/ui/use-look";
 
 const POPOVER_WIDTH = SIZES.popoverWidth; // the same width as a pin's popover (#26; it was 300)
-const POPOVER_HEIGHT = 140;
+const POPOVER_HEIGHT = 176; // with the row «＋ Flere» (#35)
 const BLOCKED = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick", "contextmenu"] as const;
 /** Not `input`: stopping it at the window would keep it from React's own listener in our shadow root. */
 const ISOLATED = ["keypress", "focusin", "focusout"] as const;
@@ -35,6 +39,10 @@ interface Draft {
   kind: "element" | "area" | "text";
   el: Element;
   rect: DOMRect;
+  /** More elements in the same reference (#35), in the order they were picked. Only when the first is an element. */
+  more: Element[];
+  /** «＋ Flere»: a plain click on the page adds or takes away; the box is a slim bar meanwhile. */
+  adding: boolean;
   area?: Rect;
   /** Selected text (plan §7.12): exactly these words; `el` holds all of them, `styled` is where the first one sits. */
   words?: { exact: string; range: Range; styled: Element };
@@ -100,6 +108,16 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [capturing, setCapturing] = useState(false);
+  /** ⇧ is held, not just for a capital letter: an open reference can take more, so its box is see-through (#35). */
+  const [shiftHeld, setShiftHeld] = useState(false);
+  const duck = shiftHeld && draft?.kind === "element" && !draft.saving && !draft.adding;
+  /** «＋ N like til» is under the pointer: show which they are. */
+  const [showAlike, setShowAlike] = useState(false);
+  /** A press that adds or takes away an element, and where it went down: the whole of it is Pek's. */
+  const pickPress = useRef<{ x: number; y: number } | null>(null);
+  /** When a click last added or took away: the double-click two of them make is Pek's too. */
+  const lastPick = useRef(-Infinity);
+  const alikeCache = useRef<{ picked: Element[]; at: number; found: Element[] }>({ picked: [], at: 0, found: [] });
   const theme = useLook(); // followed live (#26)
   const [edge, moveRail] = useRailEdge();
   const [captured, setCaptured] = useState<Captured[]>([]);
@@ -138,7 +156,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
 
   const elementAt = useCallback(
     (x: number, y: number): Element | null => {
-      const el = document.elementsFromPoint(x, y).find((node) => node !== host && !host.contains(node)) ?? null;
+      const el = document.elementsFromPoint(x, y).find((node) => !isPekHost(node)) ?? null;
       return el && el !== document.documentElement && el !== document.body ? el : null;
     },
     [host],
@@ -159,6 +177,8 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       kind,
       el,
       rect: area ? new DOMRect(area.x, area.y, area.width, area.height) : rect,
+      more: [],
+      adding: false,
       ...(area ? { area } : {}),
       label: label ?? (kind === "area" ? `område ${Math.round(area?.width ?? 0)}×${Math.round(area?.height ?? 0)}` : labelOf(el)),
       note: "",
@@ -184,6 +204,8 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       kind: "text",
       el: selected.holder,
       rect: box ? new DOMRect(box.x, box.y, box.width, box.height) : selected.holder.getBoundingClientRect(),
+      more: [],
+      adding: false,
       words: { exact, range: selected.range, styled },
       label: `«${exact.length > 40 ? `${exact.slice(0, 39)}…` : exact}»`,
       note: "",
@@ -210,10 +232,11 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const recordMotion = useCallback(async () => {
     const current = draftRef.current;
     if (!current || current.saving || current.motion.state === "countdown" || current.motion.state === "recording") return;
+    const stopped = () => !draftRef.current || draftRef.current.saving;
     for (let left = 3; left > 0; left--) {
       setDraft((latest) => (latest ? { ...latest, motion: { state: "countdown", left } } : latest));
       await new Promise((resolve) => setTimeout(resolve, 700));
-      if (!draftRef.current) return; // cancelled
+      if (stopped()) return; // cancelled, or saved meanwhile
     }
     setDraft((latest) => (latest ? { ...latest, motion: { state: "recording" } } : latest));
     if (!draftRef.current) return;
@@ -237,8 +260,64 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
 
   const cancel = useCallback(() => {
     setDraft(null);
+    setShowAlike(false);
     history.current.forget("note");
   }, []);
+
+  // ---- several pictures in one reference (#35, plan §7.13) ----
+
+  const putDraft = useCallback((next: Draft) => {
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
+
+  const setAdding = useCallback(
+    (adding: boolean) => {
+      const current = draftRef.current;
+      if (!current || current.kind !== "element" || current.saving || current.adding === adding) return;
+      setShowAlike(false);
+      setHover(null);
+      putDraft({ ...current, adding });
+    },
+    [putDraft],
+  );
+
+  const addItems = useCallback(
+    (els: readonly Element[]) => {
+      const current = draftRef.current;
+      if (!current || current.kind !== "element" || current.saving) return;
+      const here = [current.el, ...current.more];
+      const fresh = els.filter((el) => !here.includes(el));
+      const taken = fresh.slice(0, Math.max(0, LIMITS.refPictures - here.length));
+      if (taken.length < fresh.length) showToast(`En referanse tar maks ${LIMITS.refPictures} bilder`);
+      if (taken.length > 0) putDraft({ ...current, more: [...current.more, ...taken] });
+    },
+    [putDraft, showToast],
+  );
+
+  /** Takes picture `index` out (0: the first; the next becomes it). The last one stays. */
+  const removeItem = useCallback(
+    (index: number) => {
+      const current = draftRef.current;
+      if (!current || current.saving || current.more.length === 0) return;
+      setHover(null);
+      const [first, ...rest] = [current.el, ...current.more].filter((_, i) => i !== index);
+      // The motion was recorded of the first: another one now, so it goes.
+      if (first) putDraft({ ...current, el: first, more: rest, rect: first.getBoundingClientRect(), label: labelOf(first), ...(index === 0 ? { motion: { state: "none" as const } } : {}) });
+    },
+    [putDraft],
+  );
+
+  const toggleItem = useCallback(
+    (el: Element) => {
+      const current = draftRef.current;
+      if (!current) return;
+      const index = [current.el, ...current.more].indexOf(el);
+      if (index >= 0) removeItem(index);
+      else addItems([el]);
+    },
+    [addItems, removeItem],
+  );
 
   /** «Angre» in the toast or «Fanget her»: out of the bank again (background allows it for 2 minutes). */
   const undoCapture = useCallback(
@@ -259,20 +338,51 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const save = useCallback(async () => {
     const current = draftRef.current;
     if (!current || current.saving) return;
-    setDraft({ ...current, saving: true, error: undefined });
-    const rect = rectOf(current);
-    const ignore = (node: Element) => node === host || host.contains(node);
-    const capture = current.words
-      ? captureText(current.words.exact, current.el, current.words.styled, rect)
-      : current.kind === "area"
-        ? captureArea(current.el, elementsInside(current.el, rect, ignore), rect)
-        : captureElement(current.el);
+    // Both hide Pek and show it again when they are done: one at a time.
+    if (current.motion.state === "countdown" || current.motion.state === "recording") {
+      showToast("Vent til bevegelsen er tatt opp");
+      return;
+    }
+    putDraft({ ...current, saving: true, error: undefined });
     const { note, tags } = parseTags(current.note);
+    const saveId = `${Date.now()}-${Math.random()}`;
+    /** Esc while the pictures are taken (seconds, when Pek scrolls to them): nothing more is taken, and nothing saved. */
+    const stopped = () => draftRef.current?.saving !== true || document.visibilityState !== "visible";
+    let cancelled = false;
     // Hide Pek (here, and the overlay's dots and rail on a dev page) so the screenshot shows the page as you see it.
     const result = await whileHidden(hidePek, async () => {
       await nextFrames(2);
+      const rect = rectOf(current);
+      const ignore = (node: Element) => node === host || host.contains(node);
+      const capture = current.words
+        ? captureText(current.words.exact, current.el, current.words.styled, rect)
+        : current.kind === "area"
+          ? captureArea(current.el, elementsInside(current.el, rect, ignore), rect)
+          : captureElement(current.el);
+      const items = current.more.map((el) => captureItem(el));
+      if (current.more.length > 0) {
+        // All the pictures first (scrolling to those out of sight), kept by background until the save right after.
+        const els = [current.el, ...current.more];
+        await stagePictures(els, {
+          rectOf: (el) => toRect(el.getBoundingClientRect()),
+          viewport: () => ({ width: innerWidth, height: innerHeight }),
+          stopped,
+          take: async (shots) => {
+            const staged = await send("stageShots", { save: saveId, shots, viewport: { width: innerWidth, height: innerHeight } });
+            return staged.ok ? staged.data.taken : [];
+          },
+          scrollTo: (el) => el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }),
+          remember: rememberScroll,
+          wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        });
+        if (draftRef.current?.saving !== true) {
+          cancelled = true;
+          return { ok: false as const, error: "unknown" as const, message: "cancelled" };
+        }
+      }
       return send("saveReference", {
         capture,
+        ...(items.length > 0 ? { items, save: saveId } : {}),
         note,
         tags,
         // The highlighter is hidden with the rest of Pek: background paints it into the picture.
@@ -281,21 +391,30 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         filmstrip: current.motion.state === "done",
       });
     });
+    if (cancelled) {
+      showToast("Avbrutt, ingenting ble lagret");
+      return;
+    }
     if (!result.ok) {
       setDraft((latest) => (latest ? { ...latest, saving: false, error: result.error } : latest));
       return;
     }
     setDraft(null);
+    setShowAlike(false);
     history.current.forget("note");
     // Pek-modus stays on after a save (plan §7.12): the point is to capture one thing after another.
     const id = result.data.ref.id;
-    setCaptured((list) => [{ id, label: current.label, note, tags, at: Date.now() }, ...list].slice(0, 20));
-    const lost = result.data.filmstripLost ? " (bevegelsen gikk tapt: ta den opp på nytt)" : "";
-    showToast(`${result.data.attachedTo ? `Lagret i banken og lagt ved utkastet på ${result.data.attachedTo}` : "Lagret i banken · utløper om 60 dager uten bruk"}${lost}`, {
+    const pictures = current.more.length + 1;
+    const missing = pictures > 1 ? [result.data.ref, ...result.data.ref.items].filter((picture) => !picture.hasImage).length : 0;
+    const label = pictures > 1 ? `${pictures} bilder · ${current.label}` : current.label;
+    setCaptured((list) => [{ id, label, note, tags, at: Date.now() }, ...list].slice(0, 20));
+    const lost = `${result.data.filmstripLost ? " (bevegelsen gikk tapt: ta den opp på nytt)" : ""}${missing > 0 ? ` (${missing} uten bilde)` : ""}`;
+    const what = pictures > 1 ? `${pictures} bilder lagret som én referanse` : "Lagret i banken";
+    showToast(`${result.data.attachedTo ? `${what} og lagt ved utkastet på ${result.data.attachedTo}` : `${what} · utløper om 60 dager uten bruk`}${lost}`, {
       label: "Angre",
       run: () => void undoCapture(id),
     });
-  }, [showToast, host, hidePek, undoCapture]);
+  }, [showToast, host, hidePek, undoCapture, putDraft]);
 
   // Loaded by the idle listener's ⌥⇧-press: open on the element that was pressed (the listener kept the page from seeing it).
   useEffect(() => {
@@ -331,7 +450,42 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       setMarquee(null);
       setSelecting(null);
     };
+    /**
+     * A real press on the page that adds to the open reference (#35): ⇧ (with or without ⌥, the gesture that opened
+     * it), or any press after «＋ Flere».
+     */
+    const picksWith = (event: MouseEvent): boolean => {
+      const open = draftRef.current;
+      if (!event.isTrusted || inPek(event) || !open || open.kind !== "element" || open.saving) return false;
+      return open.adding || event.shiftKey;
+    };
     const onPointer = (event: MouseEvent) => {
+      if (event.type === "pointerdown" && event.isTrusted) pickPress.current = null;
+      if (event.type === "dblclick" && event.isTrusted && event.timeStamp - lastPick.current < 1000) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (pickPress.current && event.isTrusted) {
+        const press = pickPress.current;
+        if (event.type === "click") pickPress.current = null;
+        if (event.type === "click" && event.detail === 0) return; // a key on one of the page's buttons, not this press
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type === "click" && event.isTrusted && event.button === 0 && !inPek(event) && !dragged(press, { x: event.clientX, y: event.clientY })) {
+          const el = elementAt(event.clientX, event.clientY);
+          lastPick.current = event.timeStamp;
+          if (el) toggleItem(el);
+        }
+        return;
+      }
+      if (event.type === "pointerdown" && picksWith(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (gesture.current) endGesture();
+        pickPress.current = { x: event.clientX, y: event.clientY };
+        return;
+      }
       const current = gesture.current;
       if (current && (event.type === "pointerup" || event.type === "mouseup" || event.type === "click")) {
         event.preventDefault();
@@ -360,7 +514,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         }
         return;
       }
-      if (isOurs(event) || !active(event)) return;
+      if (isOurs(event) || (!active(event) && (!draftRef.current?.adding || inPek(event)))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       // Only real presses: a page script can dispatch a ⌥⇧-click to save something in your bank.
@@ -374,6 +528,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     const onPointerMove = (event: PointerEvent) => {
       if (!event.isTrusted) return;
       pointer.current = { x: event.clientX, y: event.clientY };
+      if (!event.shiftKey) hold.up();
       const current = gesture.current;
       if (current && event.isPrimary) {
         if (!(event.buttons & 1)) {
@@ -392,11 +547,32 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         } else setMarquee(normalizeRect(current.x, current.y, event.clientX, event.clientY));
         return;
       }
-      if (draftRef.current || isOurs(event)) return;
+      if (picksWith(event)) {
+        if (event.shiftKey) hold.moved();
+        setHover(elementAt(event.clientX, event.clientY));
+        return;
+      }
+      if (draftRef.current) {
+        setHover((currentHover) => (currentHover ? null : currentHover));
+        return;
+      }
+      if (isOurs(event)) return;
       if (active(event)) setHover(elementAt(event.clientX, event.clientY));
       else setHover((currentHover) => (currentHover ? null : currentHover));
     };
+    const hold = new ShiftHold(setShiftHeld);
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isTrusted) {
+        if (event.key === "Shift" && !event.metaKey && !event.ctrlKey) hold.down();
+        else if (event.key !== "Alt") hold.typed(); // ⌥⇧ is how the reference was opened, and adds to it too
+      }
+      // «＋ Flere» (#35): the box is away, so Esc and Enter go back to it; the page does not see them.
+      if (draftRef.current?.adding && event.isTrusted && !event.isComposing && (event.key === "Escape" || event.key === "Enter")) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) setAdding(false);
+        return;
+      }
       if (isOurs(event)) {
         // Typing works (no preventDefault); the page just never hears about it.
         event.stopImmediatePropagation();
@@ -406,7 +582,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
           cancel();
         } else if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
-          void save();
+          if (!event.repeat) void save(); // a held ⏎ that just closed «＋ Flere» must not also save
         }
         return;
       }
@@ -423,11 +599,13 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
+      // ⇧ let go, also while the cursor is in our own field (it usually is, #35): the box comes back.
+      if (event.key === "Shift" && event.isTrusted) hold.up();
       if (isOurs(event)) {
         event.stopImmediatePropagation();
         return;
       }
-      if ((event.key === "Shift" || event.key === "Alt") && !armedRef.current) setHover(null);
+      if ((event.key === "Shift" || event.key === "Alt") && (draftRef.current ? !draftRef.current.adding : !armedRef.current)) setHover(null);
     };
     const onIsolated = (event: Event) => {
       if (isOurs(event)) event.stopImmediatePropagation();
@@ -440,17 +618,29 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     window.addEventListener("keyup", onKeyUp, options);
     for (const type of ISOLATED) window.addEventListener(type, onIsolated, options);
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    window.addEventListener("blur", endGesture);
+    const onBlur = () => {
+      endGesture();
+      hold.up();
+    };
+    window.addEventListener("blur", onBlur);
     return () => {
+      hold.up();
       for (const type of BLOCKED) window.removeEventListener(type, onPointer as EventListener, options);
       window.removeEventListener("pointermove", onPointerMove, options);
       window.removeEventListener("keydown", onKeyDown, options);
       window.removeEventListener("keyup", onKeyUp, options);
       for (const type of ISOLATED) window.removeEventListener(type, onIsolated, options);
       window.removeEventListener("scroll", onScroll, { capture: true });
-      window.removeEventListener("blur", endGesture);
+      window.removeEventListener("blur", onBlur);
     };
-  }, [host, isOurs, elementAt, open, openText, cancel, save, disarm]);
+  }, [host, isOurs, elementAt, open, openText, cancel, save, disarm, toggleItem, setAdding]);
+
+  // ⇧ held: what is under the pointer gets its sight at once, also under the see-through box; let go, it goes.
+  useEffect(() => {
+    const at = pointer.current;
+    if (duck) setHover(at ? elementAt(at.x, at.y) : null);
+    else if (draftRef.current && !draftRef.current.adding) setHover(null);
+  }, [duck, elementAt]);
 
   // The page under an element, whatever the look: the sight's glow is stronger on light pages.
   const groundOf = (el: Element): Surface => surfaceFor(backgroundsOf(el), pagePrefersDark());
@@ -523,6 +713,17 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const hoverRect = hover?.isConnected ? hover.getBoundingClientRect() : null;
   const draftRect = draft ? (draft.area ? new DOMRect(draft.area.x, draft.area.y, draft.area.width, draft.area.height) : draft.el.isConnected ? draft.el.getBoundingClientRect() : draft.rect) : null;
   /** Selected text: the highlighter, and the last line the popover opens under (plan §7.12). */
+  const pickedEls = draft?.kind === "element" ? [draft.el, ...draft.more] : [];
+  const roomLeft = LIMITS.refPictures - pickedEls.length;
+  // What is like the picked (#35): looked for when the selection changes, and now and then as the page does.
+  const known = alikeCache.current;
+  if (pickedEls.length > 0 && (Date.now() - known.at > 1000 || known.picked.length !== pickedEls.length || known.picked.some((el, i) => el !== pickedEls[i]))) {
+    const ignore = isPekHost;
+    alikeCache.current = { picked: pickedEls, at: Date.now(), found: alike(pickedEls, { ignore, visible: (el) => el.getClientRects().length > 0, max: Math.max(0, roomLeft) }) };
+  }
+  const alikeEls = pickedEls.length > 0 ? alikeCache.current.found.filter((el) => el.isConnected) : [];
+  const likeButton = alikeEls.length > 0 && <LikeButton count={alikeEls.length} onShow={setShowAlike} onAdd={() => addItems(alikeEls)} />;
+  const draftTitle = draft ? (draft.more.length > 0 ? `${pickedEls.length} bilder · ${draft.label}` : draft.label) : "";
   const marks = draft?.words ? textRects(draft.words.range) : null;
   const lastMark = marks?.at(-1);
   const popoverAnchor = lastMark ? new DOMRect(lastMark.x, lastMark.y, lastMark.width, lastMark.height) : draftRect;
@@ -542,11 +743,12 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     <>
     {panel}
     <div className="pek-layer" data-theme={theme} data-where={where} data-rail={edge}>
-      {hover && hoverRect && hoverGround && !draft && (
+      {hover && hoverRect && (hoverGround || draft) && (
         <>
-          <div key={keyOf(hover)} className="pek-outline pek-outline--ref" data-ground={hoverGround} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />
-          <div className="pek-label pek-label--ref" data-surface={theme === "auto" ? hoverGround : "dark"} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
-            referanse · {labelOf(hover as Element)}
+          {!pickedEls.includes(hover) && <div key={keyOf(hover)} className="pek-outline pek-outline--ref" data-ground={hoverGround ?? groundOf(hover)} style={{ top: hoverRect.top, left: hoverRect.left, width: hoverRect.width, height: hoverRect.height }} />}
+          <div className="pek-label pek-label--ref" data-surface={surfaceOf(hover)} style={{ top: Math.max(0, hoverRect.top - 28), left: Math.max(0, hoverRect.left) }}>
+            {draft ? (pickedEls.includes(hover) ? "− " : "＋ ") : "referanse · "}
+            {labelOf(hover as Element)}
           </div>
         </>
       )}
@@ -554,12 +756,38 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       {(marks ?? selecting)?.map((mark, index) => (
         <div key={index} className="pek-highlight pek-highlight--ref" data-testid="ref-highlight" style={{ top: mark.y, left: mark.x, width: mark.width, height: mark.height }} />
       ))}
-      {draftRect && draft && !marks && <div className="pek-outline pek-outline--ref pek-outline--active" data-ground={groundOf(draft.el)} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />}
-      {draft && (
-        <div className="pek-popover pek-ref-popover pek-enter" data-surface={surfaceOf(draft.el)} style={popoverStyle} role="dialog" aria-label="Ny referanse">
+      {draft && draft.more.length > 0 && (
+        <PickFrames
+          kind="ref"
+          items={pickedEls.map((el) => (el.isConnected ? { rect: el.getBoundingClientRect(), ground: groundOf(el) } : { rect: null, ground: "dark" }))}
+          onRemove={draft.saving ? undefined : removeItem}
+        />
+      )}
+      {showAlike &&
+        alikeEls.map((el, index) => {
+          const rect = el.getBoundingClientRect();
+          return <div key={index} className="pek-outline pek-outline--ref pek-outline--alike" data-testid="alike-frame" data-ground={groundOf(el)} style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }} />;
+        })}
+      {draft?.adding && (
+        <PickBar
+          kind="ref"
+          edge={edge}
+          surface={surfaceAt(innerWidth / 2, innerHeight - 44)}
+          title={draftTitle}
+          count={pickedEls.length}
+          max={LIMITS.refPictures}
+          like={likeButton}
+          done="Ferdig"
+          doneLabel="Ferdig med å velge: skriv hva du liker"
+          onDone={() => setAdding(false)}
+        />
+      )}
+      {draftRect && draft && !marks && draft.more.length === 0 && <div className="pek-outline pek-outline--ref pek-outline--active" data-ground={groundOf(draft.el)} style={{ top: draftRect.top, left: draftRect.left, width: draftRect.width, height: draftRect.height }} />}
+      {draft && !draft.adding && (
+        <div className="pek-popover pek-ref-popover pek-enter" data-duck={duck || undefined} data-surface={surfaceOf(draft.el)} style={popoverStyle} role="dialog" aria-label="Ny referanse">
           <div className="pek-popover__head">
-            <div className="pek-popover__label" title={draft.label}>
-              <span className="pek-ref-badge">referanse</span> {draft.label}
+            <div className="pek-popover__label" title={draftTitle}>
+              <span className="pek-ref-badge">referanse</span> {draftTitle}
             </div>
           </div>
           <textarea
@@ -574,6 +802,23 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
             maxLength={LIMITS.refNote}
             onChange={onNote}
           />
+          {draft.kind === "element" && !draft.saving && (
+            <div className="pek-more">
+              {likeButton}
+              <button
+                type="button"
+                className="pek-button pek-button--sm"
+                data-testid="add-more"
+                title={roomLeft > 0 ? "Legg til flere bilder i samme referanse (eller hold ⇧ og klikk på dem)" : `En referanse tar maks ${LIMITS.refPictures} bilder`}
+                tabIndex={-1}
+                onClick={(event) => {
+                  if (realPointerClick(event)) setAdding(true);
+                }}
+              >
+                {draft.more.length > 0 ? "＋ Flere / ta bort" : "＋ Flere"}
+              </button>
+            </div>
+          )}
           {draft.target && (
             <button
               type="button"
@@ -614,7 +859,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
           {draft.error && <div className="pek-popover__error"><Rich text={ERROR_TEXT[draft.error]} /></div>}
           <div className="pek-keys">
             {draft.saving ? (
-              "Lagrer …"
+              draft.more.length > 0 ? "Tar bildene …" : "Lagrer …"
             ) : (
               <>
                 <span className="pek-keys__k"><Kbd>⏎</Kbd>lagre i banken</span>

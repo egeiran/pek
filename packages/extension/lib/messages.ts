@@ -1,8 +1,8 @@
 // Messages between content script / options page and the background script.
 // All daemon traffic goes through background (CLAUDE.md): content scripts never fetch it.
-import type { BankReference, Pick, Pin, PinCreate, PinStatus, SendRequest, SessionInfo, TextEditRequest, TextEditResult, Typography } from "@pek/shared";
-import type { Rect } from "./crop";
-import type { ReferenceCapture } from "./design-capture";
+import type { BankReference, Pick, Pin, PinCreate, PinElement, PinStatus, SendRequest, SessionInfo, TextEditRequest, TextEditResult, Typography } from "@pek/shared";
+import type { Frame, Rect } from "./crop";
+import type { ReferenceCapture, ReferenceItemCapture } from "./design-capture";
 
 export type PekErrorCode =
   | "no_token"
@@ -31,6 +31,8 @@ export interface ReferenceChip {
   host: string;
   note?: string;
   thumb: string | null;
+  /** How many pictures it holds (#35); left out for one. */
+  pictures?: number;
 }
 
 /** A reference as the library shows it (plan §7.11). */
@@ -49,6 +51,8 @@ export interface LibraryItem {
   expiresAt: number | null;
   capturedAt: string;
   thumb: string | null;
+  /** How many pictures it holds (#35): the thumbnail is then a mosaic of the first three. */
+  pictures: number;
 }
 
 /** An agent's suggestion (plan §7.11): only an address and why. */
@@ -82,6 +86,15 @@ export type Result<T> = { ok: true; data: T } | { ok: false; error: PekErrorCode
 /** What the content script sends to create a pin. The screenshot is taken by background. */
 export type PinDraft = Omit<PinCreate, "screenshotPngBase64">;
 
+/** What to cut out of the screenshot for a pin, in viewport CSS px. */
+export interface PinCrop {
+  rect: Rect;
+  viewport: { width: number; height: number };
+  maxWidth?: number;
+  marks?: Rect[];
+  frames?: Frame[];
+}
+
 export interface RequestMap {
   health: { request: Record<string, never>; response: { version: string } };
   resolve: { request: { origin: string }; response: { repo: string | null } };
@@ -90,10 +103,13 @@ export interface RequestMap {
     /**
      * `maxWidth`: scale the shot down to at most this many device pixels wide (whole-page pins).
      * `marks`: the boxes of selected text (viewport px), painted into the picture as the highlighter (plan §7.12).
+     * `frames`: numbered frames round several elements (#35), painted the same way.
      */
-    request: { draft: PinDraft; crop: { rect: Rect; viewport: { width: number; height: number }; maxWidth?: number; marks?: Rect[] } | null };
+    request: { draft: PinDraft; crop: PinCrop | null };
     response: Pin;
   };
+  /** «Legg til flere» on a saved pin (#35, protocol 9): its other elements, the whole list, and a new picture. */
+  updatePinElements: { request: { id: string; moreElements: PinElement[]; crop: PinCrop | null }; response: Pin };
   listSessions: { request: { repo: string }; response: SessionInfo[] };
   sendPin: { request: { id: string; send: SendRequest }; response: { pin: Pin; delivery: Delivery } };
   /** Several pins to one session (#31, protocol 8): «Send N til økt», and the ones picked in the list. */
@@ -120,10 +136,31 @@ export interface RequestMap {
   // ---- «Gjør som dette» (plan §7.11) ----
   /** Save a capture in the bank; background takes the screenshot. `attach`: also put it on the open draft. */
   saveReference: {
-    /** `filmstrip`: include the motion this tab just recorded (recordFilmstrip). */
-    request: { capture: ReferenceCapture; note: string; tags: string[]; crop: { rect: Rect; viewport: { width: number; height: number }; marks?: Rect[] }; attach: boolean; filmstrip?: boolean };
+    /**
+     * `filmstrip`: include the motion this tab just recorded (recordFilmstrip).
+     * `items`: more elements in the same reference (#35); the pictures are then the ones staged for `save`, not `crop`.
+     */
+    request: {
+      capture: ReferenceCapture;
+      note: string;
+      tags: string[];
+      crop: { rect: Rect; viewport: { width: number; height: number }; marks?: Rect[] };
+      attach: boolean;
+      filmstrip?: boolean;
+      items?: ReferenceItemCapture[];
+      save?: string;
+    };
     /** `filmstripLost`: motion was asked for but is gone (the service worker slept and the session store was full). */
     response: { ref: BankReference; attachedTo: string | null; filmstripLost?: boolean };
+  };
+  /**
+   * The pictures for a reference with several (#35), kept by background until the save right after. Several rounds
+   * when they do not fit in one window; `save` is that save's own id, and pictures from any other are forgotten. Never
+   * given back to the page.
+   */
+  stageShots: {
+    request: { save: string; shots: { index: number; rect: Rect }[]; viewport: { width: number; height: number } };
+    response: { taken: number[] };
   };
   /** Undo a capture this tab just made. */
   deleteReference: { request: { id: string }; response: null };

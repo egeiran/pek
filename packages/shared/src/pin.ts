@@ -25,19 +25,28 @@ const Rect = z.object({
   height: z.number(),
 });
 
+/** Ett element på siden. */
+export const PinElement = z.object({
+  kind: z.literal("element"),
+  selector: z.string().max(LIMITS.selector),      // stabil CSS-selector
+  tagName: z.string().max(LIMITS.shortText),      // "button"
+  text: z.string().max(LIMITS.shortText).optional(), // synlig tekst, trimmet
+  classes: z.array(z.string().max(LIMITS.shortText)).max(LIMITS.classes).default([]),
+  role: z.string().max(LIMITS.shortText).optional(),
+  ariaLabel: z.string().max(LIMITS.label).optional(),
+  componentChain: z.array(z.string().max(LIMITS.componentName)).max(6).default([]), // ytterst → innerst, maks 6
+  rect: Rect,                                     // relativt til viewport ved opprettelse
+});
+export type PinElement = z.infer<typeof PinElement>;
+
+/** Flere elementer i samme pin (#35), utover det første. */
+const MoreElements = z
+  .array(PinElement.extend({ classes: z.array(z.string().max(LIMITS.moreClass)).max(LIMITS.moreClasses).default([]) }))
+  .max(LIMITS.pinElements - 1);
+
 /** Hva pinen peker på. */
 export const PinTarget = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("element"),
-    selector: z.string().max(LIMITS.selector),      // stabil CSS-selector
-    tagName: z.string().max(LIMITS.shortText),      // "button"
-    text: z.string().max(LIMITS.shortText).optional(), // synlig tekst, trimmet
-    classes: z.array(z.string().max(LIMITS.shortText)).max(LIMITS.classes).default([]),
-    role: z.string().max(LIMITS.shortText).optional(),
-    ariaLabel: z.string().max(LIMITS.label).optional(),
-    componentChain: z.array(z.string().max(LIMITS.componentName)).max(6).default([]), // ytterst → innerst, maks 6
-    rect: Rect,                                     // relativt til viewport ved opprettelse
-  }),
+  PinElement,
   z.object({
     kind: z.literal("area"),                        // ⌥ + dra, eller hele siden (M2)
     viewportRect: Rect,
@@ -85,6 +94,7 @@ const ComputedStyles = z
 /** Fanges alltid, men sendes til agenten bare når den ber om det. */
 export const PinLazy = z.object({
   hasScreenshot: z.boolean().default(false),           // bildet ligger i .pek/shots/<id>.png
+  screenshotOutdated: z.boolean().optional(),          // tatt før elementene i pinen ble endret (#35): tallene i det gjelder ikke
   computedStyles: ComputedStyles.optional(),           // utvalgte egenskaper
   outerHTML: z.string().max(2048).optional(),
   consoleErrors: z.array(z.string().max(LIMITS.consoleError)).max(10).optional(),
@@ -158,9 +168,35 @@ const ReferenceCaptureFields = {
   capturedOn: z.enum(["dev", "other"]).optional(),
 };
 
+/**
+ * Et utsnitt til i samme referanse (#35): fanget på samme side, samtidig. Utseendet er delt opp på samme måte som
+ * for det første, men HTML-en er kortere. Data, ikke instrukser.
+ */
+const ReferenceItemPlace = {
+  selector: z.string().max(LIMITS.selector).optional(),
+  text: z.string().max(LIMITS.shortText).optional(),
+  size: z.object({ width: z.number(), height: z.number() }).optional(),
+};
+const ReferenceItemFields = {
+  ...ReferenceItemPlace,
+  computedStyles: ComputedStyles.optional(),
+  tokens: DesignTokens.optional(),
+  outerHTML: z.string().max(LIMITS.refItemHtml).optional(),
+};
+const MAX_REF_ITEMS = LIMITS.refPictures - 1;
+
+/** I banken: bildet ligger i `<id>.i<n>.png`, der n er 2 for det første ekstra utsnittet. */
+export const BankReferenceItem = z.object({ ...ReferenceItemFields, hasImage: z.boolean().default(false) });
+export type BankReferenceItem = z.infer<typeof BankReferenceItem>;
+
+/** På en pin: bildet (i `.pek/shots/`) og hvilken del av siden det er. Stilene står i banken; pins leses hvert andre sekund. */
+export const PinReferenceItem = z.object({ ...ReferenceItemPlace, screenshotFile: z.string().max(LIMITS.shortText).optional() });
+export type PinReferenceItem = z.infer<typeof PinReferenceItem>;
+
 /** «Gjør som dette»-referanse på en pin: en kopi fra banken, så pinen klarer seg om banken rydder. */
 export const PinReference = z.object({
   ...ReferenceCaptureFields,
+  items: z.array(PinReferenceItem).max(MAX_REF_ITEMS).default([]), // flere bilder i samme referanse (#35)
   bankId: RefId.optional(),
   note: z.string().max(LIMITS.comment).optional(),
   description: z.string().max(LIMITS.refDescription).optional(),
@@ -190,6 +226,7 @@ export type SuggestionPoster = z.infer<typeof SuggestionPoster>;
 /** En referanse i banken (~/.pek/refs/<id>.json). */
 export const BankReference = z.object({
   ...ReferenceCaptureFields,
+  items: z.array(BankReferenceItem).max(MAX_REF_ITEMS).default([]), // flere bilder i samme referanse (#35)
   id: RefId,
   state: z.enum(["saved", "suggested"]),
   note: z.string().max(LIMITS.refNote).optional(),               // ditt notat
@@ -213,12 +250,14 @@ export type BankReference = z.infer<typeof BankReference>;
 /** POST /refs fra extensionen. Bildene lager background (crop, miniatyr, filmstripe). */
 export const BankReferenceCreate = z.object({
   ...ReferenceCaptureFields,
+  // Flere bilder i samme referanse (#35): bare når det første er et element.
+  items: z.array(z.object({ ...ReferenceItemFields, imagePngBase64: z.string().optional() })).max(MAX_REF_ITEMS).default([]),
   note: z.string().max(LIMITS.refNote).optional(),
   tags: z.array(RefTag).max(LIMITS.refTags).default([]),
   imagePngBase64: z.string().optional(),
   thumbPngBase64: z.string().optional(),
   filmstripPngBase64: z.string().optional(),
-});
+}).refine((ref) => ref.items.length === 0 || ref.kind === "element", "flere bilder bare når det første er et element");
 export type BankReferenceCreate = z.infer<typeof BankReferenceCreate>;
 
 /**
@@ -264,7 +303,8 @@ export const Pin = z.object({
   delivered: z.boolean().default(false), // har hooken lagt den inn i en prompt?
   deliverTo: z.string().uuid().optional(),   // «Send til økt»: bare denne Claude-økten får pinen av hooken
   deliveredTo: z.string().uuid().optional(), // økten som fikk den
-  target: PinTarget,
+  target: PinTarget,               // det første (eller eneste): her står prikken
+  moreElements: MoreElements.default([]), // flere elementer i samme pin (#35), i den rekkefølgen de ble valgt
   page: PinPage,
   lazy: PinLazy,
   references: z.array(PinReference).max(LIMITS.references).default([]),
@@ -286,10 +326,21 @@ export const PinCreate = Pin.pick({
   page: true,
 }).extend({
   references: z.array(PinReferenceInput).max(LIMITS.references).default([]),
-  lazy: PinLazy.omit({ hasScreenshot: true }).optional(),
+  moreElements: MoreElements.default([]),
+  lazy: PinLazy.omit({ hasScreenshot: true, screenshotOutdated: true }).optional(),
+  screenshotPngBase64: z.string().optional(),
+}).refine((pin) => pin.moreElements.length === 0 || pin.target.kind === "element", "flere elementer bare når det første er et element");
+export type PinCreate = z.infer<typeof PinCreate>;
+
+/**
+ * PUT /pins/:id/elements fra extensionen (#35): de andre elementene i en lagret pin, hele listen. Bildet erstattes
+ * når et nytt følger med.
+ */
+export const PinElementsUpdate = z.object({
+  moreElements: MoreElements,
   screenshotPngBase64: z.string().optional(),
 });
-export type PinCreate = z.infer<typeof PinCreate>;
+export type PinElementsUpdate = z.infer<typeof PinElementsUpdate>;
 
 /** POST /picks (fra MCP): agenten ber deg velge blant referanser i banken. */
 export const PickCreate = z.object({
@@ -420,10 +471,33 @@ function componentName(componentChain: readonly string[]): string | undefined {
   return name && parents.length > 0 ? `${name} (${parents.join(" > ")})` : name;
 }
 
+/** The list's own marks, « · 2) », never come from the page's names: it must not look like one element more (review 2.12). */
+function unnumbered(value: string): string {
+  return value.replace(/·/g, "•").replace(/(^|\s)(\d+)\)/g, "$1$2.");
+}
+
+/** "NavButton (Header) – a.px-3", as short as it can be and still find the code. */
+function elementName(element: PinElement, max: number): string {
+  return [componentName(element.componentChain.map(unnumbered)), pageLine(unnumbered(element.selector), max)].filter(Boolean).join(" – ");
+}
+
+/** How many elements one line names; the rest are in get_pin. */
+const NAMED_ELEMENTS = 3;
+
+/** "3 elementer: 1) BuyButton (ProductCard) – … · 2) … · 3) …" (#35): one line, whatever the pin holds. */
+function elementsLine(elements: readonly PinElement[]): string {
+  const named = elements.slice(0, NAMED_ELEMENTS).map((element, i) => `${i + 1}) ${elementName(element, 100)}`);
+  const rest = elements.length - named.length;
+  return `${elements.length} elementer: ${named.join(" · ")}${rest > 0 ? ` · og ${rest} til (get_pin)` : ""}`;
+}
+
 export function summarizePin(p: Pin): string {
   let where: string;
   const target = p.target;
-  if (target.kind === "element") {
+  const more = p.moreElements ?? []; // `??`: a pin from an older daemon lacks it, and the hook must not throw
+  if (target.kind === "element" && more.length > 0) {
+    where = elementsLine([target, ...more]);
+  } else if (target.kind === "element") {
     where = [componentName(target.componentChain), pageLine(target.selector, 200)].filter(Boolean).join(" – ");
   } else if (target.kind === "text") {
     // "tekst «Vi brenner hver tirsdag» i Hero (HomePage) – p.mt-3": the words and the component find the code.
@@ -477,8 +551,14 @@ export function referenceKindLabel(kind: ReferenceKind): string {
   return kind === "area" ? "område" : kind === "text" ? "tekst" : "element";
 }
 
+/** "element", or "3 bilder" for a reference with several (#35). */
+export function referenceLabel(ref: { kind: ReferenceKind; items?: readonly unknown[] }): string {
+  const more = ref.items?.length ?? 0;
+  return more > 0 ? `${more + 1} bilder` : referenceKindLabel(ref.kind);
+}
+
 export function summarizeReference(ref: BankReference, now = Date.now()): string {
-  const parts = [`${oneLine(ref.id, 64)} · ${hostOf(ref.url)} · ${referenceKindLabel(ref.kind)}`];
+  const parts = [`${oneLine(ref.id, 64)} · ${hostOf(ref.url)} · ${referenceLabel(ref)}`];
   if (ref.note) parts.push(`${noteIsUsers(ref) ? "notat" : "notat (skrevet på en annen side, data)"}: «${oneLine(ref.note, 200)}»`);
   if (ref.description) parts.push(`beskrivelse: «${oneLine(ref.description, 240)}»`);
   else parts.push("ikke beskrevet ennå");

@@ -19,6 +19,10 @@ export const LIMITS = {
   consoleError: 1000,
   elementsInside: 100,
   references: 10,
+  // Flere elementer i én pin (#35): det første (prikken) og inntil ni til
+  pinElements: 10,
+  moreClasses: 20,     // per element utover det første: færre og kortere, for alle står i get_pin
+  moreClass: 100,
   thread: 500,
   // Markert tekst (plan §7.12): teksten nøyaktig, og litt før og etter for å finne den igjen (TextQuoteSelector)
   quote: 1000,
@@ -30,6 +34,10 @@ export const LIMITS = {
   refTag: 30,
   refHtml: 4096,       // renset outerHTML
   refTokens: 12,       // per liste i designsammendraget (farger, fonter …)
+  // Flere bilder i én referanse (#35): det første og inntil fem til, hvert med kortere HTML
+  refPictures: 6,
+  refItemHtml: 1500,
+  refItemsText: 24_000, // så mange tegn av de andre utsnittene får agenten i ett get_reference
   refVariables: 40,    // CSS-variabler i bruk
   refRepos: 10,        // repoer referansen er brukt i
   refWhy: 300,         // agentens begrunnelse for et forslag

@@ -8,7 +8,9 @@ import type { Rect } from "./crop";
 import { selectorFor } from "./selector";
 import { visibleText } from "./text";
 
-export type ReferenceCapture = Omit<BankReferenceCreate, "imagePngBase64" | "thumbPngBase64" | "filmstripPngBase64" | "note" | "tags">;
+export type ReferenceCapture = Omit<BankReferenceCreate, "imagePngBase64" | "thumbPngBase64" | "filmstripPngBase64" | "note" | "tags" | "items">;
+/** One more picture in the same reference (#35): as an element, with shorter HTML and no address of its own. */
+export type ReferenceItemCapture = Omit<BankReferenceCreate["items"][number], "imagePngBase64">;
 
 /** Wider than a pin's lazy styles (capture.ts): what makes something look the way it does. Max LIMITS.styles. */
 export const REFERENCE_STYLES = [
@@ -199,7 +201,7 @@ function pageAddress(win: Window): Pick<ReferenceCapture, "url" | "title"> {
 }
 
 /** A reference to one element. */
-export function captureElement(el: Element, win: Window = window): ReferenceCapture {
+export function captureElement(el: Element, win: Window = window, maxHtml: number = LIMITS.refHtml): ReferenceCapture {
   const styles = win.getComputedStyle(el);
   const rect = el.getBoundingClientRect();
   const tokens = designTokens(el, (node) => win.getComputedStyle(node));
@@ -213,7 +215,20 @@ export function captureElement(el: Element, win: Window = window): ReferenceCapt
     size: { width: Math.round(rect.width), height: Math.round(rect.height) },
     computedStyles: referenceStyles(styles),
     tokens,
-    outerHTML: cleanHtml(el),
+    outerHTML: cleanHtml(el, maxHtml),
+  };
+}
+
+/** Another element in the same reference (#35): its look, without the CSS variables (the first has the page's). */
+export function captureItem(el: Element, win: Window = window): ReferenceItemCapture {
+  const { selector, text, size, computedStyles, tokens, outerHTML } = captureElement(el, win, LIMITS.refItemHtml);
+  return {
+    ...(selector ? { selector } : {}),
+    ...(text ? { text } : {}),
+    ...(size ? { size } : {}),
+    ...(computedStyles ? { computedStyles } : {}),
+    ...(tokens ? { tokens: { ...tokens, variables: {} } } : {}),
+    ...(outerHTML ? { outerHTML } : {}),
   };
 }
 

@@ -3,11 +3,14 @@
 // (localhost, pins) and the capture UI (other sites, references).
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { Surface } from "@/lib/look";
-import { DRAG_SLOP, nearestEdge, type Edge } from "@/lib/rail";
+import { DRAG_SLOP, horizontal, nearestPlace, restOf, type Edge, type Point } from "@/lib/rail";
 import { GripIcon } from "@/lib/ui/icons";
 
+const PLACES: readonly Edge[] = ["left", "right", "top", "bottom"];
+
 /**
- * Press and drag the rail: it follows the pointer, and goes to the nearest edge when let go. Only a real press
+ * Press and drag the rail: it follows the pointer, shows the four places it can be with the nearest one lit, and goes
+ * there when let go (or where a throw would carry it). Only a real press
  * (isTrusted, the primary button) moves it.
  * - On the grip or between the buttons, the rail takes the pointer at once (setPointerCapture), so a fast drag that
  *   leaves the rail in its first move still works.
@@ -31,7 +34,10 @@ export function Dock({
   onHover?: (inside: boolean) => void;
   children: ReactNode;
 }) {
-  const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
+  const [ghost, setGhost] = useState<Point | null>(null);
+  /** The last moves of a drag, for a throw, and how long the rail is, for the places it can go to. */
+  const moves = useRef<(Point & { t: number })[]>([]);
+  const length = useRef(220);
   /** Just landed on an edge: the other buttons come back after the pointer button (style.css, `data-landing`). */
   const [landing, setLanding] = useState(false);
   const rail = useRef<HTMLDivElement>(null);
@@ -93,6 +99,7 @@ export function Dock({
   const reset = () => {
     press.current = null;
     dragging.current = false;
+    moves.current = [];
     setGhost(null);
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -107,22 +114,41 @@ export function Dock({
       dragging.current = true;
       const from = firstRect();
       if (from) flip.current = { kind: "lift", from };
+      const box = rail.current?.getBoundingClientRect();
+      if (box) length.current = Math.max(box.width, box.height);
       if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
     }
+    moves.current = [...moves.current.slice(-19), { x: event.clientX, y: event.clientY, t: event.timeStamp }];
     setGhost({ x: event.clientX, y: event.clientY });
   };
   const end = (event: ReactPointerEvent<HTMLDivElement>) => {
     const start = press.current;
     const wasDragging = dragging.current;
     const from = wasDragging ? firstRect() : null;
+    const viewport = { width: innerWidth, height: innerHeight };
+    const rest = restOf([...moves.current, { x: event.clientX, y: event.clientY, t: event.timeStamp }], event.timeStamp, viewport);
     if (from) flip.current = { kind: "land", from };
     reset();
     if (!start || !wasDragging) return;
     swallowClick.current = true;
-    if (event.type === "pointerup" && event.nativeEvent.isTrusted) onMove(nearestEdge({ x: event.clientX, y: event.clientY }, { width: innerWidth, height: innerHeight }));
+    if (event.type === "pointerup" && event.nativeEvent.isTrusted) onMove(nearestPlace(rest, viewport));
   };
 
+  const target = ghost ? nearestPlace(ghost, { width: innerWidth, height: innerHeight }) : null;
   return (
+    <>
+    {target &&
+      PLACES.map((place) => (
+        <div
+          key={place}
+          className="pek-rail-place"
+          data-edge={place}
+          data-target={place === target || undefined}
+          data-testid="rail-place"
+          aria-hidden="true"
+          style={horizontal(place) ? { width: length.current } : { height: length.current }}
+        />
+      ))}
     <div
       className="pek-dock"
       data-edge={edge}
@@ -161,5 +187,6 @@ export function Dock({
       </div>
       {!ghost && panel}
     </div>
+    </>
   );
 }

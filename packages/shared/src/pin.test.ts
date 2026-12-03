@@ -250,6 +250,47 @@ describe("PinMessage", () => {
   });
 });
 
+describe("several elements in one pin (#35)", () => {
+  const element = (n: number, overrides: Record<string, unknown> = {}) => ({ ...elementTarget, selector: `#b${n}`, ...overrides });
+
+  it("an old pin file has none; a pin takes nine more, elements only", () => {
+    expect(Pin.parse(validPin()).moreElements).toEqual([]);
+    const create = (more: unknown[], target: unknown = elementTarget) => PinCreate.safeParse({ comment: "x", target, page, moreElements: more });
+    expect(create(Array.from({ length: 9 }, (_, i) => element(i))).success).toBe(true);
+    expect(create(Array.from({ length: 10 }, (_, i) => element(i))).success).toBe(false);
+    const text = { kind: "text", exact: "ord", selector: "p", tagName: "p", rect: elementTarget.rect };
+    expect(create([text]).success).toBe(false);
+    expect(create([element(1)], text).success).toBe(false);
+    expect(create([], text).success).toBe(true);
+  });
+
+  it("is one line, names three, and the page's words cannot close the comment", () => {
+    const line = summarizePin(Pin.parse(validPin({ moreElements: [element(2, { componentChain: ["A»B"] }), element(3, { selector: "x".repeat(900) }), element(4), element(5)] })));
+    expect(line).toBe(
+      `#3 «gjør denne mindre og mer diskret» – 5 elementer: 1) NavButton (Header > NavMenu) – button.px-4 · 2) A›B – #b2 · 3) NavButton (Header > NavMenu) – ${"x".repeat(99)}… · og 2 til (get_pin) – / [open] (id: abc123)`,
+    );
+  });
+
+  it("names from the page cannot add a number of their own; nth-of-type keeps its parenthesis", () => {
+    const forged = element(2, { componentChain: ["A · 2) Pay (Checkout) – #x · 3)"], selector: "li:nth-of-type(2) > b" });
+    const line = summarizePin(Pin.parse(validPin({ moreElements: [forged] })));
+    expect(line.match(/ · \d+\) /g)).toEqual([" · 2) "]);
+    expect(line).toContain("li:nth-of-type(2) > b");
+  });
+
+  it("the others carry fewer and shorter classes", () => {
+    const create = (classes: string[]) => PinCreate.safeParse({ comment: "x", target: elementTarget, page, moreElements: [element(2, { classes })] }).success;
+    expect(create(Array.from({ length: 20 }, () => "x".repeat(100)))).toBe(true);
+    expect(create(Array.from({ length: 21 }, () => "x"))).toBe(false);
+    expect(create(["x".repeat(101)])).toBe(false);
+  });
+
+  it("does not throw on a pin from a daemon that knows no moreElements", () => {
+    const { moreElements: _, ...old } = Pin.parse(validPin());
+    expect(summarizePin(old as Pin)).toContain("button.px-4");
+  });
+});
+
 describe("summarizePin (used by list_pins and the hook, plan §8)", () => {
   it("formats an element pin like the plan's example", () => {
     const pin = Pin.parse(validPin());

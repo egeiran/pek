@@ -3,6 +3,15 @@
 // On other sites there is no overlay; the capture UI has this to itself.
 export const refMode = { armed: false, drafting: false };
 
+/** Pek has two hosts on a dev page (the overlay, and the capture UI with the library): neither is the page's. */
+export function isPekHost(node: EventTarget | null): boolean {
+  return node instanceof Element && (node.tagName === "PEK-OVERLAY" || node.tagName === "PEK-REFS");
+}
+/** An event in any of Pek's own UI, whichever host it is in. */
+export function inPek(event: Event): boolean {
+  return event.composedPath().some(isPekHost);
+}
+
 /** ⌥⇧ is «save as reference», ⌥ alone is «pin» (plan §7.11). */
 export function isReferenceGesture(event: { shiftKey: boolean; altKey: boolean }): boolean {
   return event.shiftKey && event.altKey;

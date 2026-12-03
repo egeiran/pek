@@ -165,6 +165,20 @@ body {
   box-shadow: 0 0 0 1.5px rgb(var(--ref-rgb) / 0.55), 0 6px 18px -6px rgb(var(--ref-rgb) / 0.55);
 }
 
+/* Several pictures in one reference (#35): on the picture, where there is room. */
+.pek-lib-card__pictures {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-xs);
+  background: var(--ref);
+  color: var(--on-ref);
+  font: 700 var(--fs-micro)/16px var(--mono);
+  white-space: nowrap;
+}
+
 .pek-lib-card__mark {
   position: absolute;
   top: 6px;
