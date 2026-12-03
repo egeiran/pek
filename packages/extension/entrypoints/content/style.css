@@ -604,7 +604,7 @@
 /*
  * The dock (#30): the rail and what opens beside it, on the middle of one edge. A flex row (or column on the top and
  * bottom), ordered so that a list or panel is always on the page's side of the rail. Drag the rail and let go: it
- * goes to the nearest edge (lib/rail.ts). The dock itself lets clicks through; the rail and panels do not.
+ * goes to the nearest of the four places (lib/rail.ts). The dock itself lets clicks through; the rail and panels do not.
  */
 .pek-dock {
   position: fixed;
@@ -623,6 +623,32 @@
 .pek-dock[data-edge="left"] { left: 10px; top: 50%; flex-direction: row; transform: translateY(-50%); }
 .pek-dock[data-edge="top"] { top: 10px; left: 50%; flex-direction: column; transform: translateX(-50%); }
 .pek-dock[data-edge="bottom"] { bottom: 10px; left: 50%; flex-direction: column-reverse; transform: translateX(-50%); }
+
+/* Where the rail can go, shown while it is dragged: the nearest is lit, and that is where it lands (3.12). */
+.pek-rail-place {
+  position: fixed;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  border: 1.5px dashed rgb(var(--paper-rgb) / 0.9);
+  border-radius: var(--radius-pill);
+  background: rgb(var(--shadow-rgb) / 0.12);
+  box-shadow: 0 0 0 1px rgb(var(--shadow-rgb) / 0.35);
+  pointer-events: none;
+  animation: pek-fade var(--dur-fast) ease-out both;
+}
+
+.pek-rail-place[data-edge="right"] { right: 10px; top: 50%; translate: 0 -50%; }
+.pek-rail-place[data-edge="left"] { left: 10px; top: 50%; translate: 0 -50%; }
+.pek-rail-place[data-edge="top"] { top: 10px; left: 50%; translate: -50% 0; }
+.pek-rail-place[data-edge="bottom"] { bottom: 10px; left: 50%; translate: -50% 0; }
+
+.pek-rail-place[data-target] {
+  border: 2px solid var(--lime);
+  background: rgb(var(--lime-rgb) / 0.35);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
 
 /* While dragged: the rail under the pointer, and nothing beside it. */
 .pek-dock[data-edge][data-dragging] {
@@ -655,6 +681,7 @@
   padding: 5px;
   border-radius: var(--radius-pill);
   touch-action: none;
+  cursor: grab; /* anywhere between the buttons too */
 }
 
 .pek-dock .pek-rail {
@@ -666,9 +693,9 @@
   display: grid;
   place-items: center;
   width: 34px;
-  height: 18px;
+  height: 22px;
   color: var(--muted);
-  opacity: 0.6;
+  opacity: 0.75;
   cursor: grab;
 }
 
@@ -680,7 +707,7 @@
 
 .pek-dock[data-edge="top"] .pek-rail__grip,
 .pek-dock[data-edge="bottom"] .pek-rail__grip {
-  width: 18px;
+  width: 22px;
   height: 34px;
 }
 

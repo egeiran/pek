@@ -30,8 +30,8 @@ Last extensionen på nytt (daemonen er uendret).
 - [ ] **Ikonet:** klikk Pek-ikonet i verktøylinjen på localhost. Modusknappen øverst på skinnen lyser lime, og en tynn
       lime ramme går rundt vinduet (ingen pille). Klikk ikonet igjen: av.
 - [ ] **Flytt skinnen:** ta tak i grepet nederst på skinnen og dra den mot venstre kant, toppen og bunnen. Mens du drar,
-      er den bare pekerknappen; når du slipper, glir den til kanten og ruller seg ut. Den legger seg midt på nærmeste kant
-      (vannrett oppe og nede). Last siden på nytt, og åpne en annen side: den er der du la den.
+      er den bare pekerknappen; når du slipper, glir den til kanten og ruller seg ut. De fire plassene vises mens du
+      drar, og den lander på den som lyser (vannrett oppe og nede). Dra den langs bunnen mot høyre: den går til høyre. Last siden på nytt, og åpne en annen side: den er der du la den.
 - [ ] **Endre en pin:** blyanten på kortet til en åpen pin: skriv om kommentaren og trykk Enter. `.pek/pins/` har den nye
       teksten. Gjør det samme på en pin du har sendt til en økt: neste melding der har pinen med den nye teksten.
 - [ ] **Send N nye (#31):** slå på Pek-modus (⌥⇧P), pek på tre ting og lagre dem med Enter. En lime knapp med «3» står

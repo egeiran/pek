@@ -386,8 +386,10 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   mot midten av siden.
   - **Flyttes:** ta tak i grepet nederst (eller mellom knappene) og dra. Mens den dras, er den bare pekerknappen, som
     glir fra skinnen til pekeren; når du slipper, glir den til kanten og skinnen ruller seg ut fra den (FLIP med Web
-    Animations, av med `prefers-reduced-motion`, 1.12). Når du slipper, går den til nærmeste kant
-    (venstre, høyre, topp, bunn; vannrett oppe og nede, `lib/rail.ts`). Én plass for alle sider (`pek:rail`). Bare ekte
+    Animations, av med `prefers-reduced-motion`, 1.12). Den går til den nærmeste av de fire plassene
+    (midt på venstre, høyre, topp og bunn; vannrett oppe og nede, `lib/rail.ts`), som vises mens du drar, med den den lander
+    på i lime. Et kast i en retning fører den litt videre. Avstanden er til plassene, ikke til kantene (3.12): langs bunnen
+    er bunnkanten alltid nærmest, så en skinne dratt mot høyre der nede spratt tilbake. Én plass for alle sider (`pek:rail`). Bare ekte
     trykk drar. Grepet tar pekeren med en gang (`setPointerCapture`), en knapp først når pekeren har flyttet seg: Chrome
     sender klikket til elementet som holder pekeren, så å ta den med en gang ville gjort hvert klikk på en knapp til et
     klikk på skinnen.

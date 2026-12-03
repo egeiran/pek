@@ -1831,8 +1831,26 @@ async function main(): Promise<void> {
     await app.keyboard.press("Escape"); // the mode off
     await openHere("/");
     await waitFor("still on the left after a reload", async () => (await dockEdge()) === "left", 5000); // shown: the repo has active pins
-    await dragGrip({ x: 1250, y: 400 });
-    await waitFor("back on the right", async () => (await dockEdge()) === "right");
+    // To the bottom, and from there along it towards the right: the nearest place is the right, though the bottom edge
+    // is nearer (3.12). The places show while it is dragged, the one it lands on lit; held still first, so no throw.
+    await dragGrip({ x: 640, y: 760 });
+    await waitFor("at the bottom", async () => (await dockEdge()) === "bottom");
+    await app.waitForTimeout(800); // it has unrolled: the grip is where it will be
+    const grip = await app.locator("pek-overlay [data-testid=rail-grip]").boundingBox();
+    assert(grip, "the rail's grip");
+    const lit = app.locator("pek-overlay [data-testid=rail-place][data-target]");
+    await app.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await app.mouse.down();
+    await app.mouse.move(760, 780, { steps: 4 });
+    await waitFor("four places", async () => (await app.locator("pek-overlay [data-testid=rail-place]").count()) === 4);
+    assertEqual(await lit.getAttribute("data-edge"), "bottom", "still nearest the bottom");
+    await app.mouse.move(1200, 780, { steps: 6 });
+    await waitFor("the right is lit", async () => (await lit.getAttribute("data-edge")) === "right");
+    await app.waitForTimeout(250);
+    await app.screenshot({ path: join(shotsDir, "35-rail-places.png") });
+    await app.mouse.up();
+    await waitFor("on the right", async () => (await dockEdge()) === "right");
+    assertEqual(await app.locator("pek-overlay [data-testid=rail-place]").count(), 0, "the places are gone");
   });
 
   await step("the pin list (#30): this page first, then the other pages; a pin on another page is opened there", async () => {
