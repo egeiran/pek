@@ -18,6 +18,7 @@ import { inPek, isPekHost, isReferenceGesture, onArm, refMode, requestHide, requ
 import { selectorFor } from "@/lib/selector";
 import { caretAt, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { send, whileHidden } from "@/lib/send";
+import { ShiftHold } from "@/lib/shift-hold";
 import { rememberScroll, stagePictures } from "@/lib/stage";
 import { BankPanel } from "./BankPanel";
 import { CheckIcon, CloseIcon, Kbd, LibraryIcon, PagePlusIcon, PointerIcon, StackIcon } from "@/lib/ui/icons";
@@ -107,8 +108,9 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [capturing, setCapturing] = useState(false);
-  /** ⇧ over the page while a reference is open: the box fades and lets the click through (#35). */
-  const [duck, setDuck] = useState(false);
+  /** ⇧ is held, not just for a capital letter: an open reference can take more, so its box is see-through (#35). */
+  const [shiftHeld, setShiftHeld] = useState(false);
+  const duck = shiftHeld && draft?.kind === "element" && !draft.saving && !draft.adding;
   /** «＋ N like til» is under the pointer: show which they are. */
   const [showAlike, setShowAlike] = useState(false);
   /** A press that adds or takes away an element, and where it went down: the whole of it is Pek's. */
@@ -258,7 +260,6 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
 
   const cancel = useCallback(() => {
     setDraft(null);
-    setDuck(false);
     setShowAlike(false);
     history.current.forget("note");
   }, []);
@@ -527,6 +528,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     const onPointerMove = (event: PointerEvent) => {
       if (!event.isTrusted) return;
       pointer.current = { x: event.clientX, y: event.clientY };
+      if (!event.shiftKey) hold.up();
       const current = gesture.current;
       if (current && event.isPrimary) {
         if (!(event.buttons & 1)) {
@@ -546,12 +548,11 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         return;
       }
       if (picksWith(event)) {
-        if (!draftRef.current?.adding) setDuck(true);
+        if (event.shiftKey) hold.moved();
         setHover(elementAt(event.clientX, event.clientY));
         return;
       }
       if (draftRef.current) {
-        setDuck(false);
         setHover((currentHover) => (currentHover ? null : currentHover));
         return;
       }
@@ -559,7 +560,12 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       if (active(event)) setHover(elementAt(event.clientX, event.clientY));
       else setHover((currentHover) => (currentHover ? null : currentHover));
     };
+    const hold = new ShiftHold(setShiftHeld);
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isTrusted) {
+        if (event.key === "Shift" && !event.metaKey && !event.ctrlKey) hold.down();
+        else if (event.key !== "Alt") hold.typed(); // ⌥⇧ is how the reference was opened, and adds to it too
+      }
       // «＋ Flere» (#35): the box is away, so Esc and Enter go back to it; the page does not see them.
       if (draftRef.current?.adding && event.isTrusted && !event.isComposing && (event.key === "Escape" || event.key === "Enter")) {
         event.preventDefault();
@@ -594,10 +600,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     };
     const onKeyUp = (event: KeyboardEvent) => {
       // ⇧ let go, also while the cursor is in our own field (it usually is, #35): the box comes back.
-      if (event.key === "Shift" && event.isTrusted) {
-        setDuck(false);
-        if (draftRef.current && !draftRef.current.adding) setHover(null);
-      }
+      if (event.key === "Shift" && event.isTrusted) hold.up();
       if (isOurs(event)) {
         event.stopImmediatePropagation();
         return;
@@ -615,17 +618,29 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     window.addEventListener("keyup", onKeyUp, options);
     for (const type of ISOLATED) window.addEventListener(type, onIsolated, options);
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    window.addEventListener("blur", endGesture);
+    const onBlur = () => {
+      endGesture();
+      hold.up();
+    };
+    window.addEventListener("blur", onBlur);
     return () => {
+      hold.up();
       for (const type of BLOCKED) window.removeEventListener(type, onPointer as EventListener, options);
       window.removeEventListener("pointermove", onPointerMove, options);
       window.removeEventListener("keydown", onKeyDown, options);
       window.removeEventListener("keyup", onKeyUp, options);
       for (const type of ISOLATED) window.removeEventListener(type, onIsolated, options);
       window.removeEventListener("scroll", onScroll, { capture: true });
-      window.removeEventListener("blur", endGesture);
+      window.removeEventListener("blur", onBlur);
     };
   }, [host, isOurs, elementAt, open, openText, cancel, save, disarm, toggleItem, setAdding]);
+
+  // ⇧ held: what is under the pointer gets its sight at once, also under the see-through box; let go, it goes.
+  useEffect(() => {
+    const at = pointer.current;
+    if (duck) setHover(at ? elementAt(at.x, at.y) : null);
+    else if (draftRef.current && !draftRef.current.adding) setHover(null);
+  }, [duck, elementAt]);
 
   // The page under an element, whatever the look: the sight's glow is stronger on light pages.
   const groundOf = (el: Element): Surface => surfaceFor(backgroundsOf(el), pagePrefersDark());

@@ -1415,9 +1415,16 @@
 
 /* ---------- several elements in one (#35, plan §7.13) ---------- */
 
-/* ⇧ over the page: the box fades and lets the click through to what it covers. */
+/*
+ * ⇧ held: the box is see-through and lets the click through to what it covers: more can be picked. The entry animation
+ * must let go of the opacity when it is done: with its usual fill (both) it kept 1, and the box never faded (3.12).
+ */
 .pek-popover {
   transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.pek-popover.pek-enter {
+  animation-fill-mode: backwards;
 }
 
 .pek-popover[data-duck],

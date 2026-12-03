@@ -24,6 +24,7 @@ import { selectorFor } from "@/lib/selector";
 import { textIndex, type TextIndex, type TextQuote } from "@/lib/text-quote";
 import { caretAt, describeText, holderOf, locateText, pointInRects, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { send, whileHidden } from "@/lib/send";
+import { ShiftHold } from "@/lib/shift-hold";
 import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
 import { plainText, Rich } from "@/lib/ui/rich";
 import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
@@ -265,8 +266,9 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const [extend, setExtend] = useState<Extend | null>(null);
   const extendRef = useRef(extend);
   extendRef.current = extend;
-  /** ⇧ over the page while a pin is being written: the box fades and lets the click through (#35). */
-  const [duck, setDuck] = useState(false);
+  /** ⇧ is held, not just for a capital letter: a pin being written can take more, so its box is see-through (#35). */
+  const [shiftHeld, setShiftHeld] = useState(false);
+  const duck = shiftHeld && canTakeMore(draft) && !draft.saving && !draft.adding;
   /** «＋ N like til» is under the pointer: show which they are. */
   const [showAlike, setShowAlike] = useState(false);
   /** A press Pek took to add or take away an element: its release and click are Pek's too. */
@@ -1688,17 +1690,17 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     };
     const onMove = (event: MouseEvent) => {
       pointer.current = { x: event.clientX, y: event.clientY };
+      if (event.isTrusted && !event.shiftKey) hold.up();
       if (gesture.current?.moved) return;
       if (isReferenceGesture(event) || refMode.armed || refMode.drafting) {
         if (hoverRef.current) setHover(null);
         return;
       }
       if (picksWith(event)) {
-        if (!extendRef.current && !draftRef.current?.adding) setDuck(true);
+        if (event.shiftKey) hold.moved();
         hoverElement(event.target instanceof Element ? event.target : null);
         return;
       }
-      if (event.isTrusted) setDuck(false);
       const pointing = event.altKey || modeRef.current;
       if (!pointing || draftRef.current) {
         // A draft is open: only what is being added is lit.
@@ -1707,7 +1709,12 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       }
       hoverElement(isOurs(event) ? null : event.target instanceof Element ? event.target : null);
     };
+    const hold = new ShiftHold(setShiftHeld);
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isTrusted) {
+        if (event.key === "Shift" && !event.altKey && !event.metaKey && !event.ctrlKey) hold.down();
+        else hold.typed();
+      }
       // «＋ Flere», or a saved pin being changed (#35): the box is away, so Esc and Enter are the bar's. The page's
       // own (a modal, a form) do not see them.
       // Not while a reference is being written, in the other host, or the picker is open: those keys are theirs.
@@ -1788,10 +1795,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     };
     const onKeyUp = (event: KeyboardEvent) => {
       // ⇧ let go, also while the cursor is in our own field (it usually is, #35): the box comes back.
-      if (event.key === "Shift" && event.isTrusted) {
-        setDuck(false);
-        if (draftRef.current && !draftRef.current.adding) setHover(null);
-      }
+      if (event.key === "Shift" && event.isTrusted) hold.up();
       if (isOurs(event)) {
         event.stopImmediatePropagation();
         return;
@@ -1823,7 +1827,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     };
     const onBlur = () => {
       setHover(null);
-      setDuck(false);
+      hold.up();
       pickPress.current = null;
       setAltHeld(false);
       endGesture();
@@ -1844,6 +1848,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     window.addEventListener("blur", onBlur);
     for (const type of MODE_BLOCKED_EVENTS) window.addEventListener(type, onModeBlocked, options);
     return () => {
+      hold.up();
       for (const type of BLOCKED_POINTER_EVENTS) window.removeEventListener(type, onPointer as EventListener, options);
       window.removeEventListener("mousemove", onMove, options);
       window.removeEventListener("pointermove", onPointerMove, options);
@@ -1861,6 +1866,14 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     textareaRef.current?.focus();
     if (draft.mode === "edit") textareaRef.current?.select(); // type to replace, arrows to adjust
   }, [draft?.el, draft?.saving, draft?.mode, draft?.quote?.range, draft?.adding]);
+
+  // ⇧ held: what is under the pointer gets its sight at once, also under the see-through box; let go, it goes.
+  useEffect(() => {
+    if (duck) {
+      const at = pointer.current;
+      hoverElement(at ? (document.elementsFromPoint(at.x, at.y).find((el) => !isPekHost(el)) ?? null) : null);
+    } else if (draftRef.current && !draftRef.current.adding) setHover(null);
+  }, [duck, hoverElement]);
 
   // Changing a saved pin's elements (#35) gives way to anything else that opens, and to another page.
   const otherOpen = draft !== null || picker !== null || list !== null || openPin !== null;

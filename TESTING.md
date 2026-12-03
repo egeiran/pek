@@ -13,7 +13,9 @@ Last extensionen på nytt, start daemonen på nytt (protokoll 9), og start Claud
 første elementet og det første bildet.
 
 - [ ] **⇧-klikk:** ⌥-klikk på en knapp i et kort, og ⇧-klikk på knappen i et annet. Begge får ramme og tall, boksen sier
-      «2 elementer», og siden merker ingenting. ⇧-klikk igjen tar det bort. Store bokstaver i feltet virker som før.
+      «2 elementer», og siden merker ingenting. ⇧-klikk igjen tar det bort.
+- [ ] **Hold ⇧:** boksen blir gjennomsiktig, og det du peker på, får «＋», uten at du flytter musa. Slipp: boksen er
+      tilbake. Skriv en stor bokstav: boksen blinker ikke.
 - [ ] **Like:** «＋ N like til» i boksen. Hold pekeren over: de rammes inn. Klikk: de er med.
 - [ ] **«＋ Flere»:** boksen blir en smal linje nederst. Vanlige klikk legger til og tar bort, også på lenker. Enter eller
       Esc går tilbake til boksen, med det du hadde skrevet.

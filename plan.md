@@ -644,7 +644,9 @@ lagret pin. Én ting er det vanligste, og det er uendret.
 - **Legge til:** boksen åpnes på det første elementet, som før. Så **⇧-klikk** på siden (i og utenfor Pek-modus), eller
   **«＋ Flere»** i boksen, der vanlige klikk legger til og tar bort. ⌥⇧ er fortsatt en referanse på en dev-side, og ⌥-klikk
   peker på noe nytt (men kaster aldri et utvalg: boksen ber deg lagre, avbryte eller holde ⇧).
-  - **Boksen viker:** ⇧ med pekeren over siden gjør boksen nesten gjennomsiktig og lar klikket gå gjennom; «＋ Flere»
+  - **Boksen viker:** hold ⇧ (220 ms, `lib/shift-hold.ts`), så blir boksen gjennomsiktig og slipper klikket gjennom, og det
+    under pekeren får siktet med «＋», også uten at musa flyttes: det sier at man kan velge flere (3.12). En stor bokstav
+    er ikke å holde: kommer det en tast til, er ⇧ skriving til den slippes, også om musa dultes borti. «＋ Flere»
     bytter den med en smal linje nederst (Ferdig med klikk, Enter eller Esc; ordene i boksen er der når den kommer igjen).
   - **Tall:** har pinen flere, får hvert element et firkantet tall i hjørnet (prikkene er runde). Et klikk på tallet
     tar elementet bort, siden det kan være dekket av sine egne barn. Tas det første bort, blir det neste det første.

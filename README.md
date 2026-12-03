@@ -130,7 +130,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 - **Endre en pin:** blyanten på kortet gjør kommentaren til et felt (Enter lagrer, Esc avbryter), så lenge pinen ikke er
   ferdig. Er den allerede levert til en økt, får økten den nye teksten med neste melding der.
 - **Flere elementer i én pin:** pek på det første, og ⇧-klikk på de andre (eller «＋ Flere», så holder vanlige klikk).
-  Boksen viker mens du velger. Er det samme ting flere steder, som knappen i hvert kort, står «＋ 2 like til» i boksen;
+  Holder du ⇧, blir boksen gjennomsiktig, så du ser hva som er under. Er det samme ting flere steder, som knappen i hvert kort, står «＋ 2 like til» i boksen;
   hold pekeren over for å se hvilke. Hvert element får et tall, og et klikk på tallet tar det bort. Prikken står på det
   første, og kortet viser alle. «＋» på kortet legger til i en pin du har lagret. Agenten får alle elementene og ett
   bilde med de samme tallene.

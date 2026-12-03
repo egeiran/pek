@@ -2082,6 +2082,27 @@ async function main(): Promise<void> {
     await app.locator("pek-overlay").waitFor({ state: "attached" });
     await altClick(app, buyButton("etiopia"));
 
+    // ⇧ held, without moving the mouse: the box is see-through, and what is under the pointer gets its sight (3.12).
+    const box = app.locator("pek-overlay .pek-popover");
+    const opacity = async () => Number(await box.evaluate((el) => getComputedStyle(el).opacity));
+    await waitFor("the box has come in", async () => (await opacity()) === 1);
+    const beside = await center(app, buyButton("kenya"));
+    await app.mouse.move(beside.x, beside.y, { steps: 2 });
+    await app.keyboard.down("Shift");
+    await waitFor("see-through", async () => (await opacity()) < 0.3);
+    await waitFor("the sight says ＋", async () => (await app.locator("pek-overlay .pek-label").innerText()).startsWith("＋"));
+    await app.screenshot({ path: join(shotsDir, "35-shift.png") });
+    await app.keyboard.up("Shift");
+    await waitFor("back again", async () => (await opacity()) === 1);
+    assertEqual(await app.locator("pek-overlay .pek-label").count(), 0, "the sight is gone");
+    // A capital letter is not holding ⇧, also when it stays down and the mouse is nudged.
+    await app.keyboard.down("Shift");
+    await app.keyboard.press("D");
+    await app.mouse.move(beside.x + 3, beside.y, { steps: 3 });
+    await app.waitForTimeout(500);
+    assertEqual(await opacity(), 1, "typing a capital letter");
+    await app.keyboard.up("Shift");
+    await app.keyboard.press("Backspace");
     await shiftClick(app, buyButton("colombia"));
     await waitFor("two frames", async () => (await picked(app).count()) === 2);
     assert((await app.locator("pek-overlay .pek-popover__label").innerText()).startsWith("2 elementer"), "the box says how many");
@@ -2239,6 +2260,12 @@ async function main(): Promise<void> {
     // Esc while Pek scrolls to the pictures: nothing is saved, and the scroll is back (review 2.12).
     const none = refsOnDisk().length;
     await refClick(site, ".plan:nth-of-type(1)");
+    // ⇧ held: the box is see-through here too.
+    const refBox = site.locator("pek-refs .pek-ref-popover");
+    await site.keyboard.down("Shift");
+    await waitFor("see-through", async () => Number(await refBox.evaluate((el) => getComputedStyle(el).opacity)) < 0.3);
+    await site.keyboard.up("Shift");
+    await waitFor("back again", async () => Number(await refBox.evaluate((el) => getComputedStyle(el).opacity)) === 1);
     await site.locator("pek-refs [data-testid=add-alike]").click();
     await site.locator("pek-refs .pek-ref-popover textarea").click();
     await site.keyboard.press("Enter");
