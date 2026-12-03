@@ -33,6 +33,7 @@ function Thumb({ item, mark }: { item: LibraryItem; mark: "check" | "plus" | nul
   return (
     <>
       {item.thumb ? <img src={item.thumb} alt="" /> : <span className="pek-lib-card__none">{item.host}</span>}
+      {item.pictures > 1 && <span className="pek-lib-card__pictures" data-testid="library-pictures">{item.pictures} bilder</span>}
       {mark && <span className="pek-lib-card__mark" aria-hidden="true">{mark === "check" ? <CheckIcon /> : <PlusIcon />}</span>}
     </>
   );
@@ -503,7 +504,6 @@ function Library() {
               <div className="pek-lib-card__meta">
                 <span className="pek-lib-card__host">{item.host}</span>
                 {item.kind === "text" && <span className="pek-lib-card__kind">tekst</span>}
-                {item.pictures > 1 && <span className="pek-lib-card__kind" data-testid="library-pictures">{item.pictures} bilder</span>}
                 <span className="pek-lib-card__expiry" data-soon={expiry.soon}>
                   {expiry.text}
                 </span>

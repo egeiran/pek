@@ -205,7 +205,7 @@ const ITEM_WIDTHS = [1600, 1200, 900, 600] as const;
 const ITEM_BYTES = 1_800_000;
 const SMALL_WIDTH = 480;
 /** The card: the proportions of a thumbnail in the library. */
-const MOSAIC = { width: 320, height: 200, gap: 4 } as const;
+const MOSAIC = { width: 320, height: 240, gap: 4 } as const;
 /** What one save may weigh as base64, of the daemon's 20 MB. */
 const SAVE_BUDGET = 17_000_000;
 

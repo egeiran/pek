@@ -671,7 +671,7 @@ lagret pin. Én ting er det vanligste, og det er uendret.
     ikke lot seg ta, mangler bare (toasten sier det). Esc underveis avbryter, og ingenting lagres. Bildene ligger i background
     til akkurat den lagringen (egen id og dokument) og går aldri tilbake til siden. Hvert er maks 1,8 MB (skaleres ned), og alt sammen maks 17 MB av daemonens 20.
   - **Kortet** er en mosaikk background lager som miniatyr (én stor, to små, «+N»), så biblioteket, popoveren og valgene
-    viser den uten egen kode. «4 bilder» står på kortet. Bevegelse er bare av det første.
+    viser den uten egen kode. «4 bilder» står i hjørnet av bildet. Bevegelse er bare av det første.
 - **Skjermbilder bare av fanen som spør** (gjelder alle): `captureVisibleTab` tar den fanen som vises i vinduet, så Pek
   sjekker før og etter at det er riktig fane og samme nettsted, ellers blir det ikke noe bilde. Over Chromes grense på to i
   sekundet venter Pek og prøver igjen; før mistet en pin nummer tre i samme sekund bildet uten et ord.
