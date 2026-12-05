@@ -172,8 +172,11 @@ export interface RequestMap {
   draftTarget: { request: Record<string, never>; response: DraftTarget | null };
   /** Motion (plan §7.11): a few frames of the element over ~2 s, kept by background for the next save. */
   recordFilmstrip: { request: { rect: Rect; viewport: { width: number; height: number } }; response: { frames: number } };
-  /** Whether Chrome lets Pek record this tab now (#40): the wake key or the icon was used here, on this origin. */
-  canRecord: { request: Record<string, never>; response: { ok: boolean } };
+  /**
+   * Whether Chrome lets Pek record this tab now (#40): the wake key or the icon was used here, on this origin. `verify`
+   * (a click on «Ta opp bevegelse», before the countdown): ask Chrome itself too.
+   */
+  canRecord: { request: { verify?: boolean }; response: { ok: boolean } };
   /** The wake key as Chrome has it now ("⌥⇧P"), "" when none is set (#40). */
   wakeShortcut: { request: Record<string, never>; response: { shortcut: string } };
   /**

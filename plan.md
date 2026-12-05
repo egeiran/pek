@@ -601,7 +601,7 @@ etterpå. Spikes: `spikes/s10-references/`.
   Boksen spør når den åpnes: uten påkalling er knappen grå med «Opptak krever ⌥⇧P i fanen» (den ekte snarveien fra
   `chrome.commands`, eller «Pek-ikonet» når ingen er satt). Hurtigtasten og ikonet spør først fanen om en boks er åpen;
   da gir de bare tillatelsen (Pek-modus slås ikke av eller på, notatet står), og du klikker for å ta opp. Sier Chrome
-  likevel nei, går knappen tilbake til grå. Nedtellingen ligger i `lib/motion.ts`, så pin-boksen kan bruke den.
+  likevel nei (Chrome spørres før nedtellingen), går knappen tilbake til grå. Nedtellingen ligger i `lib/motion.ts`, så pin-boksen kan bruke den.
   Opptaket venter i `storage.session` (overlever at service workeren sovner mens du skriver notatet); er det borte
   likevel, sier toasten det. Nye tillatelser: `tabCapture`, `offscreen`.
 
@@ -833,13 +833,13 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   (`#rrggbb`) og font, siden Pek ikke kan hente et bilde (§5, §6, §7.11, §12). Skillene ber agenten fylle dem ut.
 - [ ] Inkonsekvenser: det Pek tilbyr, skal virke der det tilbys ([#40](https://github.com/egeiran/pek/issues/40), 5.12),
   i åtte PR-er (A–H), med #39 (G) og #5 (H).
-  - [x] A: påkalling og de to vertene. Bevegelsesknappen er grå med «Opptak krever ⌥⇧P i fanen» til tasten eller ikonet er
+  - [ ] A: påkalling og de to vertene (bygget og testet, venter på brukerens sjekk med en ekte ⌥⇧P). Bevegelsesknappen er grå med «Opptak krever ⌥⇧P i fanen» til tasten eller ikonet er
     brukt, og tasten og ikonet gir bare tillatelsen mens en boks er åpen (§7.11). Den ekte snarveien i tekstene. Begge
     vertene er Peks (bibliotekets topplinje starter ingen pin). Et klikk med en boks åpen i Pek-modus når aldri siden: en
     tom boks viker, en med innhold blir stående og sier det, likt i begge vertene. Tekstreferanser fra en markering, ⌥⇧-dra
     alltid et område (også det første draget fra lytteren), «Fanget her» over en reload, «N nye» for alle nye pins i
-    fanen, aldri i inkognito. Avvik fra planen: ingen egen `getMediaStreamId`-sjekk før nedtellingen (en ubrukt strøm-id
-    kan stå i veien for opptaket); background ser origin i stedet, og feiler opptaket likevel, blir knappen grå igjen.
+    fanen, aldri i inkognito. Et klikk på «Ta opp bevegelse» spør Chrome (`getMediaStreamId`) før nedtellingen; den
+    ubrukte id-en står ikke i veien for opptaket etterpå (e2e). Sier Chrome nei, blir knappen grå igjen med en gang.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på

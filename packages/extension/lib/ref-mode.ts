@@ -2,8 +2,8 @@
 // capture UI is armed (⌥⇧P) or has a reference open, the overlay leaves the pointer and keys alone.
 // On other sites there is no overlay; the capture UI has this to itself.
 // `empty`: the open reference box has nothing that closing it would throw away; `adding`: its «＋ Flere» is on, so
-// plain presses add pictures to it (#35, #40).
-export const refMode = { armed: false, drafting: false, empty: true, adding: false };
+// plain presses add pictures to it; `takesMore`: ⇧-presses add pictures to it (an element box, #35, #40).
+export const refMode = { armed: false, drafting: false, empty: true, adding: false, takesMore: false };
 
 /** What closing a reference box would throw away (#40): the note, more pictures, a recorded motion. */
 export function refHasInput(draft: { note: string; more: readonly unknown[]; motion: { state: string } } | null): boolean {

@@ -1620,7 +1620,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         // A reference box is open in the other host (#40). A press that points at a pin (in Pek-modus, or with ⌥) never
         // reaches the page: an empty box gives way to it, and one with something in it stays and says so. Presses that
         // add pictures to the reference (⇧, «＋ Flere») are the box's.
-        if (refMode.adding || event.shiftKey || inPek(event) || !(modeRef.current || event.altKey)) return;
+        if (refMode.adding || (event.shiftKey && refMode.takesMore) || inPek(event) || !(modeRef.current || event.altKey)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.type !== "pointerdown" || !event.isTrusted || event.button !== 0) return;

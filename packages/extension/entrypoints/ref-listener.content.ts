@@ -76,5 +76,7 @@ export default defineContentScript({
       }
     };
     for (const type of GESTURE) ctx.addEventListener(window, type, onGesture as (event: Event) => void, { capture: true });
+    // The selection is kept as points on the screen: after a scroll they point at other words.
+    ctx.addEventListener(window, "scroll", () => (selection = null), { capture: true, passive: true });
   },
 });

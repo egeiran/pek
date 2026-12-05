@@ -161,6 +161,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     refMode.drafting = draft !== null;
     refMode.empty = !refHasInput(draft);
     refMode.adding = !!draft?.adding;
+    refMode.takesMore = draft?.kind === "element" && !draft.saving;
   }, [armed, draft]);
 
   const isOurs = useCallback((event: Event) => event.composedPath().includes(host), [host]);
@@ -271,6 +272,14 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const recordMotion = useCallback(async () => {
     const current = draftRef.current;
     if (!current || current.saving || busy(current.motion)) return;
+    // Chrome is asked before the countdown (#40): a «no» shows the key again at once, not after three seconds.
+    const allowed = await send("canRecord", { verify: true });
+    if (!allowed.ok || !allowed.data.ok) {
+      setCanRecord(false);
+      return;
+    }
+    const now = draftRef.current;
+    if (!now || now.saving || busy(now.motion)) return; // the box went, or started saving, while Chrome was asked
     const error = await runMotion({
       set: (motion) => setDraft((latest) => (latest ? { ...latest, motion } : latest)),
       stopped: () => !draftRef.current || draftRef.current.saving,
@@ -294,6 +303,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     refMode.drafting = false;
     refMode.empty = true;
     refMode.adding = false;
+    refMode.takesMore = false;
     setDraft(null);
     setShowAlike(false);
     history.current.forget("note");

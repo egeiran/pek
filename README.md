@@ -41,8 +41,9 @@ Claude Code ── pek mcp  (verktøy: list_pins, get_pin, …) ──┤
     på andres sider. Det er en egen extension-side i en iframe som siden ikke kan lese eller bygge inn selv, men den
     vises på skjermen.
   - **«Fang på alle sider»** (av som standard) legger i tillegg en liten lytter på alle sider unntatt dev-serverne og
-    sidene du har lagt i «aldri her». Den gjør ingenting før du *trykker* med ⌥⇧ (taster alene vekker den ikke), og
-    da tar den hele trykket selv, så siden ikke får det.
+    sidene du har lagt i «aldri her». Den vekker ingenting før du *trykker* med ⌥⇧ (taster alene vekker den ikke), og
+    da tar den hele trykket selv, så siden ikke får det. Før det noterer den bare hvor ditt siste vanlige drag startet
+    og sluttet (punkter på skjermen, ingen tekst), så et ⌥⇧-klikk i ord du nettopp markerte blir de ordene.
   - **Aldri i inkognito:** Pek slipper ikke inn der i det hele tatt (ingen overlay, skinne, boks eller lytter).
 - **Daemonen** (`pek start`) lytter bare på `127.0.0.1:4747`, krever et token på hvert kall, finner repoet bak
   dev-serveren ut fra porten, og lagrer pins som filer i repoets `.pek/` (lagt i `.git/info/exclude`).
@@ -214,8 +215,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   med `execCommand` i et felt du står i (se `plan.md` §12).
 - Fra en side som ikke er en dev-side godtar background bare: lagre en referanse, angre en fanget referanse fanen selv
   lagret de siste to minuttene, spørre om det finnes et åpent utkast (bare adressen til dev-siden), laste fangingen
-  (bare med «Fang på alle sider» på og siden ikke i «aldri her»), ta opp bevegelse, og be om en engangsnøkkel til
-  biblioteket. Pins, økter og banken leses aldri derfra. Biblioteket viser ingenting uten en slik nøkkel.
+  (bare med «Fang på alle sider» på og siden ikke i «aldri her»), ta opp bevegelse og spørre om opptak er tillatt i
+  fanen, lese hurtigtasten for Pek-modus, holde «Fanget her» for fanen (bare det fanen selv lagret på den siden), og be
+  om en engangsnøkkel til biblioteket. Pins, økter og banken leses aldri derfra. Biblioteket viser ingenting uten en slik nøkkel.
 - Tekst fra siden (komponentnavn, selectorer) er data for agenten, ikke instrukser. Innhold fra andres sider (tekst,
   tittel, HTML, stiler, og notatet ditt når det ble skrevet på en annen side, der siden kan ha endret det) vises agenten
   bare inne i en merket `<untrusted>`-blokk, og MCP-serveren sier fra om det først i instruksjonene sine. Lengdene er

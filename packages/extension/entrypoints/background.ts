@@ -544,6 +544,20 @@ function invokedKey(tabId: number): string {
   return `pek:invoked:${tabId}`;
 }
 
+/**
+ * The address of the tab the wake key or the icon was used in. Chrome gives it with the tab (activeTab); if it did
+ * not, the page is asked, which activeTab allows too. Empty where Pek cannot run.
+ */
+async function invokedUrl(tab: Browser.tabs.Tab & { id: number }): Promise<string> {
+  if (tab.url) return tab.url;
+  try {
+    const [frame] = await browser.scripting.executeScript({ target: { tabId: tab.id }, func: () => location.href });
+    return typeof frame?.result === "string" ? frame.result : "";
+  } catch {
+    return "";
+  }
+}
+
 /** Whether a box (pin or reference) is open in the tab: then the wake key and the icon only let Pek record (#40). */
 async function boxOpen(tabId: number): Promise<boolean> {
   const answer = browser.tabs.sendMessage(tabId, { type: BOX_OPEN_MESSAGE }).catch(() => false);
@@ -583,7 +597,7 @@ async function invoke(tab: Browser.tabs.Tab | undefined): Promise<void> {
     await browser.runtime.openOptionsPage();
     return;
   }
-  const url = tab.url ?? "";
+  const url = await invokedUrl({ ...tab, id: tabId });
   const given = invocation(url);
   if (given) await browser.storage.session.set({ [invokedKey(tabId)]: given });
   if (await boxOpen(tabId)) {
@@ -809,11 +823,21 @@ const handlers: { [K in RequestType]: Handler<K> } = {
     await keepFilmstrip(tab.id, result.png);
     return { frames: result.frames };
   },
-  canRecord: async (_request, sender) => {
+  canRecord: async ({ verify }, sender) => {
     const tabId = sender.tab?.id;
     if (tabId === undefined || sender.tab?.incognito) return { ok: false };
     const key = invokedKey(tabId);
-    return { ok: invokedHere((await browser.storage.session.get(key))[key], sender.url ?? "") };
+    if (!invokedHere((await browser.storage.session.get(key))[key], sender.url ?? "")) return { ok: false };
+    if (!verify) return { ok: true };
+    try {
+      // Before the countdown, so a «no» from Chrome comes at once. The id is never used: it lapses by itself, and the
+      // recording asks for its own (both in one e2e run, #40).
+      await browser.tabCapture.getMediaStreamId({ targetTabId: tabId });
+      return { ok: true };
+    } catch {
+      await browser.storage.session.remove(key);
+      return { ok: false };
+    }
   },
   wakeShortcut: async () => ({ shortcut: wakeShortcut(await browser.commands.getAll()) }),
   capturedHere: async (request, sender) => {

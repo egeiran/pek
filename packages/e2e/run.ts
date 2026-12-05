@@ -23,7 +23,7 @@ import { runningPlayground } from "./playground.ts";
 
 /** The extension APIs the test calls inside the service worker. */
 declare const chrome: {
-  storage: { local: { set(items: Record<string, unknown>): Promise<void> } };
+  storage: { local: { set(items: Record<string, unknown>): Promise<void> }; session: { get(keys: null): Promise<Record<string, unknown>> } };
   runtime: { reload(): void };
   scripting: {
     getRegisteredContentScripts(filter?: { ids?: string[] }): Promise<{ id: string; excludeMatches?: string[] }[]>;
@@ -2524,6 +2524,91 @@ async function main(): Promise<void> {
     await waitFor("«N nye» counts it", async () => (await freshCount()) === start + 1);
   });
 
+  await step("#40: the permission to record goes with the origin: after another site and back, the box asks for the key again", async () => {
+    await closeTabsOn(FOREIGN);
+    const foreign = await context.newPage();
+    await foreign.goto(`${FOREIGN}/`, { waitUntil: "load" });
+    await pressIcon(FOREIGN);
+    await foreign.locator("pek-refs [data-testid=rail]").waitFor();
+    await refClick(foreign, ".cta");
+    await waitFor("ready on the same origin", async () => !(await foreign.locator("pek-refs [data-testid=record-motion]").isDisabled()));
+    await foreign.keyboard.press("Escape");
+    await foreign.goto(`${OTHER}/`, { waitUntil: "load" });
+    await foreign.goto(`${FOREIGN}/`, { waitUntil: "load" });
+    await refClick(foreign, ".cta"); // the idle listener again: this origin was left in between
+    await foreign.locator("pek-refs [data-testid=record-needs]").waitFor();
+    assertEqual(await foreign.locator("pek-refs [data-testid=record-motion]").isDisabled(), true, "off again");
+    await foreign.close();
+  });
+
+  await step("#40 on another site in Pek-modus: an empty box moves to the next click, one with a note stays (also for «hele siden»); ⌥-drag from a letter is an area", async () => {
+    await closeTabsOn(OTHER);
+    const other = await context.newPage();
+    await other.goto(`${OTHER}/`, { waitUntil: "load" });
+    await pressIcon(OTHER); // «aldri her» stops the listener only: the icon still works
+    await other.locator("pek-refs [data-testid=rail]").waitFor();
+    const label = other.locator("pek-refs .pek-ref-popover .pek-popover__label");
+    const note = other.locator("pek-refs .pek-ref-popover textarea");
+    const heading = await center(other, ".card h3");
+    await other.mouse.click(heading.x, heading.y);
+    await note.waitFor();
+    assert(!(await label.innerText()).includes("button.cta"), `the heading first: ${await label.innerText()}`);
+    const button = await center(other, ".cta");
+    await other.mouse.click(button.x, button.y); // empty: it moves
+    await waitFor("moved to the button", async () => (await label.innerText()).includes("button.cta"));
+    await note.focus();
+    await other.keyboard.type("knappen");
+    // With a note: it stays. Clicked where the box is not (it may cover the heading now).
+    const size = other.viewportSize();
+    assert(size, "no viewport");
+    await other.mouse.click(size.width - 30, size.height - 30);
+    await waitFor("it says why", async () => (await other.locator("pek-refs .pek-toast").textContent({ timeout: 300 }).catch(() => ""))?.includes("referansen først"));
+    assert((await label.innerText()).includes("button.cta"), "still on the button");
+    await other.locator("pek-refs [data-testid=page-ref]").click(); // «hele siden» keeps the note too
+    await other.waitForTimeout(300);
+    assert((await label.innerText()).includes("button.cta"), "«hele siden» did not take its place");
+    assertEqual(await note.inputValue(), "knappen", "the note is kept");
+    await note.focus();
+    await other.keyboard.press("Meta+A");
+    await other.keyboard.press("Backspace");
+    await other.keyboard.press("Escape");
+    await waitFor("box closed", async () => (await note.count()) === 0);
+    const words = await wordsAt(other, ".card p", "delete the repository");
+    await other.keyboard.down("Alt");
+    await drag(other, words.start, { x: words.end.x, y: words.end.y + 30 });
+    await other.keyboard.up("Alt");
+    await note.waitFor();
+    assert((await label.innerText()).includes("område"), `⌥-drag from a letter: ${await label.innerText()}`);
+    await other.keyboard.press("Escape");
+    await waitFor("box closed", async () => (await note.count()) === 0);
+    await other.close();
+  });
+
+  await step("#40 in Pek-modus on localhost: the library's «−» folds it, and «Angre» in a reference's toast takes it back, with no pin", async () => {
+    await openHere("/");
+    await pekMode(worker, APP);
+    await modePill.waitFor();
+    await app.locator("pek-overlay [data-testid=rail-library]").click();
+    await app.locator("pek-refs [data-testid=bank-panel]").waitFor();
+    await app.locator('pek-refs .pek-bank__bar button[aria-label="Fold sammen"]').click();
+    await app.locator("pek-refs [data-testid=bank-pill]").waitFor();
+    await app.locator("pek-refs .pek-bank__pill").click(); // open again, and close: the next one opens as a panel
+    await app.locator("pek-refs [data-testid=bank-panel]").waitFor();
+    await app.locator('pek-refs .pek-bank__bar button[aria-label="Lukk biblioteket"]').click();
+    await waitFor("library closed", async () => (await app.locator("pek-refs [data-testid=bank-panel]").count()) === 0);
+    assertEqual(await app.locator("pek-overlay .pek-popover textarea").count(), 0, "no pin box from the library's buttons");
+    const before = refsOnDisk().length;
+    await refClick(app, "section h1");
+    await app.keyboard.type("angres");
+    await app.keyboard.press("Enter");
+    await waitFor("saved", () => refsOnDisk().length === before + 1);
+    await app.locator("pek-refs .pek-toast__action", { hasText: "Angre" }).click();
+    await waitFor("undone", () => refsOnDisk().length === before);
+    assertEqual(await app.locator("pek-overlay .pek-popover textarea").count(), 0, "no pin box from the toast");
+    await app.keyboard.press("Escape");
+    await waitFor("mode off", async () => (await modePill.count()) === 0);
+  });
+
   await context.close();
 
   // Tabs that were open before install/update (plan §7.1). Playwright's --load-extension cannot
@@ -2536,6 +2621,7 @@ async function main(): Promise<void> {
       ...(HEADED ? [] : ["--headless=new"]),
       "--remote-debugging-port=0",
       "--enable-unsafe-extension-debugging",
+      "--host-resolver-rules=MAP foreign.test 127.0.0.1, MAP other.test 127.0.0.1",
       `--user-data-dir=${tempDir("pek-e2e-profile-")}`,
       "--no-first-run",
       "--no-default-browser-check",
@@ -2561,6 +2647,7 @@ async function main(): Promise<void> {
   const cdp = await browser.newBrowserCDPSession();
   const install = async () => ((await cdp.send("Extensions.loadUnpacked" as never, { path: EXT_PLAIN } as never)) as { id: string }).id;
   let openTab: Page | undefined;
+  let plainId: string | undefined;
 
   async function saveInOpenTab(comment: string): Promise<Pin> {
     assert(openTab, "no open tab");
@@ -2592,6 +2679,7 @@ async function main(): Promise<void> {
     await tab.goto(`${APP}/`, { waitUntil: "networkidle" });
     assertEqual(await tab.locator("pek-overlay").count(), 0, "overlay before install");
     const extensionId = await install();
+    plainId = extensionId;
     await waitFor("overlay injected into the open tab", async () => (await tab.locator("pek-overlay").count()) === 1, 8000);
 
     const options = await cdpContext.newPage();
@@ -2641,6 +2729,32 @@ async function main(): Promise<void> {
       tab.evaluate((t) => (window as unknown as { find(s: string, caseSensitive: boolean, backwards: boolean, wrapAround: boolean): boolean }).find(t, false, false, true), text);
     assertEqual(await finds("lagt inn før installasjon"), false, "window.find for a comment in the list");
     assertEqual(await finds("Kaffebaren"), true, "window.find for the page's own text (the check works)");
+  });
+
+  await step("the normal build (#40): the icon on another site lets Pek record there through activeTab alone; a reload keeps it, another origin does not", async () => {
+    assert(plainId, "no extension id");
+    const id = plainId;
+    const tab = await cdpContext.newPage();
+    await tab.goto(`${FOREIGN}/`, { waitUntil: "load" });
+    const invokedOrigins = async () => {
+      const sw = await waitFor("the service worker", () => cdpContext.serviceWorkers().find((w) => w.url().includes(id)) ?? null, 8000);
+      const all = await sw.evaluate(() => chrome.storage.session.get(null));
+      return Object.entries(all)
+        .filter(([key]) => key.startsWith("pek:invoked:"))
+        .map(([, value]) => (value as { origin?: string }).origin);
+    };
+    const { targetInfos } = (await cdp.send("Target.getTargets", { filter: [{ type: "tab" }] } as never)) as unknown as { targetInfos: { targetId: string; url: string }[] };
+    const target = targetInfos.find((info) => info.url.startsWith(FOREIGN));
+    assert(target, "no tab target");
+    await cdp.send("Extensions.triggerAction" as never, { id, targetId: target.targetId } as never);
+    await tab.locator("pek-refs").waitFor({ state: "attached" });
+    await waitFor("remembered for its origin", async () => (await invokedOrigins()).includes(FOREIGN), 5000);
+    await tab.reload({ waitUntil: "load" });
+    await tab.waitForTimeout(500);
+    assert((await invokedOrigins()).includes(FOREIGN), "kept over a reload on the same origin");
+    await tab.goto(`${OTHER}/`, { waitUntil: "load" });
+    await waitFor("forgotten on another origin", async () => !(await invokedOrigins()).includes(FOREIGN), 5000);
+    await tab.close();
   });
 }
 
