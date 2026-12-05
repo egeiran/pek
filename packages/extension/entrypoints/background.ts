@@ -3,9 +3,12 @@
 import { referenceExpiresAt, type BankReference, type Pick, type Pin } from "@pek/shared";
 import { LIMITS } from "@pek/shared/limits";
 import { cleanFrames, cleanMarks, coverSource, cropRect, framesInCrop, marksInCrop, mosaic, type Frame, type Rect } from "@/lib/crop";
-import type { DraftTarget, LibraryItem, Message, PekErrorCode, PinCrop, ReferenceChip, RequestMap, RequestType, Result, SuggestionItem } from "@/lib/messages";
+import type { CapturedItem, DraftTarget, LibraryItem, Message, PekErrorCode, PinCrop, ReferenceChip, RequestMap, RequestType, Result, SuggestionItem } from "@/lib/messages";
 import { addressOnly } from "@/lib/design-capture";
+import { invocation, invokedHere } from "@/lib/invoked";
 import { MODE_MESSAGE } from "@/lib/mode";
+import { BOX_OPEN_MESSAGE, INVOKED_MESSAGE } from "@/lib/ref-mode";
+import { actionTitle, wakeShortcut } from "@/lib/shortcut";
 import { isDevUrl, isNeverHere, listenerExcludes, normalizeRefSettings, REF_SETTINGS_KEY } from "@/lib/ref-settings";
 import { DEV_MATCHES, normalizeSettings, SCREENSHOT_ORIGINS, SETTINGS_KEY } from "@/lib/settings";
 
@@ -533,43 +536,107 @@ async function injectCapture(tabId: number, arm: boolean): Promise<void> {
   if (arm) await browser.tabs.sendMessage(tabId, { type: "pek:arm-capture" }).catch(() => {});
 }
 
-/** The wake key (⌥⇧P): Pek-modus in this tab. Dev pages have the overlay already; others get the capture UI. */
-async function wake(tab: Browser.tabs.Tab | undefined): Promise<void> {
+/**
+ * Where the wake key or the icon was used, per tab (#40): Chrome lets Pek record a tab (tabCapture) only after that,
+ * and only while it stays on that origin. In the session store, so a sleeping service worker does not forget it.
+ */
+function invokedKey(tabId: number): string {
+  return `pek:invoked:${tabId}`;
+}
+
+/** Whether a box (pin or reference) is open in the tab: then the wake key and the icon only let Pek record (#40). */
+async function boxOpen(tabId: number): Promise<boolean> {
+  const answer = browser.tabs.sendMessage(tabId, { type: BOX_OPEN_MESSAGE }).catch(() => false);
+  const timeout = new Promise<false>((resolve) => setTimeout(() => resolve(false), 400));
+  return (await Promise.race([answer, timeout])) === true;
+}
+
+/** The overlay's content scripts in one dev tab that does not have them (opened before an install, a dead script). */
+async function injectOverlay(tabId: number): Promise<void> {
+  for (const script of browser.runtime.getManifest().content_scripts ?? []) {
+    if (!script.js?.length) continue;
+    const world = (script as { world?: "MAIN" | "ISOLATED" }).world ?? "ISOLATED";
+    // The manifest's own content script paths; WXT types `files` as its known public paths.
+    await browser.scripting.executeScript({ target: { tabId }, files: script.js as never[], world });
+  }
+}
+
+/** A page Pek cannot run on (chrome://, the Web Store, a PDF): the icon says so for a moment, instead of nothing. */
+async function cannotRunHere(tabId: number): Promise<void> {
+  await browser.action.setBadgeText({ tabId, text: "×" }).catch(() => {});
+  await browser.action.setTitle({ tabId, title: "Pek kan ikke kjøre på denne siden (chrome://, Chrome Web Store og PDF-er er stengt for utvidelser)" }).catch(() => {});
+  setTimeout(() => {
+    void browser.action.setBadgeText({ tabId, text: "" }).catch(() => {});
+    void browser.commands.getAll().then((commands) => browser.action.setTitle({ tabId, title: actionTitle(wakeShortcut(commands)) })).catch(() => {});
+  }, 4000);
+}
+
+/**
+ * The wake key and the toolbar icon (#30, #40), one way for both: Pek-modus in this tab, on or off. With a box open,
+ * only the permission to record is given (the mode is left as it is, and nothing under the box changes). Not set up
+ * yet: the settings, where the token goes. A page Pek cannot run on: the icon says so.
+ */
+async function invoke(tab: Browser.tabs.Tab | undefined): Promise<void> {
   if (tab?.id === undefined || tab.incognito) return;
-  if (isDevUrl(tab.url ?? "")) {
+  const tabId = tab.id;
+  if (!(await settings()).token) {
+    await browser.runtime.openOptionsPage();
+    return;
+  }
+  const url = tab.url ?? "";
+  const given = invocation(url);
+  if (given) await browser.storage.session.set({ [invokedKey(tabId)]: given });
+  if (await boxOpen(tabId)) {
+    await browser.tabs.sendMessage(tabId, { type: INVOKED_MESSAGE }).catch(() => {});
+    return;
+  }
+  if (isDevUrl(url)) {
     // Your own page: Pek-modus for pins (plan §7.12). ⌥⇧ still captures a reference there.
-    await browser.tabs.sendMessage(tab.id, { type: MODE_MESSAGE }).catch(() => {});
+    const toggled = await browser.tabs.sendMessage(tabId, { type: MODE_MESSAGE }).then(
+      () => true,
+      () => false,
+    );
+    if (toggled) return;
+    // No overlay to answer (a tab from before an install, or an orphaned script): put it there, then toggle.
+    try {
+      await injectOverlay(tabId);
+      await browser.tabs.sendMessage(tabId, { type: MODE_MESSAGE });
+    } catch (error) {
+      console.warn("[pek] could not start Pek-modus in this tab", error);
+      await cannotRunHere(tabId);
+    }
     return;
   }
   try {
-    await injectCapture(tab.id, true);
+    await injectCapture(tabId, true);
   } catch (error) {
     console.warn("[pek] cannot capture in this tab (chrome:// pages, the Web Store and PDFs are closed to extensions)", error);
+    await cannotRunHere(tabId);
   }
+}
+
+/** The toolbar icon's title names the wake key Chrome has now (#40); it can be changed at chrome://extensions/shortcuts. */
+async function titleIcon(): Promise<void> {
+  const shortcut = wakeShortcut(await browser.commands.getAll());
+  await browser.action.setTitle({ title: actionTitle(shortcut) }).catch(() => {});
+}
+
+/** «Fanget her» per tab (#40): what it saved, on which page. Lost with the tab, kept over a reload. */
+function capturedKey(tabId: number): string {
+  return `pek:captured:${tabId}`;
+}
+const CAPTURED_MAX = 20;
+/** A line for «Fanget her» from a page Pek does not trust: only the shape it should have, cut to size. */
+function cleanCaptured(item: CapturedItem): CapturedItem | null {
+  if (!item || typeof item.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(item.id) || typeof item.at !== "number") return null;
+  const text = (value: unknown, max: number) => (typeof value === "string" ? value.slice(0, max) : "");
+  const tags = Array.isArray(item.tags) ? item.tags.filter((tag): tag is string => typeof tag === "string").slice(0, LIMITS.refTags).map((tag) => tag.slice(0, 40)) : [];
+  return { id: item.id, label: text(item.label, 200), note: text(item.note, LIMITS.refNote), tags, at: item.at };
 }
 
 /** Which pin a tab should open once its page has loaded (the pin list, #30). */
 function openKey(tabId: number): string {
   return `pek:open:${tabId}`;
-}
-
-/**
- * The toolbar icon (#30): Pek-modus in this tab, as ⌥⇧P (it grants activeTab too). The library opens from the rail.
- * Not set up yet: the settings (with the token field) are what you need first. Pages Pek cannot run on (chrome://,
- * the Web Store) get the settings too.
- */
-async function onToolbar(tab: Browser.tabs.Tab | undefined): Promise<void> {
-  if (tab?.id === undefined || tab.incognito) return;
-  if (!(await settings()).token) {
-    await browser.runtime.openOptionsPage();
-    return;
-  }
-  try {
-    if (isDevUrl(tab.url ?? "")) await browser.tabs.sendMessage(tab.id, { type: MODE_MESSAGE });
-    else await injectCapture(tab.id, true);
-  } catch {
-    await browser.runtime.openOptionsPage();
-  }
 }
 
 const LISTENER_ID = "pek-ref-listener";
@@ -729,6 +796,8 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       // Chrome allows this only after the user invoked Pek in the tab (wake key, toolbar icon), S10a.
       streamId = await browser.tabCapture.getMediaStreamId({ targetTabId: tab.id });
     } catch (error) {
+      // What background thought was given is gone (another origin since, a restart): the box asks for the key again.
+      await browser.storage.session.remove(invokedKey(tab.id));
       throw new PekError("not_invoked", error instanceof Error ? error.message : String(error));
     }
     await ensureOffscreen();
@@ -739,6 +808,29 @@ const handlers: { [K in RequestType]: Handler<K> } = {
     if (!result?.ok) throw new PekError("unknown", result?.message ?? "the recording failed");
     await keepFilmstrip(tab.id, result.png);
     return { frames: result.frames };
+  },
+  canRecord: async (_request, sender) => {
+    const tabId = sender.tab?.id;
+    if (tabId === undefined || sender.tab?.incognito) return { ok: false };
+    const key = invokedKey(tabId);
+    return { ok: invokedHere((await browser.storage.session.get(key))[key], sender.url ?? "") };
+  },
+  wakeShortcut: async () => ({ shortcut: wakeShortcut(await browser.commands.getAll()) }),
+  capturedHere: async (request, sender) => {
+    const tabId = sender.tab?.id;
+    const page = addressOnly(sender.url ?? "");
+    if (tabId === undefined || !page) return [];
+    const key = capturedKey(tabId);
+    const stored = ((await browser.storage.session.get(key))[key] ?? {}) as { page?: string; items?: CapturedItem[] };
+    // Only this page's: another page in the same tab starts its own list.
+    let items = stored.page === page && Array.isArray(stored.items) ? stored.items : [];
+    if (request.op === "get") return items;
+    if (request.op === "add") {
+      const item = cleanCaptured(request.item);
+      if (item) items = [item, ...items.filter((known) => known.id !== item.id)].slice(0, CAPTURED_MAX);
+    } else items = items.filter((known) => known.id !== request.id);
+    await browser.storage.session.set({ [key]: { page, items } });
+    return items;
   },
   stageShots: async ({ save, shots, viewport }, sender) => {
     const tab = sender.tab;
@@ -1012,6 +1104,9 @@ const EXTENSION_ONLY: ReadonlySet<RequestType> = new Set<RequestType>([
 
 /** Messages a page that is not a local dev page may send (its content scripts run in a page we don't trust). */
 const FOREIGN_ALLOWED: ReadonlySet<RequestType> = new Set<RequestType>([
+  "canRecord",
+  "wakeShortcut",
+  "capturedHere",
   "saveReference",
   "stageShots",
   "deleteReference",
@@ -1076,24 +1171,38 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener((details) => {
     void injectIntoOpenTabs();
     void syncListener();
+    void titleIcon();
     // A new install: the settings first (the token): the toolbar icon only turns on Pek-modus.
     if (details.reason === "install") void browser.runtime.openOptionsPage();
   });
-  browser.runtime.onStartup.addListener(() => void syncListener());
+  browser.runtime.onStartup.addListener(() => {
+    void syncListener();
+    void titleIcon();
+  });
   browser.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && REF_SETTINGS_KEY in changes) void syncListener();
   });
   browser.permissions.onAdded.addListener(() => void syncListener());
   browser.permissions.onRemoved.addListener(() => void syncListener());
   browser.commands.onCommand.addListener((command, tab) => {
-    if (command === "wake-capture") void wake(tab);
+    if (command === "wake-capture") void invoke(tab);
   });
   // Stale drafts (a closed tab, a page that moved on) are dropped by newestDraft, which asks the tab itself.
+  // Chrome takes back what the wake key gave (activeTab) when the tab goes to another origin, also if it comes back
+  // later (#40). A page Pek may no longer see has no url here: that is another origin too.
+  browser.tabs.onUpdated.addListener((tabId, change, tab) => {
+    if (change.status !== "loading" && change.url === undefined) return;
+    const key = invokedKey(tabId);
+    void browser.storage.session.get(key).then((stored) => {
+      if (stored[key] && !invokedHere(stored[key], tab.url ?? "")) void browser.storage.session.remove(key);
+    });
+  });
   browser.tabs.onRemoved.addListener((tabId) => {
     filmstrips.delete(tabId);
     if (staged?.tabId === tabId) staged = null;
-    void browser.storage.session.remove([stripKey(tabId), recentKey(tabId), openKey(tabId), freshKey(tabId)]);
+    void browser.storage.session.remove([stripKey(tabId), recentKey(tabId), openKey(tabId), freshKey(tabId), invokedKey(tabId), capturedKey(tabId)]);
   });
-  // The toolbar icon turns on Pek-modus in this tab, as ⌥⇧P (#30; being a click on the extension, it grants activeTab).
-  browser.action.onClicked.addListener((tab) => void onToolbar(tab));
+  // The toolbar icon turns on Pek-modus in this tab, as the wake key (#30; being a click on the extension, it grants
+  // activeTab), the same way (#40).
+  browser.action.onClicked.addListener((tab) => void invoke(tab));
 });

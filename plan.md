@@ -404,7 +404,7 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
     Enter lagrer, Esc beholder den gamle. Bare på en pin som ikke er ferdig. Er den levert til en økt, får økten den igjen
     med de nye ordene ved neste melding (§5 `PATCH`, protokoll 7).
   - **Mange om gangen** ([#31](https://github.com/egeiran/pek/issues/31), 1.12):
-    - **«Send N nye»:** pinsene du lager i Pek-modus i fanen, lagres i køen med en gang, som før. Så lenge noen av dem er
+    - **«Send N nye»:** pinsene du lager i fanen (i Pek-modus eller med ⌥, #40), lagres i køen med en gang, som før. Så lenge noen av dem er
       aktive og ikke sendt noe sted, står en lime knapp med tallet på skinnen. Den åpner velgeren én gang for alle, og
       «Ny økt i Terminal» gir én økt for alle (`POST /pins/send`, §5). Velgeren åpnes ved siden av skinnen, ikke over
       knappene. Listen holdes av background per fane
@@ -509,7 +509,11 @@ etterpå. Spikes: `spikes/s10-references/`.
     (`pointerdown`…`click`, `stopImmediatePropagation`), så siden ikke ser den, noterer hvor, og ber background laste
     fangingen, som åpner på det elementet. Siden lytteren starter ved `document_start`, kommer den foran sidens egne
     capture-lyttere. Background sjekker på nytt at innstillingen er på, at siden ikke er i «aldri her» og ikke er en
-    dev-side: en fane som var åpen da innstillingen ble slått av, får nei, og lytteren slår seg av. Aldri i inkognito.
+    dev-side: en fane som var åpen da innstillingen ble slått av, får nei, og lytteren slår seg av. Er gesten et drag,
+    tar lytteren med hvor den ble sluppet, og et område åpnes; et klikk i ord brukeren nettopp markerte (lytteren har
+    bare punktene pekeren var på) gir en tekstreferanse, som når fangingen alt er lastet (#40).
+  - **Aldri i inkognito** (#40): `incognito: "not_allowed"` i manifestet, så Chrome ikke slipper Pek inn der i det hele
+    tatt. Ingen overlay, skinne, boks eller lytter står halvveis på.
   - WXT legger `matches` for et `registration: "runtime"`-script inn i `host_permissions`. Derfor har
     `ref-capture`/`ref-listener` ingen `matches`, og `<all_urls>` forblir valgfri.
 - **Sidens egne lyttere:** ⌥⇧-klikket stoppes i capture-fasen på `window`, så knappens egne handlere og lenker aldri får
@@ -592,7 +596,12 @@ etterpå. Spikes: `spikes/s10-references/`.
 - **Bevegelse (filmstripe):** «Ta opp bevegelse» i popoveren teller ned (før musa over elementet), skjuler Pek og tar 8
   bilder med 250 ms mellomrom (`tabCapture` + et offscreen-dokument med `ImageCapture`), beskåret til elementet og satt
   sammen 4×2 i én PNG (maks 480 px per bilde). Claude leser bilder, ikke video; MCP sier rekkefølgen. `tabCapture`
-  krever at du har påkalt Pek i fanen (S10a), så knappen virker etter ⌥⇧P eller Pek-ikonet, ellers sier den det.
+  krever at du har påkalt Pek i fanen (S10a). Background husker origin der hurtigtasten eller ikonet ble brukt, per fane
+  i `storage.session`, og glemmer den når fanen går til en annen origin (også om den kommer tilbake) ([#40](https://github.com/egeiran/pek/issues/40)).
+  Boksen spør når den åpnes: uten påkalling er knappen grå med «Opptak krever ⌥⇧P i fanen» (den ekte snarveien fra
+  `chrome.commands`, eller «Pek-ikonet» når ingen er satt). Hurtigtasten og ikonet spør først fanen om en boks er åpen;
+  da gir de bare tillatelsen (Pek-modus slås ikke av eller på, notatet står), og du klikker for å ta opp. Sier Chrome
+  likevel nei, går knappen tilbake til grå. Nedtellingen ligger i `lib/motion.ts`, så pin-boksen kan bruke den.
   Opptaket venter i `storage.session` (overlever at service workeren sovner mens du skriver notatet); er det borte
   likevel, sier toasten det. Nye tillatelser: `tabCapture`, `offscreen`.
 
@@ -822,6 +831,15 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
 - [x] «Fang» på Generelt og agentens forslag som plakater ([#32](https://github.com/egeiran/pek/issues/32)). «Fang» ble
   flyttet i #34. 1.12: forslagene står først i rutenettet som plakater: `suggest_reference` tar tittel, palett
   (`#rrggbb`) og font, siden Pek ikke kan hente et bilde (§5, §6, §7.11, §12). Skillene ber agenten fylle dem ut.
+- [ ] Inkonsekvenser: det Pek tilbyr, skal virke der det tilbys ([#40](https://github.com/egeiran/pek/issues/40), 5.12),
+  i åtte PR-er (A–H), med #39 (G) og #5 (H).
+  - [x] A: påkalling og de to vertene. Bevegelsesknappen er grå med «Opptak krever ⌥⇧P i fanen» til tasten eller ikonet er
+    brukt, og tasten og ikonet gir bare tillatelsen mens en boks er åpen (§7.11). Den ekte snarveien i tekstene. Begge
+    vertene er Peks (bibliotekets topplinje starter ingen pin). Et klikk med en boks åpen i Pek-modus når aldri siden: en
+    tom boks viker, en med innhold blir stående og sier det, likt i begge vertene. Tekstreferanser fra en markering, ⌥⇧-dra
+    alltid et område (også det første draget fra lytteren), «Fanget her» over en reload, «N nye» for alle nye pins i
+    fanen, aldri i inkognito. Avvik fra planen: ingen egen `getMediaStreamId`-sjekk før nedtellingen (en ubrukt strøm-id
+    kan stå i veien for opptaket); background ser origin i stedet, og feiler opptaket likevel, blir knappen grå igjen.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på
@@ -843,6 +861,8 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 
 ## 12. Åpne spørsmål
 
+- **Inkonsekvenser** ([#40](https://github.com/egeiran/pek/issues/40)): de åpne spørsmålene står i issuen («Åpnet av deg»
+  som bruk; at et ⌥⇧-klikk én gang åpnet kortet til en pin like ved).
 - ~~Navn på npm~~: trengs ikke før M3 (absolutte stier, §4.2). `pek` er tatt på npm, `@egeiran/pek` var ledig 27.11.
 - ~~Skal pins slettes automatisk N dager etter `fixed`?~~ Lagt bort 28.11: fiksede pins er skjult på siden. ([#23](https://github.com/egeiran/pek/issues/23))
 - ~~Flere dev-servere for samme repo (f.eks. web + storybook) – én kø eller to?~~ Lagt bort 28.11: én kø per repo. ([#24](https://github.com/egeiran/pek/issues/24))

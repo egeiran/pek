@@ -4,6 +4,12 @@
 let pending = false;
 const subscribers = new Set<() => void>();
 
+/**
+ * What the overlay has on (#40), for the capture UI beside it and the content script's answer to background:
+ * `on`, pin Pek-modus; `box`, a pin box (a draft, or a saved pin taking more elements).
+ */
+export const pinMode = { on: false, box: false };
+
 export function requestModeToggle(): void {
   if (subscribers.size === 0) pending = !pending; // two presses before the overlay is up: off again
   else for (const subscriber of subscribers) subscriber();

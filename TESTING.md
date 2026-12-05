@@ -34,8 +34,8 @@ Last extensionen på nytt (daemonen er uendret).
       drar, og den lander på den som lyser (vannrett oppe og nede). Dra den langs bunnen mot høyre: den går til høyre. Last siden på nytt, og åpne en annen side: den er der du la den.
 - [ ] **Endre en pin:** blyanten på kortet til en åpen pin: skriv om kommentaren og trykk Enter. `.pek/pins/` har den nye
       teksten. Gjør det samme på en pin du har sendt til en økt: neste melding der har pinen med den nye teksten.
-- [ ] **Send N nye (#31):** slå på Pek-modus (⌥⇧P), pek på tre ting og lagre dem med Enter. En lime knapp med «3» står
-      på skinnen. Trykk Esc (modusen av): knappen står. Klikk den: velgeren sier «Send #a, #b og #c til». Velg «Ny økt i
+- [ ] **Send N nye (#31, #40):** slå på Pek-modus (⌥⇧P), pek på tre ting og lagre dem med Enter. En lime knapp med «3» står
+      på skinnen. Slå modusen av og lagre én til med ⌥-klikk: «4». Trykk Esc (modusen av): knappen står. Klikk den: velgeren sier «Send #a, #b og #c til». Velg «Ny økt i
       Terminal»: ett vindu, og prompten nevner alle tre. Knappen er borte.
 - [ ] **Velg i listen (#31):** åpne pin-listen. «Velg alle» øverst velger alle, på alle sider, og tar dem av igjen. Kryss av én pin og ⇧-klikk en lenger ned: alle imellom er valgt. Linjen
       nederst sier «N valgt». «Fjern»: de forsvinner; «Angre» i toasten: hver er tilbake slik den var. Velg to aktive og
@@ -52,7 +52,7 @@ Last extensionen på nytt (daemonen er uendret).
       Siden glir dit og siktet blinker på elementet. Klikk en pin på en annen side: Pek går dit og åpner den. Pins uten element og for hele siden er merket og foldes ut.
 - [ ] **Biblioteket:** knappen på skinnen åpner det ved siden av skinnen, ikke oppå.
 - [ ] **På en annen side:** ⌥⇧P eller ikonet gir en blå ramme og skinnen. Hele siden som referanse (side-ikonet), og
-      «Fanget her» viser det du har lagret der, med «Angre».
+      «Fanget her» viser det du har lagret der, med «Angre», også etter at du har lastet siden på nytt.
 - [ ] **Innstillinger:** «Pek-modus og fanging» står på Generelt («Fang på alle sider» og «aldri her»), ikke under
       Referanser. Tastene skrives ⌥⇧ overalt.
 
@@ -109,6 +109,15 @@ pin rett i JSON-en.
 - [ ] **Bevegelse:** trykk ⌥⇧P på en side med en hover-effekt, klikk elementet, «Ta opp bevegelse», og før musa over
       elementet når nedtellingen er ferdig. Popoveren sier «Bevegelse tatt opp · 8 bilder». Lagre, og be agenten se på
       den (`get_reference` med `filmstrip`).
+- [ ] **Bevegelse uten tasten først (#40):** last siden på nytt, ⌥⇧-klikk et element med en hover-effekt og skriv et
+      notat. Knappen er grå og sier «Opptak krever ⌥⇧P i fanen». Trykk ⌥⇧P: knappen blir klar, notatet står, og Pek-modus
+      er like av som før (på localhost: ingen lime ramme). Klikk «Ta opp bevegelse»: det virker.
+- [ ] **Boks åpen i Pek-modus (#40):** på localhost i Pek-modus, ⌥⇧-klikk overskriften og skriv et notat. Klikk en lenke:
+      siden går ingen steder, boksen står og sier «Lagre (⏎) eller avbryt (esc) referansen først». Tøm notatet og klikk
+      lenken igjen: referanseboksen går, og en pin-boks åpnes der. Klikk på bibliotekets topplinje i Pek-modus: ingen pin.
+- [ ] **Tekst som referanse (#40):** marker noen ord på en annen side, og ⌥⇧-klikk i markeringen: popoveren viser ordene
+      i «…», og referansen er tekst. ⌥⇧-dra er et område, også første gang etter «Fang på alle sider».
+- [ ] **Inkognito (#40):** åpne localhost i et inkognitovindu: ingen skinne, ⌥⇧P og ikonet gjør ingenting.
 - [ ] **Valg:** be agenten «finn noe i banken som passer til prisboksen, og la meg velge». En toast på localhost sier
       «Agenten vil at du velger». «Velg» åpner biblioteket på valget; velg ett og «Send valget». Agenten fortsetter med det.
 - [ ] **Skills:** kjør `pek install` (den legger `pek-reference` og `pek-inspire` i `~/.claude/skills/`). I en ny økt:
@@ -215,6 +224,7 @@ som allerede kjører?
 | Flere i én i ekte Chrome (4 nye steg): ⇧-klikk legger til og tar bort uten at sidens knapp merker det, et script kan ikke; «＋ N like til», tallene, en prikk, rammene i bildet, `list_pins`/`get_screenshot`; «＋ Flere» (lenker følges ikke, Esc beholder ordene); lagret pin (reload, legge til, Esc, levert på nytt, det første elementet borte); fire bilder i én referanse på en annen side, ett av dem langt nede (rulles dit og tilbake), ett kort, alle til agenten, også fra en pin | `pnpm e2e` | 65/65 grønne (hele løkken) |
 | Mange om gangen i ekte Chrome (4 nye steg, og plakaten i forslagssteget): «N nye» og én Terminal for alle, også etter Esc, som et script ikke kan trykke; avkrysning i listen med ⇧-spenn og «Fjern» med én «Angre», som et script ikke kan krysse av; «Legg ved» på valgte pins; biblioteket (⇧-spenn, tagg på og av, behold, slett etter bekreftelse, «Ny pin med disse»); plakaten med farger, tittel, font og «hvorfor» i tooltip | `pnpm e2e` | 61/61 grønne (hele løkken) |
 | Skinnen i ekte Chrome (7 nye steg): rammen og den lysende knappen, draget i grepet og plassen etter reload, at siden ikke kan dra den, pin-listen og en pin som åpnes på en annen side, rammen ikke i bildet, ikonet slår modusen av og på, skinnen på en annen side («hele siden», «Fanget her» med angre), og det vanlige bygget med lukket root: svar til agenten på siden og at `window.find` ikke finner listens tekst; blinket når en pin finnes fra listen, og endring av en kommentar | `pnpm e2e` | 57/57 grønne (hele løkken) |
+| Inkonsekvenser A (#40, 5.12) i ekte Chrome (6 nye steg): «Ta opp bevegelse» er grå med «Opptak krever …» etter et vanlig ⌥⇧-klikk, ikonet med boksen åpen gjør den klar uten å slå på modusen og uten å røre notatet, et ekte opptak, og «Fanget her» med «Angre» etter en reload; første ⌥⇧-dra fra lytteren er et område, og ⌥⇧-klikk i en markering er en tekstreferanse; på localhost slår ikonet ikke pin-modusen på under en referanseboks; i Pek-modus når et klikk med referanseboksen åpen aldri siden (en boks med notat blir, en tom viker for en pin-boks); bibliotekets topplinje starter ingen pin; «N nye» teller en ⌥-pin. Enhetstester for påkalling per origin, snarveitekst, nedtellingen og «har innhold» | `pnpm e2e`, `pnpm -r test` | 71/71 grønne (hele løkken) |
 | Pek-modus i ekte Chrome (6 nye steg): modusen på localhost (hover og klikk uten tast, siden får ikke klikket, står etter lagring, scroll, Esc, sidens modal ser ikke Esc, syntetiske trykk gjør ingenting); tekstpin med sitat, komponent og merkepenn i bildet, `list_pins`/`get_pin`; markering på tvers og etter reload; ⌥-klikk i egen markering, ikke i sidens; et roterende ord (#8); tekstreferanse med typografi på en annen side | `pnpm e2e` | 50/50 grønne (hele løkken) |
 | Hele løkken i ekte Chrome uten agent (30 steg, inkl. rediger tekst og angre). Inkluderer at siden ikke kan lage falske pins eller styre velgeren, at tekst siden setter inn i et felt ikke blir med ved neste tastetrykk, at siden ikke kan sende et svar med et Enter den styrer inn i feltet, at ⌥ under sidens eget trykk lar siden få slippet, at «hele siden» lukker velgeren, at et skjult element gir en pin uten element, at ⌥-klikk mens siden laster ikke laster ned, at kort og utkast ikke legger seg oppå hverandre, og «Send til økt» med en falsk `claude` og Terminal | `pnpm e2e` | 30/30 grønne |
 | «Send til økt» mot det ekte: `claude agents` gjennom `/sessions`, og et ekte Terminal-vindu fra launcheren | (manuelt skript) | Riktige økter; vinduet startet `claude` med riktig økt-id, navn og modus |

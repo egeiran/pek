@@ -42,7 +42,8 @@ Claude Code ── pek mcp  (verktøy: list_pins, get_pin, …) ──┤
     vises på skjermen.
   - **«Fang på alle sider»** (av som standard) legger i tillegg en liten lytter på alle sider unntatt dev-serverne og
     sidene du har lagt i «aldri her». Den gjør ingenting før du *trykker* med ⌥⇧ (taster alene vekker den ikke), og
-    da tar den hele trykket selv, så siden ikke får det. Aldri i inkognito.
+    da tar den hele trykket selv, så siden ikke får det.
+  - **Aldri i inkognito:** Pek slipper ikke inn der i det hele tatt (ingen overlay, skinne, boks eller lytter).
 - **Daemonen** (`pek start`) lytter bare på `127.0.0.1:4747`, krever et token på hvert kall, finner repoet bak
   dev-serveren ut fra porten, og lagrer pins som filer i repoets `.pek/` (lagt i `.git/info/exclude`).
 - **Claude Code** får pins på to måter: MCP-verktøyene (`pek mcp`), og hooken (`pek hook`), som legger nye pins inn i
@@ -148,9 +149,16 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   med én bekreftelse, eller legges ved utkastet. Uten utkast lager «Ny pin med disse» en pin for hele siden med dem på,
   som du sender til en økt.
   Panelet er en egen extension-side i en iframe, så siden det flyter over, kan ikke lese det.
-- **Bevegelse:** etter ⌥⇧P (eller Pek-ikonet) i fanen har popoveren «Ta opp bevegelse». Etter en kort nedtelling
-  fører du musa over elementet, og Pek tar 8 bilder på ca. 2 sekunder (hover, animasjoner) til en filmstripe. Claude
-  leser bilder, ikke video. Chrome tillater opptak bare etter at du har påkalt Pek i fanen.
+- **Bevegelse:** popoveren har «Ta opp bevegelse». Etter en kort nedtelling fører du musa over elementet, og Pek tar 8
+  bilder på ca. 2 sekunder (hover, animasjoner) til en filmstripe. Claude leser bilder, ikke video. Chrome tillater
+  opptak bare etter at du har påkalt Pek i fanen (hurtigtasten for Pek-modus, ⌥⇧P som standard, eller Pek-ikonet). Har
+  du ikke det, er knappen grå og sier «Opptak krever ⌥⇧P i fanen»: trykk tasten mens boksen står åpen, så blir den klar.
+  Med en boks åpen slår tasten og ikonet ikke Pek-modus av eller på, og notatet blir stående.
+- **Tekst som referanse:** marker tekst som vanlig, og ⌥⇧-klikk i markeringen: referansen er de ordene (som for en pin).
+  ⌥⇧-dra er alltid et område, også det første draget etter «Fang på alle sider».
+- **Én boks om gangen:** et klikk mens en boks står åpen (pin eller referanse) går aldri til siden i Pek-modus. Er boksen
+  tom, flytter den seg dit du klikket; har den tekst, flere elementer eller vedlegg, blir den stående og sier hva du kan
+  gjøre.
 - **Agenten kan be deg velge:** med `pick_references` viser den noen referanser fra banken. På localhost kommer en toast
   («Velg»), som åpner biblioteket på valget. Det du ikke velger, teller som «ikke dette» neste gang.
 - **Smaksprofil og forslag:** agenten holder et kort sammendrag av hva du liker (`~/.pek/taste.md`), og kan foreslå en
@@ -195,7 +203,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 - **Referanser** lagres i `~/.pek/refs` (bilde, miniatyr, adresse uten spørrestreng og fragment, stiler, renset HTML,
   notatet ditt). En referanse er en bevisst fangst, så den tar alltid et utsnitt av elementet (med ⌥⇧P holder Chromes
   `activeTab` for det). «Ta opp bevegelse» tar opp fanen i ca. 2 sekunder etter at du har trykket på knappen, og bare
-  etter ⌥⇧P eller Pek-ikonet i fanen. Når du legger en referanse ved en pin, kopieres den inn i repoets `.pek/`.
+  etter hurtigtasten eller Pek-ikonet i fanen, på samme origin (en annen port teller som en annen). Når du legger en referanse ved en pin, kopieres den inn i repoets `.pek/`.
 - HTML-en fra andres sider renses før den lagres: ingen script, stiler, iframes, kommentarer eller `on*`; ingen
   `value`-attributter, skjulte felt, passordfelt, tekst i `textarea` eller verdier i `data-*`; ingen spørrestreng eller
   fragment på adresser. Et område tar bare med det som ligger inni området.

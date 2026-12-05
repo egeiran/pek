@@ -13,10 +13,12 @@ import type { Rect } from "@/lib/crop";
 import { captureArea, captureElement, captureItem, captureText, parseTags } from "@/lib/design-capture";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { backgroundsOf, pagePrefersDark, surfaceFor, type Surface } from "@/lib/look";
-import { ERROR_TEXT, type DraftTarget, type PekErrorCode } from "@/lib/messages";
-import { inPek, isPekHost, isReferenceGesture, onArm, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
+import { ERROR_TEXT, type CapturedItem, type DraftTarget, type PekErrorCode } from "@/lib/messages";
+import { busy, runMotion, type Motion } from "@/lib/motion";
+import { inPek, isPekHost, isReferenceGesture, onArm, onInvoked, onRefRequest, refHasInput, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
 import { selectorFor } from "@/lib/selector";
-import { caretAt, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
+import { wakeHint } from "@/lib/shortcut";
+import { caretAt, pointInRects, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { send, whileHidden } from "@/lib/send";
 import { ShiftHold } from "@/lib/shift-hold";
 import { rememberScroll, stagePictures } from "@/lib/stage";
@@ -28,6 +30,7 @@ import { LikeButton, PickBar, PickFrames } from "./PickBar";
 import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
 import { Rich } from "@/lib/ui/rich";
 import { useLook } from "@/lib/ui/use-look";
+import { useWakeShortcut } from "@/lib/ui/use-shortcut";
 
 const POPOVER_WIDTH = SIZES.popoverWidth; // the same width as a pin's popover (#26; it was 300)
 const POPOVER_HEIGHT = 176; // with the row «＋ Flere» (#35)
@@ -53,7 +56,7 @@ interface Draft {
   target: DraftTarget | null;
   attach: boolean;
   /** Motion (plan §7.11): a filmstrip recorded for this capture, or on its way. */
-  motion: { state: "none" } | { state: "countdown"; left: number } | { state: "recording" } | { state: "done"; frames: number } | { state: "error"; error: PekErrorCode };
+  motion: Motion;
 }
 
 interface Toast {
@@ -62,16 +65,10 @@ interface Toast {
 }
 
 /**
- * «Fanget her» (#30): what this tab saved on this page while it was open. Only what the content script itself
- * already has: nothing from the bank is ever shown on another site (plan §7.11).
+ * «Fanget her» (#30): what this tab saved on this page. Only what the content script itself already had: nothing from
+ * the bank is ever shown on another site (plan §7.11). Background keeps it for the tab, so a reload does not lose it (#40).
  */
-interface Captured {
-  id: string;
-  label: string;
-  note: string;
-  tags: string[];
-  at: number;
-}
+type Captured = CapturedItem;
 
 /** Background lets a tab delete only what it saved in the last 2 minutes (plan §7.11). */
 const UNDO_MS = 2 * 60_000;
@@ -122,6 +119,15 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const [edge, moveRail] = useRailEdge();
   const [captured, setCaptured] = useState<Captured[]>([]);
   const [showCaptured, setShowCaptured] = useState(false);
+  // Kept by background for this tab and page (#40): what was saved before a reload is still there, with «Angre».
+  useEffect(() => {
+    void send("capturedHere", { op: "get" }).then((result) => {
+      if (result.ok && result.data.length > 0) setCaptured((list) => (list.length > 0 ? list : result.data));
+    });
+  }, []);
+  /** Whether Chrome lets Pek record this tab now (#40): after the wake key or the icon, on this origin. Null: not asked yet. */
+  const [canRecord, setCanRecord] = useState<boolean | null>(null);
+  const shortcut = useWakeShortcut();
   // «Angre» goes when background would refuse it (2 minutes): look again every 10 s while the list is open.
   useEffect(() => {
     if (!showCaptured) return;
@@ -132,8 +138,17 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const draftRef = useRef<Draft | null>(null);
   const armedRef = useRef(false);
   const pointer = useRef<{ x: number; y: number } | null>(null);
-  /** A press: what a drag makes (an area, or selected text from the caret where it started). */
-  const gesture = useRef<{ x: number; y: number; moved: boolean; caret: Caret | null } | null>(null);
+  /**
+   * Outside the mode: the user's own last text selection, as Pek built it from a real press and release (never
+   * getSelection(), which the page can set). An ⌥⇧-click inside it makes a text reference, as ⌥-click a text pin (#40).
+   */
+  const plainPress = useRef<{ x: number; y: number; caret: Caret } | null>(null);
+  const lastSelection = useRef<Range | null>(null);
+  /**
+   * A press: what a drag makes (an area, or selected text from the caret where it started), and whether it was a plain
+   * press in Pek-modus (then a click is the element, not a selection from before the mode).
+   */
+  const gesture = useRef<{ x: number; y: number; moved: boolean; caret: Caret | null; mode: boolean } | null>(null);
   /** The highlighter while a text drag is under way. */
   const [selecting, setSelecting] = useState<Rect[] | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -144,6 +159,8 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   useEffect(() => {
     refMode.armed = armed;
     refMode.drafting = draft !== null;
+    refMode.empty = !refHasInput(draft);
+    refMode.adding = !!draft?.adding;
   }, [armed, draft]);
 
   const isOurs = useCallback((event: Event) => event.composedPath().includes(host), [host]);
@@ -167,9 +184,26 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     setHover(null);
   }, []);
 
+  /** A box with something in it stays (#40): it says how to go on, and the new one is not opened. */
+  const nudge = useCallback(() => {
+    textareaRef.current?.focus();
+    const more = draftRef.current?.kind === "element" ? ", eller hold ⇧ for å legge til flere" : "";
+    showToast(`Lagre (⏎) eller avbryt (esc) referansen først${more}`);
+  }, [showToast]);
+
+  /** Whether Chrome lets Pek record this tab now; asked when a box opens. */
+  const askRecord = useCallback(() => {
+    void send("canRecord", {}).then((result) => setCanRecord(result.ok && result.data.ok));
+  }, []);
+
   const open = useCallback(async (kind: Draft["kind"], el: Element, area?: Rect, label?: string) => {
+    if (refHasInput(draftRef.current)) {
+      nudge();
+      return;
+    }
     setHover(null);
     setShowCaptured(false);
+    askRecord();
     const targetResult = await send("draftTarget", {});
     const target = targetResult.ok ? targetResult.data : null;
     const rect = el.getBoundingClientRect();
@@ -187,13 +221,18 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       attach: target !== null,
       motion: { state: "none" },
     });
-  }, []);
+  }, [nudge, askRecord]);
 
   /** Selected text: a reference to exactly these words and their typography (plan §7.12). */
   const openText = useCallback(async (range: Range) => {
     const selected = quoteOf(range);
     if (!selected || selected.holder === host || host.contains(selected.holder)) return;
+    if (refHasInput(draftRef.current)) {
+      nudge();
+      return;
+    }
     setHover(null);
+    askRecord();
     const first = selected.range.startContainer;
     const styled = first.nodeType === 1 ? (first as Element) : (first.parentElement ?? selected.holder);
     const box = unionRect(textRects(selected.range));
@@ -214,7 +253,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       attach: target !== null,
       motion: { state: "none" },
     });
-  }, [host]);
+  }, [host, nudge, askRecord]);
 
   /** The draft's rect now, in viewport CSS px. */
   const rectOf = (current: Draft): Rect => {
@@ -228,37 +267,33 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     requestHide(hidden);
   }, []);
 
-  /** ⏺: count down (move the pointer over the element meanwhile), hide Pek, record ~2 s, come back. */
+  /** ⏺: count down (move the pointer over the element meanwhile), hide Pek, record ~2 s, come back (lib/motion.ts). */
   const recordMotion = useCallback(async () => {
     const current = draftRef.current;
-    if (!current || current.saving || current.motion.state === "countdown" || current.motion.state === "recording") return;
-    const stopped = () => !draftRef.current || draftRef.current.saving;
-    for (let left = 3; left > 0; left--) {
-      setDraft((latest) => (latest ? { ...latest, motion: { state: "countdown", left } } : latest));
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      if (stopped()) return; // cancelled, or saved meanwhile
-    }
-    setDraft((latest) => (latest ? { ...latest, motion: { state: "recording" } } : latest));
-    if (!draftRef.current) return;
-    let cancelled = false;
-    const result = await whileHidden(hidePek, async () => {
-      await nextFrames(2);
-      // Cancelled while Pek was getting out of the picture: nothing to record.
-      const now = draftRef.current;
-      if (!now) {
-        cancelled = true;
-        return { ok: false as const, error: "unknown" as const, message: "cancelled" };
-      }
-      return send("recordFilmstrip", { rect: rectOf(now), viewport: { width: innerWidth, height: innerHeight } });
+    if (!current || current.saving || busy(current.motion)) return;
+    const error = await runMotion({
+      set: (motion) => setDraft((latest) => (latest ? { ...latest, motion } : latest)),
+      stopped: () => !draftRef.current || draftRef.current.saving,
+      record: () =>
+        whileHidden(hidePek, async () => {
+          await nextFrames(2);
+          // Cancelled while Pek was getting out of the picture: nothing to record.
+          const now = draftRef.current;
+          if (!now) return { ok: false as const, error: "unknown" as const, message: "cancelled" };
+          return send("recordFilmstrip", { rect: rectOf(now), viewport: { width: innerWidth, height: innerHeight } });
+        }).then((result) => (draftRef.current ? result : "cancelled" as const)),
     });
-    if (cancelled) return;
-    setDraft((now) =>
-      now ? { ...now, motion: result.ok ? { state: "done", frames: result.data.frames } : { state: "error", error: result.error } } : now,
-    );
+    // What background thought Chrome allowed is gone (another origin since): the box asks for the key again.
+    if (error === "not_invoked") setCanRecord(false);
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, [hidePek]);
 
   const cancel = useCallback(() => {
+    // Gone at once for the overlay beside it too (#40): the rest of a press that closed it belongs to a pin.
+    draftRef.current = null;
+    refMode.drafting = false;
+    refMode.empty = true;
+    refMode.adding = false;
     setDraft(null);
     setShowAlike(false);
     history.current.forget("note");
@@ -324,6 +359,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     async (id: string) => {
       const undo = await send("deleteReference", { id });
       if (undo.ok) {
+        void send("capturedHere", { op: "remove", id });
         setCaptured((list) => {
           const rest = list.filter((item) => item.id !== id);
           if (rest.length === 0) setShowCaptured(false); // nothing left to show, and its button is off then
@@ -339,7 +375,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     const current = draftRef.current;
     if (!current || current.saving) return;
     // Both hide Pek and show it again when they are done: one at a time.
-    if (current.motion.state === "countdown" || current.motion.state === "recording") {
+    if (busy(current.motion)) {
       showToast("Vent til bevegelsen er tatt opp");
       return;
     }
@@ -407,7 +443,9 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     const pictures = current.more.length + 1;
     const missing = pictures > 1 ? [result.data.ref, ...result.data.ref.items].filter((picture) => !picture.hasImage).length : 0;
     const label = pictures > 1 ? `${pictures} bilder · ${current.label}` : current.label;
-    setCaptured((list) => [{ id, label, note, tags, at: Date.now() }, ...list].slice(0, 20));
+    const item: Captured = { id, label, note, tags, at: Date.now() };
+    setCaptured((list) => [item, ...list].slice(0, 20));
+    void send("capturedHere", { op: "add", item });
     const lost = `${result.data.filmstripLost ? " (bevegelsen gikk tapt: ta den opp på nytt)" : ""}${missing > 0 ? ` (${missing} uten bilde)` : ""}`;
     const what = pictures > 1 ? `${pictures} bilder lagret som én referanse` : "Lagret i banken";
     showToast(`${result.data.attachedTo ? `${what} og lagt ved utkastet på ${result.data.attachedTo}` : `${what} · utløper om 60 dager uten bruk`}${lost}`, {
@@ -416,15 +454,47 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     });
   }, [showToast, host, hidePek, undoCapture, putDraft]);
 
-  // Loaded by the idle listener's ⌥⇧-press: open on the element that was pressed (the listener kept the page from seeing it).
+  // Loaded by the idle listener's ⌥⇧-press: open on what was pressed (the listener kept the page from seeing it). A drag
+  // is an area, as once the UI is here (#40): wait for the listener to see the release, which may come after this.
   useEffect(() => {
-    const scope = globalThis as unknown as { __pekPendingCapture?: { x: number; y: number; at: number } };
+    type Point = { x: number; y: number };
+    type Pending = Point & { at: number; end?: Point; done?: boolean; selection?: { start: Point; end: Point } | null };
+    const scope = globalThis as unknown as { __pekPendingCapture?: Pending };
     const pending = scope.__pekPendingCapture;
-    delete scope.__pekPendingCapture;
-    if (!pending || Date.now() - pending.at > 5000) return;
-    const el = elementAt(pending.x, pending.y);
-    if (el) void open("element", el);
-  }, [elementAt, open]);
+    if (!pending || Date.now() - pending.at > 5000) {
+      delete scope.__pekPendingCapture;
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settle = () => {
+      if (!pending.done && Date.now() - pending.at < 5000) {
+        timer = setTimeout(settle, 50);
+        return;
+      }
+      delete scope.__pekPendingCapture;
+      const end = pending.end;
+      if (end && dragged(pending, end)) {
+        const area = normalizeRect(pending.x, pending.y, end.x, end.y);
+        if (area.width >= MIN_AREA && area.height >= MIN_AREA) void open("area", containerFor(document, area, (el) => el === host || host.contains(el)), area);
+        return;
+      }
+      // A click in the words the user selected just before: a reference to those words, as once the UI is here.
+      const selected = pending.selection;
+      if (selected && startsOnText(document, selected.start.x, selected.start.y)) {
+        const start = caretAt(document, selected.start.x, selected.start.y);
+        const stop = caretAt(document, selected.end.x, selected.end.y);
+        const range = start && stop ? rangeBetween(document, start, stop) : null;
+        if (range && pointInRects(pending, textRects(range), 2)) {
+          void openText(range);
+          return;
+        }
+      }
+      const el = elementAt(pending.x, pending.y);
+      if (el) void open("element", el);
+    };
+    settle();
+    return () => clearTimeout(timer);
+  }, [elementAt, open, openText, host]);
 
   // The wake key (⌥⇧P), from background via the content script: Pek-modus in this tab, or off again.
   useEffect(
@@ -440,6 +510,21 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         if (pointer.current) setHover(elementAt(pointer.current.x, pointer.current.y));
       }),
     [elementAt, disarm],
+  );
+
+  // The wake key or the icon with the box open (#40): Chrome lets Pek record now; nothing else changes.
+  useEffect(() => onInvoked(() => setCanRecord(true)), []);
+
+  // Pin Pek-modus on a dev page (the overlay, #40): a plain click is the mode's. An empty box gives way to it; one with
+  // something in it stays and says how to go on.
+  useEffect(
+    () =>
+      onRefRequest((request) => {
+        if (!draftRef.current) return;
+        if (request === "cancel" && !refHasInput(draftRef.current)) cancel();
+        else nudge();
+      }),
+    [cancel, nudge],
   );
 
   // ---- window listeners, capture phase: before the page's own handlers ----
@@ -461,6 +546,25 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     };
     const onPointer = (event: MouseEvent) => {
       if (event.type === "pointerdown" && event.isTrusted) pickPress.current = null;
+      // Outside the mode, a plain press on a letter may start a selection the user ⌥⇧-clicks next (#40, as for a pin):
+      // Pek notes where a real pointer went. Only a real press resets it, so a page script cannot wipe it.
+      if (!armedRef.current && event.isTrusted && !event.altKey && !inPek(event)) {
+        if (event.type === "pointerdown") {
+          lastSelection.current = null;
+          plainPress.current = null;
+          if (event.button === 0 && startsOnText(document, event.clientX, event.clientY)) {
+            const caret = caretAt(document, event.clientX, event.clientY);
+            if (caret) plainPress.current = { x: event.clientX, y: event.clientY, caret };
+          }
+        } else if (event.type === "pointerup" && plainPress.current) {
+          const press = plainPress.current;
+          plainPress.current = null;
+          if (dragged(press, { x: event.clientX, y: event.clientY })) {
+            const end = caretAt(document, event.clientX, event.clientY);
+            if (end) lastSelection.current = rangeBetween(document, press.caret, end);
+          }
+        }
+      }
       if (event.type === "dblclick" && event.isTrusted && event.timeStamp - lastPick.current < 1000) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -508,6 +612,12 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         if (event.type === "click") {
           endGesture();
           if (!current.moved && event.isTrusted && event.button === 0) {
+            // ⌥⇧-click in the user's own selection: a reference to those words (#40). In the mode a click is the element.
+            const selection = lastSelection.current;
+            if (!current.mode && selection?.startContainer.isConnected && pointInRects({ x: event.clientX, y: event.clientY }, textRects(selection), 2)) {
+              void openText(selection);
+              return;
+            }
             const el = elementAt(event.clientX, event.clientY);
             if (el) void open("element", el);
           }
@@ -518,11 +628,21 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       event.preventDefault();
       event.stopImmediatePropagation();
       // Only real presses: a page script can dispatch a ⌥⇧-click to save something in your bank.
-      if (!event.isTrusted || event.button !== 0 || draftRef.current) return;
+      if (!event.isTrusted || event.button !== 0) return;
+      if (draftRef.current) {
+        // A box is open (#40): an empty one gives way to the new press; one with something in it stays and says so.
+        if (event.type !== "pointerdown") return;
+        if (refHasInput(draftRef.current)) {
+          nudge();
+          return;
+        }
+        cancel();
+      }
       if (event.type === "pointerdown") {
-        // In Pek-modus a plain drag that starts on a letter marks text; ⌥⇧ (or a start off the text) draws an area.
-        const onText = armedRef.current && !isReferenceGesture(event) && startsOnText(document, event.clientX, event.clientY);
-        gesture.current = { x: event.clientX, y: event.clientY, moved: false, caret: onText ? caretAt(document, event.clientX, event.clientY) : null };
+        // In Pek-modus a plain drag that starts on a letter marks text; with ⌥ (or a start off the text) it is an area.
+        const plain = armedRef.current && !event.altKey;
+        const onText = plain && startsOnText(document, event.clientX, event.clientY);
+        gesture.current = { x: event.clientX, y: event.clientY, moved: false, caret: onText ? caretAt(document, event.clientX, event.clientY) : null, mode: plain };
       }
     };
     const onPointerMove = (event: PointerEvent) => {
@@ -633,7 +753,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("blur", onBlur);
     };
-  }, [host, isOurs, elementAt, open, openText, cancel, save, disarm, toggleItem, setAdding]);
+  }, [host, isOurs, elementAt, open, openText, cancel, save, disarm, toggleItem, setAdding, nudge]);
 
   // ⇧ held: what is under the pointer gets its sight at once, also under the see-through box; let go, it goes.
   useEffect(() => {
@@ -845,14 +965,23 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
               <button
                 type="button"
                 className="pek-ref-motion__record"
+                data-testid="record-motion"
+                data-needs-key={canRecord === false || undefined}
                 tabIndex={-1}
-                disabled={draft.saving || draft.motion.state === "countdown" || draft.motion.state === "recording"}
-                title="Ta opp ~2 sekunder av elementet (hover, animasjoner). Krever ⌥⇧P eller Pek-ikonet i fanen."
+                // Chrome records a tab only after the wake key or the icon there (#40): until then the button says so
+                // and stays off, instead of counting down to an error.
+                disabled={draft.saving || busy(draft.motion) || !canRecord}
+                title={canRecord ? "Ta opp ~2 sekunder av elementet (hover, animasjoner)" : `Opptak krever ${wakeHint(shortcut)} i fanen, mens boksen er åpen`}
                 onClick={(event) => realPointerClick(event) && void recordMotion()}
               >
                 <span className="pek-ref-motion__dot" aria-hidden="true" />
                 {draft.motion.state === "countdown" ? `Beveg musa over elementet … ${draft.motion.left}` : "Ta opp bevegelse"}
               </button>
+            )}
+            {canRecord === false && draft.motion.state !== "done" && (
+              <span className="pek-ref-motion__needs" data-testid="record-needs">
+                Opptak krever {shortcut ? <Kbd>{shortcut}</Kbd> : "Pek-ikonet"} i fanen
+              </span>
             )}
           </div>
           {draft.motion.state === "error" && <div className="pek-popover__error"><Rich text={ERROR_TEXT[draft.motion.error]} /></div>}

@@ -25,3 +25,26 @@ describe("the wake key's arm message (plan §7.11)", () => {
     expect(isReferenceGesture({ shiftKey: false, altKey: true })).toBe(false);
   });
 });
+
+describe("a box open in the other host (#40)", () => {
+  it("passes the overlay's request to the capture UI", async () => {
+    const { onRefRequest, requestRef, onInvoked, requestInvoked, isInvokedMessage, isBoxOpenMessage, INVOKED_MESSAGE, BOX_OPEN_MESSAGE } = await import("@/lib/ref-mode");
+    const got: string[] = [];
+    const stop = onRefRequest((request) => got.push(request));
+    requestRef("cancel");
+    requestRef("nudge");
+    stop();
+    requestRef("cancel");
+    expect(got).toEqual(["cancel", "nudge"]);
+    let invoked = 0;
+    const stopInvoked = onInvoked(() => invoked++);
+    requestInvoked();
+    stopInvoked();
+    requestInvoked();
+    expect(invoked).toBe(1);
+    expect(isInvokedMessage({ type: INVOKED_MESSAGE })).toBe(true);
+    expect(isBoxOpenMessage({ type: BOX_OPEN_MESSAGE })).toBe(true);
+    expect(isBoxOpenMessage({ type: "pek:arm-capture" })).toBe(false);
+    expect(isInvokedMessage(null)).toBe(false);
+  });
+});

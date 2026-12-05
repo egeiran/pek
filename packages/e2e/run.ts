@@ -2368,6 +2368,162 @@ async function main(): Promise<void> {
     await waitFor("mode off again", async () => (await modePill.count()) === 0);
   });
 
+  // ---------- #40 A: what Pek offers works where it is offered ----------
+  /** The toolbar icon in the one tab on `origin`: what the wake key does too (one way for both, #40), and activeTab. */
+  const pressIcon = async (origin: string) => {
+    const browserCdp = await context.browser()?.newBrowserCDPSession();
+    assert(browserCdp, "no browser CDP session");
+    const { targetInfos } = (await browserCdp.send("Target.getTargets", { filter: [{ type: "tab" }] } as never)) as unknown as { targetInfos: { targetId: string; url: string }[] };
+    const tabs = targetInfos.filter((info) => info.url.startsWith(origin));
+    assert(tabs.length === 1, `expected one tab on ${origin}, found ${tabs.length}`);
+    await browserCdp.send("Extensions.triggerAction" as never, { id: extensionId, targetId: tabs[0]!.targetId } as never);
+  };
+  const closeTabsOn = async (origin: string) => {
+    for (const open of context.pages()) if (open.url().startsWith(origin)) await open.close();
+  };
+
+  await step("#40: after a plain ⌥⇧-click «Ta opp bevegelse» is off and says why; the icon with the box open makes it ready, keeps the note and leaves the mode off", async () => {
+    await closeTabsOn(FOREIGN);
+    const foreign = await context.newPage();
+    await foreign.goto(`${FOREIGN}/`, { waitUntil: "load" });
+    await refClick(foreign, ".cta"); // woken by the idle listener: Chrome has not let Pek record this tab
+    const record = foreign.locator("pek-refs [data-testid=record-motion]");
+    const needs = foreign.locator("pek-refs [data-testid=record-needs]");
+    await needs.waitFor();
+    assertEqual(await record.isDisabled(), true, "off before the key");
+    assert((await needs.innerText()).includes("Opptak krever"), `the line: ${await needs.innerText()}`);
+    await foreign.keyboard.type("beveger seg fint");
+    await pressIcon(FOREIGN);
+    await waitFor("ready after the icon", async () => !(await record.isDisabled()));
+    assertEqual(await needs.count(), 0, "the line is gone");
+    const note = foreign.locator("pek-refs .pek-ref-popover textarea");
+    assertEqual(await note.inputValue(), "beveger seg fint", "the note is kept");
+    assertEqual(await foreign.locator("pek-refs [data-testid=rail]").count(), 0, "Pek-modus did not turn on under the box");
+    await record.click();
+    const at = await center(foreign, ".cta");
+    await foreign.mouse.move(at.x, at.y, { steps: 4 });
+    await foreign.locator("pek-refs .pek-ref-motion__done").waitFor({ timeout: 15_000 });
+    await note.focus();
+    const before = refsOnDisk().length;
+    await foreign.keyboard.press("Enter");
+    await waitFor("saved with motion", () => refsOnDisk().length === before + 1);
+    assertEqual((refsOnDisk().at(-1) as unknown as { hasFilmstrip: boolean }).hasFilmstrip, true, "hasFilmstrip");
+    // «Fanget her» is kept over a reload (#40), with its «Angre».
+    await foreign.reload({ waitUntil: "load" });
+    await pressIcon(FOREIGN); // Pek-modus: the rail with «Fanget her»
+    await foreign.locator("pek-refs [data-testid=rail]").waitFor();
+    await waitFor("«Fanget her» after the reload", async () => !(await foreign.locator("pek-refs [data-testid=captured]").isDisabled()));
+    await foreign.locator("pek-refs [data-testid=captured]").click();
+    const panel = foreign.locator("pek-refs [data-testid=captured-panel]");
+    assert((await panel.innerText()).includes("beveger seg fint"), `«Fanget her»: ${await panel.innerText()}`);
+    await panel.locator("[data-testid=captured-undo]").first().click();
+    await waitFor("undone after the reload", () => refsOnDisk().length === before);
+    await foreign.close();
+  });
+
+  await step("#40: on another site, the first ⌥⇧-drag is an area, and an ⌥⇧-click in words you just selected is those words", async () => {
+    await closeTabsOn(FOREIGN);
+    const foreign = await context.newPage();
+    await foreign.goto(`${FOREIGN}/`, { waitUntil: "load" });
+    const card = await foreign.locator(".card").boundingBox();
+    assert(card, "no card");
+    await foreign.keyboard.down("Shift");
+    await foreign.keyboard.down("Alt");
+    await drag(foreign, { x: card.x + 4, y: card.y + 4 }, { x: card.x + card.width - 4, y: card.y + card.height - 4 });
+    await foreign.keyboard.up("Alt");
+    await foreign.keyboard.up("Shift");
+    await foreign.locator("pek-refs .pek-ref-popover textarea").waitFor();
+    assert((await foreign.locator("pek-refs .pek-popover__label").innerText()).includes("område"), `an area: ${await foreign.locator("pek-refs .pek-popover__label").innerText()}`);
+    await foreign.keyboard.press("Escape");
+    await foreign.close();
+
+    // A fresh tab: the listener alone, and a selection made before Pek was there.
+    const fresh = await context.newPage();
+    await fresh.goto(`${FOREIGN}/`, { waitUntil: "load" });
+    const words = await wordsAt(fresh, ".card p", "delete the repository");
+    await drag(fresh, words.start, words.end);
+    await fresh.keyboard.down("Shift");
+    await fresh.keyboard.down("Alt");
+    await fresh.mouse.click(words.middle.x, words.middle.y);
+    await fresh.keyboard.up("Alt");
+    await fresh.keyboard.up("Shift");
+    await fresh.locator("pek-refs .pek-ref-popover textarea").waitFor();
+    const before = refsOnDisk().length;
+    await fresh.keyboard.type("ordene");
+    await fresh.keyboard.press("Enter");
+    await waitFor("saved", () => refsOnDisk().length === before + 1);
+    assertEqual(refsOnDisk().at(-1)?.kind, "text", "a text reference");
+    await fresh.close();
+  });
+
+  await step("#40 on localhost: with a reference box open the icon only lets Pek record; pin Pek-modus stays off", async () => {
+    await openHere("/");
+    await refClick(app, "section h1");
+    await pressIcon(APP);
+    await waitFor("ready", async () => !(await app.locator("pek-refs [data-testid=record-motion]").isDisabled()));
+    await app.waitForTimeout(300);
+    assertEqual(await modePill.count(), 0, "pin Pek-modus stays off under the box");
+    await app.keyboard.press("Escape");
+    await waitFor("box closed", async () => (await app.locator("pek-refs .pek-ref-popover").count()) === 0);
+    // Without a box, the icon toggles the mode as before.
+    await pressIcon(APP);
+    await modePill.waitFor();
+    await pressIcon(APP);
+    await waitFor("mode off", async () => (await modePill.count()) === 0);
+  });
+
+  await step("#40: in Pek-modus with a reference box open, a click never reaches the page; an empty box gives way to a pin box, one with a note stays", async () => {
+    await openHere("/");
+    await pekMode(worker, APP);
+    await modePill.waitFor();
+    await refClick(app, "section h1");
+    await app.keyboard.type("fin tittel");
+    const at = await center(app, 'header a[href="/pricing"]');
+    await app.mouse.click(at.x, at.y);
+    await waitFor("it says why", async () => (await app.locator("pek-refs .pek-toast").textContent({ timeout: 300 }).catch(() => ""))?.includes("referansen først"));
+    await app.waitForTimeout(300);
+    assertEqual(new URL(app.url()).pathname, "/", "no navigation");
+    const note = app.locator("pek-refs .pek-ref-popover textarea");
+    assertEqual(await note.inputValue(), "fin tittel", "the note is kept");
+    assertEqual(await app.locator("pek-overlay .pek-popover textarea").count(), 0, "no pin box under it");
+    await note.focus();
+    await app.keyboard.press("Meta+A");
+    await app.keyboard.press("Backspace");
+    await app.mouse.click(at.x, at.y);
+    await app.locator("pek-overlay .pek-popover textarea").waitFor();
+    assertEqual(await app.locator("pek-refs .pek-ref-popover").count(), 0, "the empty reference box gave way");
+    assertEqual(new URL(app.url()).pathname, "/", "still no navigation");
+    await app.keyboard.press("Escape"); // the empty pin box
+    await waitFor("pin box closed", async () => (await app.locator("pek-overlay .pek-popover textarea").count()) === 0);
+    if (await modePill.count()) await app.keyboard.press("Escape");
+    await waitFor("mode off", async () => (await modePill.count()) === 0);
+  });
+
+  await step("#40: in Pek-modus, the library's own bar is Pek's, not the page's: a click on it starts no pin", async () => {
+    await openHere("/");
+    await pekMode(worker, APP);
+    await modePill.waitFor();
+    await app.locator("pek-overlay [data-testid=rail-library]").click();
+    const bar = app.locator("pek-refs .pek-bank__bar");
+    await bar.waitFor();
+    const box = await bar.boundingBox();
+    assert(box, "no bar");
+    await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await app.waitForTimeout(400);
+    assertEqual(await app.locator("pek-overlay .pek-popover textarea").count(), 0, "no pin box on the library");
+    await app.keyboard.press("Escape");
+    await waitFor("mode off", async () => (await modePill.count()) === 0);
+  });
+
+  await step("#40: «N nye» counts every new pin made in the tab, also with ⌥ outside Pek-modus", async () => {
+    await openHere("/");
+    const fresh = app.locator("pek-overlay [data-testid=send-fresh]");
+    const freshCount = async () => ((await fresh.count()) ? Number(await fresh.locator(".pek-rail__n").textContent()) : 0);
+    const start = await freshCount();
+    await saveAPin(app, "section h1", "med alt, ikke i modusen");
+    await waitFor("«N nye» counts it", async () => (await freshCount()) === start + 1);
+  });
+
   await context.close();
 
   // Tabs that were open before install/update (plan §7.1). Playwright's --load-extension cannot
