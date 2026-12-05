@@ -11,14 +11,15 @@ import { afterText, dotPosition } from "@/lib/dot";
 import { around, showsIn, type Rect } from "@/lib/crop";
 import { hoverLabel, toComponentChain } from "@/lib/component-chain";
 import { ERROR_TEXT, type PekErrorCode, type PinCrop, type PinDraft, type ReferenceChip } from "@/lib/messages";
-import { inPek, isPekHost, isReferenceGesture, onHide, onPanelClosed, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
+import { inPek, isPekHost, isReferenceGesture, onHide, onPanelClosed, refMode, requestHide, requestPanel, requestRef } from "@/lib/ref-mode";
 import { horizontal, type Edge } from "@/lib/rail";
 import { coverage, shownOnly, span, toggle, toggleAll } from "@/lib/selection";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { editableText, fallbackComment, fallbackReason, sameText } from "@/lib/text-edit";
 import { deliveryLabel, nextPermission, PERMISSION_LABEL, pickerOptions, pinsLabel, sessionMeta, sessionPrompt, sessionTitle, type PickerOption } from "@/lib/picker";
 import { requestChainEntries } from "@/lib/probe-client";
-import { onModeToggle } from "@/lib/mode";
+import { onModeToggle, pinMode } from "@/lib/mode";
+import { useWakeShortcut } from "@/lib/ui/use-shortcut";
 import { reanchor } from "@/lib/reanchor";
 import { selectorFor } from "@/lib/selector";
 import { textIndex, type TextIndex, type TextQuote } from "@/lib/text-quote";
@@ -245,10 +246,11 @@ function liveRect(draft: Draft): DOMRect {
   return new DOMRect(rect.x, rect.y, rect.width, rect.height);
 }
 
-/** Something the user typed that closing the draft would throw away (an untouched edit is not). */
+/** Something the user typed or chose that closing the draft would throw away (an untouched edit is not). */
 function hasInput(draft: Draft | null): boolean {
   if (!draft) return false;
-  if (draft.more.length > 0) return true;
+  // References picked for it count (#40): «Ny pin med disse», or «som denne» before a word was written.
+  if (draft.more.length > 0 || draft.references.length > 0) return true;
   return draft.mode === "edit" ? draft.text !== (draft.editable ?? "") : draft.text.trim() !== "";
 }
 
@@ -344,9 +346,15 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const [mode, setMode] = useState(false);
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  // For the content script's answer to background and the capture UI beside it (#40): the wake key and the icon only
+  // let Pek record while a box is open here.
+  pinMode.on = mode;
+  pinMode.box = draft !== null || extend !== null;
+  /** The wake key as Chrome has it now, for the texts that name it (#40). */
+  const shortcut = useWakeShortcut();
   /**
-   * The pins made in Pek-modus in this tab (#31), kept by background: «N nye» on the rail are those of them still to
-   * be done and sent nowhere. Not reset when the mode starts again: an Esc too many must not lose the batch.
+   * The pins made in this tab (#31, #40), kept by background: «N nye» on the rail are those of them still to be done
+   * and sent nowhere. Not reset when the mode starts again: an Esc too many must not lose the batch.
    */
   const [fresh, setFresh] = useState<string[]>([]);
   useEffect(() => {
@@ -736,8 +744,9 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       setFront("draft");
       const current = draftRef.current;
       if (hasInput(current)) {
+        // The box stays (#40), and says how to go on: a click on something else never throws it away.
         textareaRef.current?.focus();
-        if (canTakeMore(current)) showToast("Lagre eller avbryt pinen først, eller hold ⇧ for å legge til flere");
+        showToast(canTakeMore(current) ? "Lagre eller avbryt pinen først, eller hold ⇧ for å legge til flere" : "Lagre eller avbryt pinen først");
         return;
       }
       setHover(null);
@@ -782,6 +791,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       setList(null);
       if (hasInput(draftRef.current)) {
         textareaRef.current?.focus();
+        showToast("Lagre eller avbryt pinen først");
         return;
       }
       setHover(null);
@@ -808,7 +818,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         area: { offset: offsetIn(container.getBoundingClientRect(), area), wholePage },
       });
     },
-    [chainOf, resolveRepo, host],
+    [chainOf, resolveRepo, host, showToast],
   );
 
   /** Selected text (plan §7.12): a pin on exactly these words, held by the element around all of them. */
@@ -823,6 +833,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       setList(null);
       if (hasInput(draftRef.current)) {
         textareaRef.current?.focus();
+        showToast("Lagre eller avbryt pinen først");
         return;
       }
       setHover(null);
@@ -850,7 +861,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         quote: { quote: selected.quote, range: selected.range },
       });
     },
-    [chainOf, resolveRepo, host],
+    [chainOf, resolveRepo, host, showToast],
   );
 
   /** ⌥-click: on the user's own selection, a text pin; anywhere else, the element. */
@@ -1330,11 +1341,10 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         setPins((list) => [...list.filter((pin) => pin.id !== result.data.id), result.data]);
         setDraft(null);
         draftRef.current = null; // openPicker checks for an unsaved draft before the next render
-        if (modeRef.current) {
-          // «N nye» on the rail (#31): what this mode has made in this tab, to send in one go.
-          setFresh((list) => [...list.filter((id) => id !== result.data.id), result.data.id]);
-          void send("freshPins", { op: "add", id: result.data.id });
-        }
+        // «N nye» on the rail (#31): what was made in this tab, to send in one go. Every new pin counts, made in
+        // Pek-modus or with ⌥ (#40): the number says «new here», not «new in the mode».
+        setFresh((list) => [...list.filter((id) => id !== result.data.id), result.data.id]);
+        void send("freshPins", { op: "add", id: result.data.id });
         if (thenPick) void openPicker([result.data], rect);
         else showToast(`Pin #${result.data.number}${current.more.length > 0 ? ` (${current.more.length + 1} elementer)` : ""} lagret i køen`);
       } else {
@@ -1510,7 +1520,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     setSelecting(null);
     if (next) {
       void resolveRepo();
-      hoverElement(elementAtPointer());
+      // Nothing is outlined under an open box (#40): the outline would point past it.
+      if (!draftRef.current && !extendRef.current && !refMode.drafting) hoverElement(elementAtPointer());
     } else setHover(null);
   }, [resolveRepo, hoverElement, elementAtPointer]);
   useEffect(() => onModeToggle(toggleMode), [toggleMode]);
@@ -1603,12 +1614,27 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         }
         return;
       }
-      // ⌥⇧ is «save as reference» (RefCapture, its own host): not ours, and neither is anything while it is armed or open.
-      if (isReferenceGesture(event) || refMode.armed || refMode.drafting) return;
+      // ⌥⇧ is «save as reference» (RefCapture, its own host): not ours, and neither is anything while it is armed.
+      if (isReferenceGesture(event) || refMode.armed) return;
+      if (refMode.drafting) {
+        // A reference box is open in the other host (#40). A press that points at a pin (in Pek-modus, or with ⌥) never
+        // reaches the page: an empty box gives way to it, and one with something in it stays and says so. Presses that
+        // add pictures to the reference (⇧, «＋ Flere») are the box's.
+        if (refMode.adding || (event.shiftKey && refMode.takesMore) || inPek(event) || !(modeRef.current || event.altKey)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type !== "pointerdown" || !event.isTrusted || event.button !== 0) return;
+        if (!refMode.empty) {
+          requestRef("nudge");
+          return;
+        }
+        requestRef("cancel");
+        // …and the press goes on as one for a pin, below.
+      }
       // Pek-modus (plan §7.12): the page gets no presses or clicks; a plain press points. A drag that starts on a
       // letter marks text, one from anywhere else draws an area. Scrolling is untouched. With ⌥ it is the ⌥ path
       // below, as outside the mode: ⌥-drag is an area, ⌥ + double-click edits the text (review 1.12).
-      if (modeRef.current && !isOurs(event) && !event.altKey) {
+      if (modeRef.current && !inPek(event) && !event.altKey) {
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.type !== "pointerdown" || !event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
@@ -1619,7 +1645,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       }
       if (event.type === "pointerdown") {
         if (gesture.current) endGesture(); // a leftover from a gesture without a click
-        pagePress.current = !event.altKey && !isOurs(event);
+        pagePress.current = !event.altKey && !inPek(event);
         if (pagePress.current && event.isTrusted) {
           // A plain press on a letter may start a selection the user ⌥-clicks next (plan §7.12). Pek notes where a
           // real pointer went, so a selection the page makes with getSelection() never becomes a pin. Only a real
@@ -1640,7 +1666,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           if (end) lastSelection.current = rangeBetween(document, press.caret, end);
         }
       }
-      if (!event.altKey || isOurs(event)) return;
+      if (!event.altKey || inPek(event)) return;
       if (pagePress.current && event.type !== "pointerdown" && event.type !== "mousedown") {
         // ⌥ came down during a press the page saw (a slider, a sortable list): the release is the page's,
         // or its drag never ends. alt-guard still cancels the click's download.
@@ -1707,7 +1733,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         if (hoverRef.current) setHover(null);
         return;
       }
-      hoverElement(isOurs(event) ? null : event.target instanceof Element ? event.target : null);
+      // Neither host is the page's (#40): the library's bar is not something to point at.
+      hoverElement(inPek(event) ? null : event.target instanceof Element ? event.target : null);
     };
     const hold = new ShiftHold(setShiftHeld);
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1821,7 +1848,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     };
     const onModeBlocked = (event: Event) => {
       const picking = (!!draftRef.current?.adding || !!extendRef.current) && !inPek(event);
-      if ((!modeRef.current && !picking) || isOurs(event)) return;
+      if ((!modeRef.current && !picking) || inPek(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
@@ -2087,7 +2114,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   placedIds.current = new Set(placed.map((entry) => entry.pin.id));
   placedEls.current = new Map(placed.map((entry) => [entry.pin.id, entry.el]));
   const pinCounts = counts(pins);
-  // «N nye» (#31): made in Pek-modus in this tab, still to be done and sent nowhere, oldest first.
+  // «N nye» (#31, #40): made in this tab, still to be done and sent nowhere, oldest first.
   const freshPins = pins
     .filter((pin) => fresh.includes(pin.id) && ACTIVE_STATUSES.includes(pin.status) && !pin.deliverTo)
     .sort((a, b) => a.number - b.number)
@@ -2839,8 +2866,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             data-kind="mode"
             data-testid="mode"
             aria-pressed={mode}
-            aria-label={mode ? "Pek-modus er på: esc eller klikk for å avslutte" : "Pek-modus: pek uten å holde ⌥ (⌥⇧P)"}
-            title={mode ? "Pek-modus er på: esc eller klikk for å avslutte" : "Pek-modus: pek uten å holde ⌥ (⌥⇧P)"}
+            aria-label={mode ? "Pek-modus er på: esc eller klikk for å avslutte" : `Pek-modus: pek uten å holde ⌥${shortcut ? ` (${shortcut})` : ""}`}
+            title={mode ? "Pek-modus er på: esc eller klikk for å avslutte" : `Pek-modus: pek uten å holde ⌥${shortcut ? ` (${shortcut})` : ""}`}
             tabIndex={-1}
             onClick={(event) => {
               if (realPointerClick(event)) toggleMode();
@@ -2872,7 +2899,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
               data-kind="send-fresh"
               data-testid="send-fresh"
               aria-label={`Send ${freshPins.length} nye til økt (${pinsLabel(freshPins.map((pin) => pin.number))})`}
-              title={`Send ${freshPins.length} nye til økt: ${pinsLabel(freshPins.map((pin) => pin.number))}, laget i Pek-modus her og ikke sendt ennå`}
+              title={`Send ${freshPins.length} nye til økt: ${pinsLabel(freshPins.map((pin) => pin.number))}, laget her og ikke sendt ennå`}
               tabIndex={-1}
               onClick={(event) => {
                 if (!realPointerClick(event)) return;

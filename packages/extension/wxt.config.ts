@@ -14,7 +14,10 @@ export default defineConfig({
     host_permissions: mode === "e2e" ? [...DEV_MATCHES, ...SCREENSHOT_ORIGINS] : DEV_MATCHES,
     optional_host_permissions: SCREENSHOT_ORIGINS,
     // The icons (public/icon/<size>.png) go into `icons` by themselves; the toolbar gets the small mark too.
-    action: { default_title: "Pek-modus (⌥⇧P)", default_icon: { 16: "icon/16.png", 32: "icon/32.png" } },
+    // The title names the wake key Chrome has now, set by background (#40); this is only until it has.
+    action: { default_title: "Pek-modus", default_icon: { 16: "icon/16.png", 32: "icon/32.png" } },
+    // Never in incognito (#40): no overlay, no capture UI, no listener, nothing half on.
+    incognito: "not_allowed",
     // The library page in the floating panel (plan §7.11). A dynamic URL (new per session), so a page
     // cannot embed it on its own; only our content scripts know it, through runtime.getURL.
     web_accessible_resources: [{ resources: ["bank.html"], matches: ["<all_urls>"], use_dynamic_url: true }],
