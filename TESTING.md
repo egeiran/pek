@@ -109,6 +109,9 @@ pin rett i JSON-en.
 - [ ] **Bevegelse:** trykk ⌥⇧P på en side med en hover-effekt, klikk elementet, «Ta opp bevegelse», og før musa over
       elementet når nedtellingen er ferdig. Popoveren sier «Bevegelse tatt opp · 8 bilder». Lagre, og be agenten se på
       den (`get_reference` med `filmstrip`).
+- [ ] **Bevegelse på en pin (#40 F):** ⌥-klikk et element med en hover-effekt på localhost. Pin-boksen har «Ta opp
+      bevegelse» (grå til ⌥⇧P er trykket i fanen; trykk den med boksen åpen). Ta opp, skriv en kommentar og lagre.
+      Be agenten se på den (`get_screenshot` med `filmstrip: true`).
 - [ ] **Bevegelse uten tasten først (#40):** last siden på nytt, ⌥⇧-klikk et element med en hover-effekt og skriv et
       notat. Knappen er grå og sier «Opptak krever ⌥⇧P i fanen». Trykk ⌥⇧P: knappen blir klar, notatet står, og Pek-modus
       er like av som før (på localhost: ingen lime ramme). Klikk «Ta opp bevegelse»: det virker.

@@ -630,7 +630,13 @@ etterpå. Spikes: `spikes/s10-references/`.
   Boksen spør når den åpnes: uten påkalling er knappen grå med «Opptak krever ⌥⇧P i fanen» (den ekte snarveien fra
   `chrome.commands`, eller «Pek-ikonet» når ingen er satt). Hurtigtasten og ikonet spør først fanen om en boks er åpen;
   da gir de bare tillatelsen (Pek-modus slås ikke av eller på, notatet står), og du klikker for å ta opp. Sier Chrome
-  likevel nei (Chrome spørres før nedtellingen), går knappen tilbake til grå. Nedtellingen ligger i `lib/motion.ts`, så pin-boksen kan bruke den.
+  likevel nei (Chrome spørres før nedtellingen), går knappen tilbake til grå. Nedtellingen ligger i `lib/motion.ts`, og
+  knappen i `lib/ui/motion-row.tsx`, så referanseboksen og pin-boksen er like.
+  **På en pin** (#40 F): den nye pin-boksen har samme knapp med samme regel, og bevegelsen er av det første elementet
+  (tas det bort, går bevegelsen). Background holder én filmstripe per fane og boks (`pin`/`ref`), så en referanseboks
+  over pin-boksen tar opp sin egen uten å ta pinens. Pinen sender den med `filmstripPngBase64` (protokoll 10), og
+  agenten får den med `get_screenshot { id, filmstrip: true }`. «Angre» etter lagring sletter den med pinen, så boksen
+  kommer tilbake uten. Tekstredigeringen har ingen bevegelse.
   Opptaket venter i `storage.session` (overlever at service workeren sovner mens du skriver notatet); er det borte
   likevel, sier toasten det. Nye tillatelser: `tabCapture`, `offscreen`.
 

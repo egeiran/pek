@@ -3,7 +3,7 @@
 import { referenceExpiresAt, type BankReference, type Pick, type Pin } from "@pek/shared";
 import { LIMITS } from "@pek/shared/limits";
 import { cleanFrames, cleanMarks, coverSource, cropRect, framesInCrop, marksInCrop, mosaic, type Frame, type Rect } from "@/lib/crop";
-import type { CapturedItem, DaemonContact, DraftTarget, LibraryItem, Message, PekErrorCode, PinCrop, ReferenceChip, RequestMap, RequestType, Result, ShotMissing, SuggestionItem } from "@/lib/messages";
+import type { CapturedItem, DaemonContact, DraftTarget, LibraryItem, Message, MotionBox, PekErrorCode, PinCrop, ReferenceChip, RequestMap, RequestType, Result, ShotMissing, SuggestionItem } from "@/lib/messages";
 import { addressOnly } from "@/lib/design-capture";
 import { invocation, invokedHere } from "@/lib/invoked";
 import { MODE_MESSAGE } from "@/lib/mode";
@@ -400,27 +400,33 @@ async function newestDraft(): Promise<{ tabId: number; origin: string } | null> 
 }
 
 /**
- * A tab's latest filmstrip, waiting for its save (two minutes at most). In session storage, so it
- * survives the service worker going to sleep while the note is typed; in memory if that is full.
+ * A tab's latest filmstrip per box (#40 F: the pin box and a reference box can be open at once), waiting for its save
+ * (two minutes at most). In session storage, so it survives the service worker going to sleep while the note is typed;
+ * in memory if that is full.
  */
-const filmstrips = new Map<number, { png: string; at: number }>();
-const stripKey = (tabId: number) => `pek:strip:${tabId}`;
+const filmstrips = new Map<string, { png: string; at: number }>();
+const MOTION_BOXES: readonly MotionBox[] = ["pin", "ref"];
+const stripKey = (tabId: number, box: MotionBox) => `pek:strip:${tabId}:${box}`;
+/** From a page Pek does not trust: only the two boxes there are. */
+const motionBox = (box: unknown): MotionBox => (box === "pin" ? "pin" : "ref");
 
-async function keepFilmstrip(tabId: number, png: string): Promise<void> {
+async function keepFilmstrip(tabId: number, box: MotionBox, png: string): Promise<void> {
+  const key = stripKey(tabId, box);
   const entry = { png, at: Date.now() };
   try {
-    await browser.storage.session.set({ [stripKey(tabId)]: entry });
-    filmstrips.delete(tabId);
+    await browser.storage.session.set({ [key]: entry });
+    filmstrips.delete(key);
   } catch {
-    filmstrips.set(tabId, entry);
+    filmstrips.set(key, entry);
   }
 }
 
-async function takeFilmstrip(tabId: number): Promise<string | null> {
-  const stored = (await browser.storage.session.get(stripKey(tabId)))[stripKey(tabId)] as { png: string; at: number } | undefined;
-  const entry = stored ?? filmstrips.get(tabId);
-  await browser.storage.session.remove(stripKey(tabId));
-  filmstrips.delete(tabId);
+async function takeFilmstrip(tabId: number, box: MotionBox): Promise<string | null> {
+  const key = stripKey(tabId, box);
+  const stored = (await browser.storage.session.get(key))[key] as { png: string; at: number } | undefined;
+  const entry = stored ?? filmstrips.get(key);
+  await browser.storage.session.remove(key);
+  filmstrips.delete(key);
   return entry && Date.now() - entry.at < 120_000 ? entry.png : null;
 }
 
@@ -726,7 +732,7 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   health: () => daemon("/health"),
   resolve: ({ origin }) => daemon(`/resolve?origin=${encodeURIComponent(origin)}`),
   listPins: ({ repo }) => daemon<Pin[]>(`/pins?repo=${encodeURIComponent(repo)}`),
-  createPin: async ({ draft, crop }, sender) => {
+  createPin: async ({ draft, crop, filmstrip }, sender) => {
     // Area and whole-page pins need protocol 3: an older daemon would drop their new fields without a word.
     if (draft.target.kind !== "element" || draft.references.length > 0) {
       const health = await daemon<{ protocol?: number }>("/health");
@@ -738,13 +744,19 @@ const handlers: { [K in RequestType]: Handler<K> } = {
     }
     // Protocol 9 (#35): an older daemon would drop the other elements without a word.
     if (draft.moreElements?.length) await needProtocol(9, "several elements in one pin");
+    // Protocol 10 (#40 F): an older daemon would drop the motion without a word.
+    if (filmstrip) await needProtocol(10, "motion on a pin");
+    const tabId = sender.tab?.id;
+    const motion = filmstrip && tabId !== undefined ? await takeFilmstrip(tabId, "pin") : null;
     const { png, missing } = await pinShot(crop, sender);
     const pin = await daemon<Pin>("/pins", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(png ? { ...draft, screenshotPngBase64: png } : draft),
+      body: JSON.stringify({ ...draft, ...(png ? { screenshotPngBase64: png } : {}), ...(motion ? { filmstripPngBase64: motion } : {}) }),
     });
-    return missing ? { ...pin, shotMissing: missing } : pin;
+    // Asked for and not there (#40): over two minutes old, or more than the daemon takes. Said in the toast.
+    const lost = filmstrip && !pin.lazy.hasFilmstrip;
+    return { ...pin, ...(missing ? { shotMissing: missing } : {}), ...(lost ? { filmstripLost: true as const } : {}) };
   },
   updatePinElements: async ({ id, moreElements, crop }, sender) => {
     await needProtocol(9, "several elements in one pin");
@@ -847,7 +859,7 @@ const handlers: { [K in RequestType]: Handler<K> } = {
     return stored && typeof stored.id === "string" && typeof stored.at === "number" && Date.now() - stored.at < 30_000 ? stored.id : null;
   },
 
-  recordFilmstrip: async ({ rect, viewport }, sender) => {
+  recordFilmstrip: async ({ rect, viewport, box }, sender) => {
     const tab = sender.tab;
     if (!tab || tab.id === undefined || tab.incognito) throw new PekError("not_allowed", "a normal tab only");
     let streamId: string;
@@ -865,7 +877,7 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       | { ok: false; message: string }
       | undefined;
     if (!result?.ok) throw new PekError("unknown", result?.message ?? "the recording failed");
-    await keepFilmstrip(tab.id, result.png);
+    await keepFilmstrip(tab.id, motionBox(box), result.png);
     return { frames: result.frames };
   },
   canRecord: async ({ verify }, sender) => {
@@ -939,7 +951,7 @@ const handlers: { [K in RequestType]: Handler<K> } = {
         : { image: null, thumb: null };
     // The address is the tab's, as Chrome reports it, without query or fragment (tokens live there).
     const url = addressOnly(sender.url ?? tab.url ?? capture.url).slice(0, 4096);
-    const motion = filmstrip ? await takeFilmstrip(tab.id) : null;
+    const motion = filmstrip ? await takeFilmstrip(tab.id, "ref") : null;
     // Six pictures in one body of 20 MB: what does not fit is left out, from the last.
     let left = SAVE_BUDGET - (shots.image?.length ?? 0) - (shots.thumb?.length ?? 0) - (motion?.length ?? 0);
     const extra: Record<string, unknown>[] = [];
@@ -1280,9 +1292,9 @@ export default defineBackground(() => {
     });
   });
   browser.tabs.onRemoved.addListener((tabId) => {
-    filmstrips.delete(tabId);
+    for (const box of MOTION_BOXES) filmstrips.delete(stripKey(tabId, box));
     if (staged?.tabId === tabId) staged = null;
-    void browser.storage.session.remove([stripKey(tabId), recentKey(tabId), openKey(tabId), freshKey(tabId), invokedKey(tabId), capturedKey(tabId)]);
+    void browser.storage.session.remove([...MOTION_BOXES.map((box) => stripKey(tabId, box)), recentKey(tabId), openKey(tabId), freshKey(tabId), invokedKey(tabId), capturedKey(tabId)]);
   });
   // The toolbar icon turns on Pek-modus in this tab, as the wake key (#30; being a click on the extension, it grants
   // activeTab), the same way (#40).

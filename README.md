@@ -166,8 +166,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   med én bekreftelse, eller legges ved utkastet. Uten utkast lager «Ny pin med disse» en pin for hele siden med dem på,
   som du sender til en økt.
   Panelet er en egen extension-side i en iframe, så siden det flyter over, kan ikke lese det.
-- **Bevegelse:** popoveren har «Ta opp bevegelse». Etter en kort nedtelling fører du musa over elementet, og Pek tar 8
-  bilder på ca. 2 sekunder (hover, animasjoner) til en filmstripe. Claude leser bilder, ikke video. Chrome tillater
+- **Bevegelse:** popoveren har «Ta opp bevegelse», både for en referanse og for en ny pin. Etter en kort nedtelling fører
+  du musa over elementet, og Pek tar 8 bilder på ca. 2 sekunder (hover, animasjoner) til en filmstripe. Claude leser
+  bilder, ikke video. På en pin med flere elementer er bevegelsen av det første. Chrome tillater
   opptak bare etter at du har påkalt Pek i fanen (hurtigtasten for Pek-modus, ⌥⇧P som standard, eller Pek-ikonet). Har
   du ikke det, er knappen grå og sier «Opptak krever ⌥⇧P i fanen»: trykk tasten mens boksen står åpen, så blir den klar.
   Med en boks åpen slår tasten og ikonet ikke Pek-modus av eller på, og notatet blir stående.
