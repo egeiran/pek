@@ -19,6 +19,7 @@ import { typographyLine } from "@/lib/typography";
 import { CheckIcon, CloseIcon, ExternalIcon, GearIcon, PinIcon, PlusIcon, SearchIcon, SparkIcon, TrashIcon } from "@/lib/ui/icons";
 import { Rich } from "@/lib/ui/rich";
 import { useLook, usePageSurface } from "@/lib/ui/use-look";
+import { useWakeShortcut } from "@/lib/ui/use-shortcut";
 
 const PAGE = 24;
 const params = new URLSearchParams(location.search);
@@ -198,6 +199,7 @@ function Library() {
   // The look follows the settings live (#26). In the panel, the surface is the page's under it (?surface=, read
   // once by the overlay); in the settings, it follows the system, like the settings page around it.
   const theme = useLook();
+  const shortcut = useWakeShortcut();
   const pageSurface = usePageSurface(theme);
   const [pickId, setPickId] = useState<string | null>(params.get("pick"));
   const [query, setQuery] = useState("");
@@ -447,7 +449,7 @@ function Library() {
       )}
 
       {items !== null && items.length === 0 && posters.length === 0 && !error && (
-        <p className="pek-lib__empty">{query || tag ? "Ingen referanser passer." : "Banken er tom. Trykk ⌥⇧P på en side du liker, og klikk et element eller dra over tekst."}</p>
+        <p className="pek-lib__empty">{query || tag ? "Ingen referanser passer." : `Banken er tom. Trykk ${shortcut || "på Pek-ikonet"} på en side du liker, og klikk et element eller dra over tekst.`}</p>
       )}
 
       <ul className="pek-lib__grid">
@@ -673,6 +675,7 @@ const BULK = "\u0000bulk";
  */
 function Poster({ suggestion, onDismiss }: { suggestion: SuggestionItem; onDismiss: () => void }) {
   const palette = (suggestion.palette ?? []).filter((color) => /^#[0-9a-f]{6}$/i.test(color));
+  const shortcut = useWakeShortcut();
   return (
     <li className="pek-lib-card pek-lib-card--poster" data-testid="suggestion" title={`Fra agenten: ${suggestion.why}`}>
       <div className="pek-lib-poster" aria-hidden="true">
@@ -696,7 +699,7 @@ function Poster({ suggestion, onDismiss }: { suggestion: SuggestionItem; onDismi
       </div>
       <p className="pek-lib-poster__why">{suggestion.why}</p>
       <div className="pek-lib-card__actions">
-        <a className="pek-button pek-button--sm" href={suggestion.url} target="_blank" rel="noreferrer noopener" title="Åpne siden, og fang det du liker i Pek-modus (⌥⇧P)">
+        <a className="pek-button pek-button--sm" href={suggestion.url} target="_blank" rel="noreferrer noopener" title={`Åpne siden, og fang det du liker i Pek-modus${shortcut ? ` (${shortcut})` : ""}`}>
           <ExternalIcon /> Åpne
         </a>
         <button type="button" className="pek-button pek-button--sm pek-button--danger" title="Avvis forslaget" data-testid="suggestion-dismiss" onClick={(event) => real(event) && onDismiss()}>

@@ -5,7 +5,7 @@
 // can type in it while you are in it: the note from another site is data, plan §12). Only the e2e build keeps it
 // open, for Playwright.
 import { createRoot, type Root } from "react-dom/client";
-import { isArmMessage, requestArm } from "@/lib/ref-mode";
+import { isArmMessage, isBoxOpenMessage, isInvokedMessage, refMode, requestArm, requestInvoked } from "@/lib/ref-mode";
 import { RefCapture } from "./content/RefCapture";
 import css from "./content/style.css?inline";
 
@@ -21,8 +21,11 @@ export default defineContentScript({
     if (scope[LOADED]) return;
     scope[LOADED] = true;
     // Before any await: background sends «arm» right after injecting, before the UI exists.
-    const onMessage = (message: unknown) => {
+    const onMessage = (message: unknown, _sender: unknown, sendResponse: (answer: unknown) => void) => {
       if (isArmMessage(message)) requestArm();
+      if (isInvokedMessage(message)) requestInvoked();
+      // Asked before the wake key or the icon toggles the mode (#40): with the box open, they only let Pek record.
+      if (isBoxOpenMessage(message)) sendResponse(refMode.drafting);
     };
     browser.runtime.onMessage.addListener(onMessage);
     const ui = await createShadowRootUi<Root>(ctx, {

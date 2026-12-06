@@ -173,6 +173,21 @@ export interface RequestMap {
   /** Motion (plan §7.11): a few frames of the element over ~2 s, kept by background for the next save. */
   recordFilmstrip: { request: { rect: Rect; viewport: { width: number; height: number } }; response: { frames: number } };
   /**
+   * Whether Chrome lets Pek record this tab now (#40): the wake key or the icon was used here, on this origin. `verify`
+   * (a click on «Ta opp bevegelse», before the countdown): ask Chrome itself too.
+   */
+  canRecord: { request: { verify?: boolean }; response: { ok: boolean } };
+  /** The wake key as Chrome has it now ("⌥⇧P"), "" when none is set (#40). */
+  wakeShortcut: { request: Record<string, never>; response: { shortcut: string } };
+  /**
+   * «Fanget her» (#30, #40): what this tab saved on this page, kept by background so a reload does not lose it while
+   * «Angre» is still allowed. Only what the content script had itself; never anything from the bank.
+   */
+  capturedHere: {
+    request: { op: "get" } | { op: "add"; item: CapturedItem } | { op: "remove"; id: string };
+    response: CapturedItem[];
+  };
+  /**
    * The library is only shown with a one-time key from background, so a page that learns its address
    * cannot embed it (B1). The panel and the settings ask for one; the library claims it once.
    */
@@ -210,6 +225,15 @@ export interface RequestMap {
   setTaste: { request: { markdown: string }; response: { markdown: string; updatedAt: string | null } };
 }
 
+/** One line in «Fanget her»: what the capture UI itself knew when it saved it. */
+export interface CapturedItem {
+  id: string;
+  label: string;
+  note: string;
+  tags: string[];
+  at: number;
+}
+
 export type RequestType = keyof RequestMap;
 export type Message = { [K in RequestType]: { type: K } & RequestMap[K]["request"] }[RequestType];
 
@@ -225,7 +249,7 @@ export const ERROR_TEXT: Record<PekErrorCode, string> = {
   not_active: "Bare åpne pins kan sendes til en økt.",
   bank_full: "Banken er full: alt i den er merket «behold». Fjern noen i innstillingene.",
   too_many_references: "Pinen har allerede 10 referanser.",
-  not_invoked: "Chrome tillater opptak bare etter ⌥⇧P (eller et klikk på Pek-ikonet) i denne fanen. Trykk ⌥⇧P og prøv igjen.",
+  not_invoked: "Chrome tillater ikke opptak i denne fanen nå. Bruk hurtigtasten for Pek-modus (eller Pek-ikonet) mens boksen er åpen, og prøv igjen.",
   not_allowed: "Pek tillater ikke det fra denne siden.",
   unknown: "Noe gikk galt.",
 };
