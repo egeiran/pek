@@ -283,8 +283,11 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   Bibliotekpanelet er en egen ramme som siden ikke hører. Der sender biblioteket Esc til fanen via background
   (`escInLibrary`, bare fra egne sider), og fanen lukker det øverste laget som om Esc var trykket der. Notatfeltet på et
   kort tar sin egen Esc.
-- **Toastene** (`lib/toast-queue.ts`) kommer én om gangen. Det pollingen har å si («fikset», «spør», «avvist», «velg»)
-  venter mens en toast med knapp står, og toasten viser «+N». Svaret på noe brukeren selv gjorde, kommer med en gang.
+- **Toastene** (`lib/toast-queue.ts`, `lib/ui/toast.tsx`) kommer én om gangen, med én kø for begge vertene på en
+  dev-side. Det pollingen har å si («fikset», «spør», «avvist», «velg») venter mens en toast med knapp står, og toasten
+  viser «+N». Svaret på noe brukeren selv gjorde, kommer med en gang, og en toast med knapp som det skyver til side,
+  står først i køen. Den får det som er igjen av tiden sin (minst 2,5 s), regnet fra den først ble vist; er tiden ute
+  mens den venter, kommer den ikke. En «Angre» som ikke får plass (en annen boks er åpen med noe i), sletter ingenting og tilbys igjen.
 - **«Angre» etter lagring:** toasten for en ny pin har «Angre» (`DELETE /pins/:id`, §5), som gir boksen tilbake med
   teksten. Er pinen alt sendt til en økt eller eldre enn 2 minutter, sier toasten at den må fjernes med «Fjern».
 - **«Fjernet»** nederst i pin-listen (tavle 3 B): `wontfix` og `verified` endret de siste 14 dagene, nyeste først, med
@@ -868,8 +871,8 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   - [ ] B: Esc, angre og hente tilbake (§7.5): én Esc-regel med «Angre», toast-køen, «Angre» etter lagring, «Fjernet» med
     «Hent tilbake», «Ikke fikset», «Sett tilbake i køen», agentens «avvist», notatet i biblioteket og «Avvis» med «Angre».
     Protokoll 10 (§5). «＋ Flere» på en ny pin: Esc går tilbake til boksen (ingenting forsvinner); på en lagret pin legges
-    endringen bort med «Angre». Avvik fra beslutningen: bare toaster fra pollingen venter bak en «Angre»; svaret på det
-    du selv gjorde, kommer med en gang, ellers ventet «ny økt åpnes» opptil 10 sekunder.
+    endringen bort med «Angre». Presisering: bare toaster fra pollingen venter bak en «Angre»; svaret på det du selv
+    gjorde, kommer med en gang (ellers ventet «ny økt åpnes» opptil 10 sekunder), og «Angre» kommer tilbake rett etter.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på

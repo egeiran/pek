@@ -790,9 +790,16 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       body: JSON.stringify({ reopen: to }),
     });
   },
-  undoPin: async ({ id }) => {
+  undoPin: async ({ id }, sender) => {
     await needProtocol(10, "undoing a saved pin");
     await daemon<{ deleted: string }>(`/pins/${encodeURIComponent(id)}`, { method: "DELETE" });
+    // No longer one of the tab's new pins («Send N nye»).
+    const tabId = sender.tab?.id;
+    if (tabId !== undefined) {
+      const key = freshKey(tabId);
+      const ids = ((await browser.storage.session.get(key))[key] ?? []) as string[];
+      if (ids.includes(id)) await browser.storage.session.set({ [key]: ids.filter((fresh) => fresh !== id) });
+    }
     return null;
   },
   editText: ({ edit }) =>

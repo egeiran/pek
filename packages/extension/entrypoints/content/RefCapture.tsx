@@ -106,7 +106,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
   // One toast at a time; one with a button stays its time, and the next waits (#40, lib/toast-queue.ts).
-  const { toasts, show: showToastNow, done: toastDone } = useToasts();
+  const { toasts, show: showToastNow, done: toastDone } = useToasts("refs");
   const [capturing, setCapturing] = useState(false);
   /** ⇧ is held, not just for a capital letter: an open reference can take more, so its box is see-through (#35). */
   const [shiftHeld, setShiftHeld] = useState(false);
@@ -531,14 +531,15 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     cancel();
     // While the pictures are taken, Esc stops the save: nothing is saved, and the toast says so.
     if (current.saving || !refHasInput(current)) return;
-    showToast("Referansen er lukket", {
-      label: "Angre",
-      run: () => {
-        if (draftRef.current) return showToast("Lagre eller avbryt den åpne referansen først");
-        if (!current.el.isConnected) return showToast("Elementet finnes ikke på siden lenger");
-        putDraft({ ...current, adding: false, saving: false, motion: busy(current.motion) ? { state: "none" } : current.motion });
-      },
-    });
+    const restore = (): void => {
+      if (!current.el.isConnected) return showToast("Elementet finnes ikke på siden lenger");
+      // An empty box gives way; one with something in it does not, and «Angre» is offered again.
+      const open = draftRef.current;
+      if (open && (open.saving || refHasInput(open))) return showToast("Lagre eller avbryt den åpne referansen først, så kan du angre", { label: "Angre", run: restore });
+      if (open) cancel();
+      putDraft({ ...current, adding: false, saving: false, motion: busy(current.motion) ? { state: "none" } : current.motion });
+    };
+    showToast("Referansen er lukket", { label: "Angre", run: restore });
   }, [cancel, showToast, putDraft]);
 
   const refBoxOpen = draft !== null;

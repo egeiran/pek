@@ -290,7 +290,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const [pins, setPins] = useState<Pin[]>([]);
   const [repoState, setRepoState] = useState<RepoState | null>(null);
   // One toast at a time; one with a button stays its time, and the next waits (#40, lib/toast-queue.ts).
-  const { toasts, show: showToastNow, done: toastDone } = useToasts();
+  const { toasts, show: showToastNow, done: toastDone } = useToasts("overlay");
   const [openPin, setOpenPin] = useState<string | null>(null);
   const openPinRef = useRef(openPin);
   openPinRef.current = openPin;
@@ -943,6 +943,23 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
 
   const cancelDraft = useCallback(() => setDraft(null), []);
 
+  /**
+   * Room for a box that «Angre» brings back (#40): an empty box, or a saved pin's elements left as they were, give way;
+   * one with something in it does not (false), and «Angre» is offered again.
+   */
+  const makeRoom = (): boolean => {
+    const open = draftRef.current;
+    const extending = extendRef.current;
+    if ((open && (open.saving || hasInput(open))) || (extending && (extending.saving || !unchanged(extending)))) return false;
+    if (open) {
+      draftRef.current = null;
+      setDraft(null);
+    }
+    if (extending) setExtend(null);
+    return true;
+  };
+  const NO_ROOM = "Lagre eller avbryt den åpne boksen først, så kan du angre";
+
   const hidePek = useCallback((hidden: boolean) => {
     setCapturing(hidden);
     requestHide(hidden);
@@ -1415,22 +1432,27 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         if (thenPick) void openPicker([result.data], rect);
         else {
           const saved = result.data;
+          // «Angre» (#40): the pin goes again, and its box comes back with what was written. With another box open that
+          // has something in it, nothing is deleted yet: «Angre» is offered again.
+          const undo = (): void => {
+            if (!makeRoom()) return showToast(NO_ROOM, { label: "Angre", run: undo });
+            void send("undoPin", { id: saved.id }).then((undone) => {
+              if (!undone.ok) return showToast(ERROR_TEXT[undone.error]);
+              setPins((list) => list.filter((pin) => pin.id !== saved.id));
+              setFresh((list) => list.filter((id) => id !== saved.id));
+              const back = { ...current, saving: false, adding: false, error: undefined, errorDetail: undefined };
+              if (!back.el.isConnected) return showToast(`Pin #${saved.number} er angret. Elementet finnes ikke på siden lenger`);
+              if (makeRoom()) {
+                draftRef.current = back;
+                setDraft(back);
+                setFront("draft");
+              }
+              showToast(`Pin #${saved.number} er angret`);
+            });
+          };
           showToast(`Pin #${saved.number}${current.more.length > 0 ? ` (${current.more.length + 1} elementer)` : ""} lagret i køen`, {
-            // «Angre» (#40): the pin goes again, and its box comes back with what was written (if no other is open).
             label: "Angre",
-            run: () =>
-              void send("undoPin", { id: saved.id }).then((undone) => {
-                if (!undone.ok) return showToast(ERROR_TEXT[undone.error]);
-                setPins((list) => list.filter((pin) => pin.id !== saved.id));
-                setFresh((list) => list.filter((id) => id !== saved.id));
-                const back = { ...current, saving: false, error: undefined, errorDetail: undefined };
-                if (!draftRef.current && back.el.isConnected) {
-                  draftRef.current = back;
-                  setDraft(back);
-                  setFront("draft");
-                }
-                showToast(`Pin #${saved.number} er angret`);
-              }),
+            run: undo,
           });
         }
       } else {
@@ -1622,17 +1644,15 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     cancelDraft();
     // While it is being saved, Esc stops what can still be stopped (the pictures); nothing to bring back.
     if (current.saving || !hasInput(current)) return;
-    showToast(current.mode === "edit" ? "Endringen er lagt bort" : "Utkastet er lukket", {
-      label: "Angre",
-      run: () => {
-        if (draftRef.current || extendRef.current) return showToast("Lagre eller avbryt den åpne boksen først");
-        if (!current.el.isConnected) return showToast("Elementet finnes ikke på siden lenger");
-        const back: Draft = { ...current, adding: false, saving: false };
-        draftRef.current = back;
-        setDraft(back);
-        setFront("draft");
-      },
-    });
+    const restore = (): void => {
+      if (!current.el.isConnected) return showToast("Elementet finnes ikke på siden lenger");
+      if (!makeRoom()) return showToast(NO_ROOM, { label: "Angre", run: restore });
+      const back: Draft = { ...current, adding: false, saving: false };
+      draftRef.current = back;
+      setDraft(back);
+      setFront("draft");
+    };
+    showToast(current.mode === "edit" ? "Endringen er lagt bort" : "Utkastet er lukket", { label: "Angre", run: restore });
   }, [cancelDraft, showToast]);
 
   /** Esc on more elements for a saved pin (#35): kept as it was; what was changed comes back with «Angre». */
@@ -1642,14 +1662,12 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     const els = extendEls.current;
     setExtend(null);
     if (unchanged(current)) return;
-    showToast("Endringen er lagt bort", {
-      label: "Angre",
-      run: () => {
-        if (draftRef.current || extendRef.current) return showToast("Lagre eller avbryt den åpne boksen først");
-        extendEls.current = els;
-        setExtend({ ...current, saving: false });
-      },
-    });
+    const restore = (): void => {
+      if (!makeRoom()) return showToast(NO_ROOM, { label: "Angre", run: restore });
+      extendEls.current = els;
+      setExtend({ ...current, saving: false });
+    };
+    showToast("Endringen er lagt bort", { label: "Angre", run: restore });
   }, [showToast]);
 
   const boxOpen = draft !== null;
@@ -1663,8 +1681,28 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     escLayer("pick-bar", pickBarOpen ? () => (extendRef.current ? closeExtendEsc() : setAdding(false)) : null);
   }, [pickBarOpen, closeExtendEsc, setAdding]);
   useEffect(() => {
-    escLayer("field", fieldOpen ? () => (notFixedRef.current ? setNotFixed(null) : setEditing(null)) : null);
-  }, [fieldOpen]);
+    // A field with words that would be lost comes back with «Angre» too, while its card is open.
+    const closeField = () => {
+      const notFixedNow = notFixedRef.current;
+      const editingNow = editingRef.current;
+      if (notFixedNow) setNotFixed(null);
+      else setEditing(null);
+      const lost = notFixedNow
+        ? notFixedNow.text.trim() !== ""
+        : !!editingNow && editingNow.text !== (pinsRef.current.find((pin) => pin.id === editingNow.id)?.comment ?? "");
+      if (!lost) return;
+      showToast("Teksten er lagt bort", {
+        label: "Angre",
+        run: () => {
+          if (notFixedNow) {
+            focusNotFixed.current = notFixedNow.id;
+            setNotFixed(notFixedNow);
+          } else setEditing(editingNow);
+        },
+      });
+    };
+    escLayer("field", fieldOpen ? closeField : null);
+  }, [fieldOpen, showToast]);
   useEffect(() => {
     // The box or the card, whichever is in front; the other is next.
     const close = () => {

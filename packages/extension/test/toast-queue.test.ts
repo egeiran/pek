@@ -42,12 +42,24 @@ describe("one toast at a time (#40, board 2 B)", () => {
     expect(state.waiting.at(-1)?.text).toBe(`melding ${MAX_WAITING + 1}`);
   });
 
-  it("shows the answer to the user's own action at once, and what waits still comes after", () => {
+  it("shows the answer to the user's own action at once; the «Angre» it pushed aside comes right after, then the rest", () => {
     let state: Toasts = pushToast(NO_TOASTS, undo);
     state = pushToast(state, fixed, true);
-    state = pushToast(state, plain("Ny økt åpnes i Terminal"));
-    expect(state.current?.text).toBe("Ny økt åpnes i Terminal");
-    expect(state.waiting).toEqual([fixed]);
+    state = pushToast(state, plain("Lagre eller avbryt den åpne boksen først"));
+    expect(state.current?.text).toBe("Lagre eller avbryt den åpne boksen først");
+    expect(state.waiting).toEqual([undo, fixed]);
+    state = nextToast(state);
+    expect(state.current).toBe(undo);
+  });
+
+  it("drops a plain toast that is up when the next comes, but never one with a button", () => {
+    let state: Toasts = pushToast(NO_TOASTS, plain("Kopiert"));
+    state = pushToast(state, undo);
+    expect(state).toEqual({ current: undo, waiting: [] });
+    const removed: ToastItem = { text: "Pin #2 fjernet", action: { label: "Angre", run: () => {} } };
+    state = pushToast(state, removed);
+    expect(state.current).toBe(removed);
+    expect(state.waiting).toEqual([undo]);
   });
 
   it("holds one with a button for longer", () => {

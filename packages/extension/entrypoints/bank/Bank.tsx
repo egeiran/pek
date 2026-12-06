@@ -248,7 +248,8 @@ function Library() {
     setTarget(attach.ok ? attach.data.target : null);
     setDevTab(attach.ok && attach.data.devTab);
     setPicks(open.ok ? open.data : []);
-    setSuggestions(suggested.ok ? suggested.data : []);
+    // One dismissed a moment ago is still on disk until its «Angre» is gone: not back in the list meanwhile.
+    setSuggestions(suggested.ok ? suggested.data.filter((suggestion) => !dismissals.current.has(suggestion.id)) : []);
   }, [query, tag, limit]);
 
   // Search as you type, a moment after the last key.
@@ -300,7 +301,11 @@ function Library() {
     setEditingNote(null);
     setItems((list) => list?.map((it) => (it.id === id ? { ...it, note: note || undefined, tags } : it)) ?? null);
     const result = await send("updateReference", { id, note, tags });
-    if (!result.ok) say(ERROR_TEXT[result.error]);
+    if (!result.ok) {
+      // Not saved: the field again, with what was written.
+      say(ERROR_TEXT[result.error]);
+      setEditingNote({ id, text });
+    }
     void load();
   };
 
@@ -593,6 +598,8 @@ function Library() {
                     className="pek-lib-card__field"
                     rows={3}
                     autoFocus
+                    // The note, and room for the #tags after it (lib/design-capture.ts parseTags caps both).
+                    maxLength={LIMITS.refNote + LIMITS.refTags * (LIMITS.refTag + 2)}
                     value={editingNote.text}
                     placeholder="Hva du liker her #tagg"
                     onChange={(event) => {
@@ -793,7 +800,7 @@ function Poster({ suggestion, onDismiss }: { suggestion: SuggestionItem; onDismi
   const palette = (suggestion.palette ?? []).filter((color) => /^#[0-9a-f]{6}$/i.test(color));
   const shortcut = useWakeShortcut();
   return (
-    <li className="pek-lib-card pek-lib-card--poster" data-testid="suggestion" title={`Fra agenten: ${suggestion.why}`}>
+    <li className="pek-lib-card pek-lib-card--poster" data-id={suggestion.id} data-testid="suggestion" title={`Fra agenten: ${suggestion.why}`}>
       <div className="pek-lib-poster" aria-hidden="true">
         {palette.length ? (
           <span className="pek-lib-poster__stripes" data-testid="poster-stripes">

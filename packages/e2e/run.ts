@@ -684,7 +684,16 @@ async function main(): Promise<void> {
     await waitFor("amber dot", async () => (await dot(page, 1).getAttribute("data-status")) === "in_progress", 5000);
     await mcp.callTool({ name: "set_status", arguments: { id: pin1.id, status: "fixed", note: "Mindre padding og lysere tekst" } });
     const toast = page.locator("pek-overlay .pek-toast");
-    await waitFor("fixed toast", async () => (await toast.count()) > 0 && !!(await toast.textContent())?.includes("Pin #1 er fikset: Mindre padding"), 5000);
+    const seen: string[] = [];
+    await waitFor("fixed toast", async () => {
+      const text = (await toast.count()) > 0 ? ((await toast.textContent()) ?? "") : "(ingen)";
+      if (seen.at(-1) !== text) seen.push(text);
+      return text.includes("Pin #1 er fikset: Mindre padding");
+      // The «Angre» for the box closed with Esc in the step before comes back after «sendt til», for the rest of its
+      // 10 s, and this one waits behind it (#40 B).
+    }, 12_000).catch((error: Error) => {
+      throw new Error(`${error.message}; toasts seen: ${seen.join(" | ")}`);
+    });
     assertEqual(await dot(page, 1).count(), 0, "a fixed pin's dot is hidden");
     await toast.locator(".pek-toast__action", { hasText: "Vis" }).click();
     await waitFor("green dot", async () => (await dot(page, 1).getAttribute("data-status")) === "fixed", 5000);
@@ -2665,6 +2674,18 @@ async function main(): Promise<void> {
     await app.keyboard.type("angre meg");
     await app.keyboard.press("Enter");
     await waitFor("saved", () => pinsOnDisk().length === before + 1);
+    // Another box with words in it: nothing is deleted, and «Angre» is offered again.
+    await altClick(app, "text=Se utvalget");
+    const other = app.locator("pek-overlay .pek-popover textarea");
+    await app.keyboard.type("annen boks");
+    await toastAction(app, "pek-overlay", "Angre").click();
+    await waitFor("asked to save or cancel first", async () => (await toastText(app, "pek-overlay"))?.includes("så kan du angre"));
+    assertEqual(pinsOnDisk().length, before + 1, "the pin is still there");
+    assertEqual(await other.inputValue(), "annen boks", "the other box is untouched");
+    // Empty, it gives way.
+    await other.focus();
+    await app.keyboard.press("Meta+A");
+    await app.keyboard.press("Backspace");
     await toastAction(app, "pek-overlay", "Angre").click();
     await waitFor("the pin file is gone", () => pinsOnDisk().length === before);
     const field = app.locator("pek-overlay .pek-popover textarea");
@@ -2690,7 +2711,15 @@ async function main(): Promise<void> {
     assert((await toastText(app, "pek-overlay"))?.includes("fjernet"), "the «Angre» is still up");
     await toastAction(app, "pek-overlay", "Angre").click();
     await waitFor("back", () => onDisk(removed.id)?.status === "open");
-    await waitFor("then the fixed one", async () => (await toastText(app, "pek-overlay"))?.includes(`Pin #${fixed.number} er fikset`), 8000);
+    // The two saves' «Angre» may come back first, for what is left of their 10 s each (they were pushed aside).
+    const seen: string[] = [];
+    await waitFor("then the fixed one", async () => {
+      const text = (await toastText(app, "pek-overlay")) ?? "";
+      if (seen.at(-1) !== text) seen.push(text);
+      return text.includes(`Pin #${fixed.number} er fikset`);
+    }, 14_000).catch((error: Error) => {
+      throw new Error(`${error.message}; toasts seen: ${seen.join(" | ")}`);
+    });
   });
 
   await step("#40 B: «Fjernet» lists what you removed and what the agent turned down; «Hent tilbake», «Ikke fikset» and «Sett tilbake i køen» open a pin again", async () => {
@@ -2763,6 +2792,10 @@ async function main(): Promise<void> {
     await waitFor("box closed", async () => (await note.count()) === 0);
 
     // The note and #tags on a card in the library (#40: «Fanget her» says they are changed there).
+    await mcp.callTool({ name: "suggest_reference", arguments: { url: `${OTHER}/forslag-angre`, why: "for å prøve «Angre»", title: "Angre-forslag" } });
+    const suggested = () => refsOnDisk().find((ref) => ref.state === "suggested" && ref.url.includes("forslag-angre"));
+    const suggestionId = suggested()?.id;
+    assert(suggestionId, "the suggestion on disk");
     await pekMode(worker, APP);
     await modePill.waitFor();
     await app.locator("pek-overlay [data-testid=rail-library]").click();
@@ -2780,8 +2813,26 @@ async function main(): Promise<void> {
       const ref = refsOnDisk().find((r) => r.id === id);
       return ref?.note === "ny tanke" && ref.tags.includes("ny");
     });
-    await app.keyboard.press("Escape"); // the library
-    await app.keyboard.press("Escape"); // the mode
+
+    // «Avvis» on a suggestion (#40): gone from the list at once, on disk while «Angre» is offered; «Angre» keeps it.
+    const poster = library.locator(`[data-testid=suggestion][data-id="${suggestionId}"]`);
+    await poster.waitFor();
+    await poster.locator("[data-testid=suggestion-dismiss]").click();
+    await waitFor("out of the list", async () => (await poster.count()) === 0);
+    await library.locator("[data-testid=library-notice-action]", { hasText: "Angre" }).click();
+    await poster.waitFor();
+    await app.waitForTimeout(9000); // past the moment it would have been deleted
+    assert(suggested(), "kept after «Angre»");
+    // Dismissed again and the library closed at once: it goes then.
+    await poster.locator("[data-testid=suggestion-dismiss]").click();
+    await waitFor("out of the list", async () => (await poster.count()) === 0);
+
+    // Esc with the focus in the library's own frame closes the library, then the mode (#40).
+    await app.keyboard.press("Escape");
+    await waitFor("the library closed", async () => (await app.locator("pek-refs [data-testid=bank-panel]").count()) === 0);
+    await waitFor("the dismissed suggestion is deleted when the library closes", () => !suggested());
+    assertEqual(await modePill.count(), 1, "the mode stays");
+    await app.keyboard.press("Escape");
     await waitFor("mode off", async () => (await modePill.count()) === 0);
   });
 

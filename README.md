@@ -155,7 +155,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   - En pin en agent har begynt på, har «Sett tilbake i køen», for når økten ikke jobber med den lenger.
   - Avviser agenten en pin, sier en toast det, med notatet.
 - **Toastene** kommer én om gangen. Mens en toast med en knapp står («Angre», «Svar», «Vis»), venter det pollingen har
-  å si, og toasten viser «+1»; en «Angre» tas aldri bort før tiden er ute. Svaret på noe du selv gjorde, kommer med en gang.
+  å si, og toasten viser «+1»; en «Angre» tas aldri bort før tiden er ute. Svaret på noe du selv gjorde, kommer med en
+  gang, og en «Angre» det skyver til side, kommer tilbake rett etter med resten av sine 10 sekunder. Er en annen boks åpen med tekst i, ber «Angre» deg
+  lagre eller avbryte den først, og tilbyr seg igjen.
 - **Biblioteket** er et flytende panel over siden (siden beholder bredden): dra det i toppen, slipp det nær en kant så
   fester det seg dit, fold det til en pille. Søk i notater, beskrivelser, tagger og sider, filtrer på tagg, merk
   «behold», endre notatet og taggene (blyanten), slett, og se hva som utløper snart. «Avvis» på et forslag har «Angre». Har du en pin under arbeid, legger et klikk på et bilde det ved pinen.
