@@ -1,7 +1,7 @@
 // Which pins show as dots, what «Fjern» sets, and the «Pin #3 er fikset» toast (plan §7.5).
 import type { Pin, PinStatus } from "@pek/shared";
 import { describe, expect, it } from "vitest";
-import { askToast, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
+import { contactProblemAfter, libraryErrorAfter, askToast, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
 
 const pin = (number: number, status: PinStatus, statusNote?: string) => ({ id: `p${number}`, number, status, statusNote }) as Pin;
 
@@ -76,5 +76,25 @@ describe("what the agent did since the last poll (#40)", () => {
     expect(rejectToast(rejected[0]!)).toBe("Agenten avviste #1: Fonten kommer fra temaet");
     expect(rejectToast({ number: 4 })).toBe("Agenten avviste #4");
     expect(newlyRejected([], after)).toEqual([]); // the first load is not news
+  });
+});
+
+describe("the daemon contact on every surface (#40)", () => {
+  it("shows the problem background found, and clears it when the daemon answers", () => {
+    expect(contactProblemAfter(null, "daemon_down")).toBe("daemon_down");
+    expect(contactProblemAfter("daemon_down", null)).toBeNull();
+    expect(contactProblemAfter("daemon_down", "bad_token")).toBe("bad_token");
+  });
+
+  it("keeps «for gammel» until its version is checked: an answer says nothing about the version", () => {
+    expect(contactProblemAfter("old_daemon", null)).toBe("old_daemon");
+    expect(contactProblemAfter("old_daemon", "daemon_down")).toBe("daemon_down");
+  });
+
+  it("in the library: a contact problem replaces any error, and only a contact problem is cleared by an answer", () => {
+    expect(libraryErrorAfter(null, "no_token")).toBe("no_token");
+    expect(libraryErrorAfter("daemon_down", null)).toBeNull();
+    expect(libraryErrorAfter("bank_full", null)).toBe("bank_full");
+    expect(libraryErrorAfter("bank_full", "daemon_down")).toBe("daemon_down");
   });
 });

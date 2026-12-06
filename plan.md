@@ -883,7 +883,7 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
       på dev-siden, skinnen på andre sider og biblioteket viser «ingen kontakt» etter et hvilket som helst kall, og
       biblioteket har «Prøv igjen». Feil på «Slett», «behold» og «legg ved» i biblioteket sies i rødt.
     - Ingen falske kvitteringer: et fullt utkast svarer «full», og fangingen sier «ikke lagt ved». Biblioteket sier fra
-      når utkastet er fullt. En pin eller referanse uten bilde sier det i toasten («skjermbilder er av» én gang per fane).
+      når utkastet er fullt. En pin eller referanse uten bilde sier det i toasten («skjermbilder er av» første gang etter at siden er lastet).
       «Angre» på en referanse etter to minutter sier «For sent å angre her: slett den i biblioteket».
     - ⇧+Enter gir ny linje i tekstredigeringen. Boksen sier «lagre i koden» bare når daemonen skriver
       (`/health` `textEdits.write`), ellers «lag en pin av det».

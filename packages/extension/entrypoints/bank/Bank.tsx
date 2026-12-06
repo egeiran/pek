@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { normalizeTag, parseTags } from "@/lib/design-capture";
 import { ERROR_TEXT, type LibraryItem, type LibraryTarget, type PekErrorCode, type SuggestionItem } from "@/lib/messages";
 import { expiryLabel } from "@/lib/panel";
+import { CONTACT_PROBLEMS, libraryErrorAfter } from "@/lib/status";
 import { pinsLabel } from "@/lib/picker";
 import { shownOnly, span, toggle, toggleAll } from "@/lib/selection";
 import { onDaemonContact, send } from "@/lib/send";
@@ -24,8 +25,7 @@ import { useWakeShortcut } from "@/lib/ui/use-shortcut";
 const PAGE = 24;
 const params = new URLSearchParams(location.search);
 const SETTINGS = params.get("mode") === "settings";
-/** The daemon gone or refusing us (#40): the library says so with «Prøv igjen». */
-const CONTACT_PROBLEMS: ReadonlySet<PekErrorCode> = new Set<PekErrorCode>(["daemon_down", "no_token", "bad_token"]);
+
 
 /** Only real clicks: the library is ours, but keep the same rule as every other Pek control. */
 function real(event: { isTrusted: boolean; detail: number }): boolean {
@@ -301,10 +301,19 @@ function Library() {
   const fail = (error: PekErrorCode) => say(ERROR_TEXT[error], undefined, "error");
 
   // Any call that finds the daemon gone says so here too (#40); one that reaches it again takes the warning away.
+  // Back in contact: the list is fetched again, or «Biblioteket er tomt» would show what the failed load left.
+  const errorRef = useRef(error);
+  errorRef.current = error;
+  const loadRef = useRef(load);
+  loadRef.current = load;
   useEffect(
     () =>
       onDaemonContact((contact) => {
-        setError((current) => (contact ? contact : current && CONTACT_PROBLEMS.has(current) ? null : current));
+        const before = errorRef.current;
+        const next = libraryErrorAfter(before, contact);
+        errorRef.current = next;
+        setError(next);
+        if (before && CONTACT_PROBLEMS.includes(before) && next === null) void loadRef.current();
       }),
     [],
   );
@@ -546,7 +555,7 @@ function Library() {
       {error && (
         <p className="pek-lib__error" role="alert" data-testid="library-error" data-error={error}>
           <Rich text={ERROR_TEXT[error]} />
-          {CONTACT_PROBLEMS.has(error) && (
+          {CONTACT_PROBLEMS.includes(error) && (
             <button type="button" className="pek-button pek-button--sm pek-button--soft" data-testid="library-retry" onClick={(event) => real(event) && void load()}>
               Prøv igjen
             </button>

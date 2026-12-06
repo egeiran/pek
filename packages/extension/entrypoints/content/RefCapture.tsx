@@ -1035,7 +1035,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
             )}
           </div>
           {draft.motion.state === "error" && <ErrorLine error={draft.motion.error} />}
-          {draft.error && <ErrorLine error={draft.error} />}
+          {draft.error && <ErrorLine error={draft.error} settings={where !== "foreign"} />}
           <div className="pek-keys">
             {draft.saving ? (
               draft.more.length > 0 ? "Tar bildene …" : "Lagrer …"

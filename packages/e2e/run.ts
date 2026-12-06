@@ -1718,6 +1718,8 @@ async function main(): Promise<void> {
     await app.mouse.dblclick(heading.x, heading.y);
     await app.keyboard.up("Alt");
     await app.locator("pek-overlay .pek-inline textarea").waitFor();
+    // As a person would: the field has the focus before Esc (it failed now and then when pressed in the same instant).
+    await waitFor("the editor has the focus", () => app.evaluate(() => document.querySelector("pek-overlay")?.shadowRoot?.activeElement?.tagName === "TEXTAREA"));
     await app.keyboard.press("Escape"); // closes the editor (focus is in it); the mode stays
     await waitFor("editor closed", async () => (await app.locator("pek-overlay .pek-inline").count()) === 0);
     await modePill.waitFor();
@@ -2739,6 +2741,36 @@ async function main(): Promise<void> {
     }, 14_000).catch((error: Error) => {
       throw new Error(`${error.message}; toasts seen: ${seen.join(" | ")}`);
     });
+  });
+
+  await step("#40 C: a save on another site that finds the daemon gone says so in the box (no settings button there) and on that site's rail", async () => {
+    const sw = context.serviceWorkers()[0];
+    assert(sw, "no service worker");
+    const foreign = await context.newPage();
+    await foreign.goto(`${FOREIGN}/`, { waitUntil: "load" });
+    await pressIcon(FOREIGN);
+    await foreign.locator("pek-refs [data-testid=rail]").waitFor();
+    const status = foreign.locator("pek-refs [data-testid=daemon-status]");
+    assertEqual(await status.count(), 0, "no warning while the daemon answers");
+    // Port 9: nothing listens. Only the save finds out: there is no poll on another site.
+    await sw.evaluate(async (t) => chrome.storage.local.set({ "pek:settings": { token: t, port: 9 } }), token);
+    try {
+      const at = await center(foreign, ".cta");
+      await foreign.mouse.move(at.x, at.y, { steps: 3 });
+      await foreign.mouse.click(at.x, at.y);
+      await foreign.locator("pek-refs .pek-ref-popover textarea").waitFor();
+      await foreign.keyboard.type("finner ikke daemonen");
+      await foreign.keyboard.press("Enter");
+      const line = foreign.locator("pek-refs .pek-ref-popover [data-testid=error-line]");
+      await line.waitFor({ timeout: 8000 });
+      assertEqual(await line.getAttribute("data-error"), "daemon_down", "the box's error");
+      assertEqual(await line.locator("button").count(), 0, "no «Åpne innstillinger» on another site");
+      await status.waitFor({ timeout: 5000 });
+      assertEqual(await status.getAttribute("data-problem"), "daemon_down", "the rail on another site");
+    } finally {
+      await sw.evaluate(async ([t, port]) => chrome.storage.local.set({ "pek:settings": { token: t, port } }), [token, DAEMON_PORT] as const);
+    }
+    await foreign.close();
   });
 
   await step("#40 C/D: ⌘⏎ on an open card opens «Send til økt»; in the comment field it saves first, then opens it", async () => {

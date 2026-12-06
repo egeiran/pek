@@ -27,10 +27,11 @@ import { textIndex, type TextIndex, type TextQuote } from "@/lib/text-quote";
 import { caretAt, describeText, holderOf, locateText, pointInRects, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { onDaemonContact, send, whileHidden } from "@/lib/send";
 import { ShiftHold } from "@/lib/shift-hold";
-import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking, newlyFixed, newlyRejected, pickedUp, pinStateLabel, rejectToast, removedStatus, shownOnPage } from "@/lib/status";
+import { ACTIVE_STATUSES, askToast, contactProblemAfter, daemonProblemAfter, fixedToast, newlyAsking, newlyFixed, newlyRejected, pickedUp, pinStateLabel, rejectToast, removedStatus, shownOnPage } from "@/lib/status";
 import { plainText, Rich } from "@/lib/ui/rich";
 import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
 import { SIZES } from "@/lib/ui/sizes";
+import { attachAnswer } from "@/lib/attach";
 import { ErrorLine } from "@/lib/ui/error-line";
 import { ToastView, useToasts } from "@/lib/ui/toast";
 import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PagePlusIcon, PenIcon, PinsIcon, PlusIcon, PointerIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon } from "@/lib/ui/icons";
@@ -341,7 +342,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   editingRef.current = editing;
   /** Whether the daemon writes a text edit into the code (#40); off, the edit becomes a pin for the agent. */
   const [writesCode, setWritesCode] = useState(false);
-  /** «Skjermbilder er av» is said with the first pin saved without a picture in this tab, not every time (#40). */
+  /** «Skjermbilder er av» is said with the first pin saved without a picture since the page loaded, not every time (#40). */
   const saidShotsOff = useRef(false);
   const focusEdit = useRef<string | null>(null);
   /** The «Hva er fortsatt galt?» field to focus when it shows (#40). */
@@ -355,11 +356,15 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   }, []);
   // Every answer from background says how the daemon last answered (#40): a save or a send that found it down shows on
   // the rail at once, and one that reached it clears the warning. «For gammel» stays until a check of its version.
+  const daemonProblemRef = useRef(daemonProblem);
+  daemonProblemRef.current = daemonProblem;
   useEffect(
     () =>
       onDaemonContact((contact) => {
-        setDaemonProblem((current) => (contact === null && current === "old_daemon" ? current : contact));
-        if (contact === null) setList((open) => (open === "daemon" ? null : open));
+        const next = contactProblemAfter(daemonProblemRef.current, contact);
+        daemonProblemRef.current = next;
+        setDaemonProblem(next);
+        if (next === null) setList((open) => (open === "daemon" ? null : open));
       }),
     [],
   );
@@ -1169,20 +1174,21 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     setEditing({ id: pin.id, text: pin.comment });
   }, []);
 
+  /** The pin as it is now (saved, or unchanged), or null when the save failed and the field stays open. */
   const saveComment = useCallback(
-    async (id: string) => {
+    async (id: string): Promise<Pin | null> => {
       const current = editingRef.current;
-      if (!current || current.id !== id) return;
+      if (!current || current.id !== id) return null;
       const comment = current.text.trim();
       const before = pinsRef.current.find((pin) => pin.id === id);
       if (!comment || comment === before?.comment) {
         setEditing(null);
-        return;
+        return before ?? null;
       }
       const result = await send("editPinComment", { id, comment });
       if (!result.ok) {
         showToast(ERROR_TEXT[result.error]);
-        return;
+        return null;
       }
       setEditing(null);
       setPins((list) => list.map((pin) => (pin.id === id ? result.data : pin)));
@@ -1192,6 +1198,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           ? `#${result.data.number} er endret. Økten får den nye teksten med neste melding der.`
           : `#${result.data.number} er endret.`,
       );
+      return result.data;
     },
     [showToast],
   );
@@ -1436,7 +1443,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       });
       if (result.ok) {
         const { shotMissing, ...created } = result.data;
-        // Without the picture it asked for (#40): said in the toast; «skjermbilder er av» once per tab.
+        // Without the picture it asked for (#40): said in the toast; «skjermbilder er av» once per page load.
         const noShot = shotMissingText(shotMissing, saidShotsOff.current);
         if (shotMissing === "off") saidShotsOff.current = true;
         if (!current.area && !current.quote) ownElements.current.set(created.id, new WeakRef(current.el));
@@ -1636,9 +1643,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         return;
       }
       setRecentRefs((list) => [chip, ...list.filter((ref) => ref.id !== chip.id)].slice(0, RECENT_REFS));
-      const current = draftRef.current;
       // Full (#40): say so, so the capture does not report «lagt ved» for a reference that is not.
-      if (!current.references.some((ref) => ref.id === chip.id) && current.references.length >= LIMITS.references) {
+      if (attachAnswer(draftRef.current.references, chip.id, LIMITS.references) === "full") {
         sendResponse("full");
         return;
       }
@@ -1992,10 +1998,14 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         return;
       }
       // ⌘⏎ on an open card (#40): «Send til økt» for its pin, as in a new box. Not while something is being written.
+      // The page's own ⌘⏎ (in its fields) stays the page's: only with the focus on nothing, or in Pek.
       const cardPin = openPinRef.current;
+      const focus = document.activeElement;
       if (
         cardPin && event.key === "Enter" && (event.metaKey || event.ctrlKey) && event.isTrusted && !event.isComposing && !event.repeat &&
-        !draftRef.current && !extendRef.current && !pickerRef.current && !(shadow.activeElement instanceof HTMLTextAreaElement)
+        !draftRef.current && !extendRef.current && !pickerRef.current && !refMode.drafting && !refMode.armed &&
+        (focus === null || focus === document.body || focus === document.documentElement || isPekHost(focus)) &&
+        !(shadow.activeElement instanceof HTMLTextAreaElement)
       ) {
         const pin = pinsRef.current.find((p) => p.id === cardPin);
         const card = shadow.querySelector(".pek-card");
@@ -2027,8 +2037,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             const rect = field.getBoundingClientRect();
             // ⌘⏎ as in a new box (#40): save, then «Send til økt» for the pin.
             const thenPick = event.metaKey || event.ctrlKey;
-            void saveComment(id).then(() => {
-              const pin = pinsRef.current.find((p) => p.id === id);
+            // Only once it is saved: a failed save keeps the field open, with nothing on top of it.
+            void saveComment(id).then((pin) => {
               if (thenPick && pin && ACTIVE_STATUSES.includes(pin.status)) void openPicker([pin], rect);
             });
           }
