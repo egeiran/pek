@@ -42,7 +42,9 @@ import { EditError, type TextEdits } from "./text-edit.js";
 // 7: the user's comment can be changed (`PATCH /pins/:id` with `comment`); an older daemon dropped it without a word.
 // 8: several pins to one session (`POST /pins/send`, #31), and the agent's poster on a suggestion (#32).
 // 9: several elements in one pin (`moreElements`, `PUT /pins/:id/elements`) and several pictures in one reference (#35).
-export const PROTOCOL = 9;
+// 10: who set the status (`statusBy`), reopening (`PATCH` with `reopen`), «Angre» after saving (`DELETE /pins/:id`),
+//     motion on a pin (`filmstripPngBase64`, `?filmstrip=1`) and whether text edits are written (`/health`) (#40).
+export const PROTOCOL = 10;
 
 /** Starts new Claude sessions for «Send til → ny økt». Absent when `claude` is not on PATH. */
 export interface Launcher {
@@ -237,7 +239,14 @@ export function createPekServer(options: ServerOptions): Server {
     const parts = path.split("/").filter(Boolean);
 
     if (method === "GET" && path === "/health") {
-      return send(res, 200, { ok: true, version, protocol: PROTOCOL, ...(options.build ? { build: options.build } : {}) });
+      // `textEdits.write`: whether ⌥ + double-click writes to the source (#40), so the page does not promise it.
+      return send(res, 200, {
+        ok: true,
+        version,
+        protocol: PROTOCOL,
+        textEdits: { write: textEdits?.writes() ?? false },
+        ...(options.build ? { build: options.build } : {}),
+      });
     }
 
     if (method === "GET" && path === "/resolve") {
@@ -422,7 +431,20 @@ export function createPekServer(options: ServerOptions): Server {
       }
       if (sub === undefined && method === "PATCH") {
         const update = parse(PinUpdate, await readJson(req, maxBodyBytes));
-        return send(res, 200, await store.update(id, update));
+        if (!update.reopen) return send(res, 200, await store.update(id, update));
+        // Reopened (#40): the session it was sent to gets it again if that session still runs; else the queue.
+        const pin = await store.get(id);
+        if (!pin) throw new HttpError(404, "not_found");
+        const target = update.reopen === "session" ? pin.deliverTo : undefined;
+        const running = target && sessions ? (await sessions.list(pin.repo)).some((session) => session.sessionId === target) : false;
+        const reopened = await store.reopen(id, running && target ? target : null);
+        log(`pin #${reopened.number} åpnet igjen${running ? ` for økt ${target?.slice(0, 8)}` : " i køen"}`);
+        return send(res, 200, reopened);
+      }
+      if (sub === undefined && method === "DELETE") {
+        // «Angre» right after saving (#40): only the browser; MCP never sends it.
+        await store.remove(id);
+        return send(res, 200, { deleted: id });
       }
       if (sub === "screenshot" && method === "GET") {
         // ?reference=n: the image of the pin's n-th reference (1-based); &filmstrip=1 for its filmstrip, &item=k for
@@ -430,7 +452,7 @@ export function createPekServer(options: ServerOptions): Server {
         const rawIndex = url.searchParams.get("reference");
         const png = rawIndex
           ? await store.referenceImage(id, parse(ReferenceIndex, rawIndex), url.searchParams.get("filmstrip") === "1", parse(ItemIndex, url.searchParams.get("item") ?? undefined))
-          : await store.screenshot(id);
+          : await store.screenshot(id, url.searchParams.get("filmstrip") === "1");
         if (!png) throw new HttpError(404, "no_screenshot");
         return sendPng(res, png);
       }
@@ -511,7 +533,8 @@ export function createPekServer(options: ServerOptions): Server {
         return send(res, status, { error: error.code, message: error.message });
       }
       if (error instanceof StoreError) {
-        const status = error.code === "not_found" ? 404 : error.code === "thread_full" || error.code === "too_many_references" || error.code === "not_active" ? 409 : 400;
+        const conflict = ["thread_full", "too_many_references", "not_active", "delivered", "too_late"].includes(error.code);
+        const status = error.code === "not_found" ? 404 : conflict ? 409 : 400;
         return send(res, status, { error: error.code, message: error.message });
       }
       log(`intern feil: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

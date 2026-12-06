@@ -131,7 +131,7 @@ describe("pek mcp", () => {
     const updated = await call(client, "set_status", { id: pin.id, status: "fixed", note: "Mindre padding" });
     expect(updated.content[0]?.text).toContain("[fixed]");
     const stored = Pin.parse(await (await fetch(`${daemon.url}/pins/${pin.id}`, { headers: daemon.headers() })).json());
-    expect(stored).toMatchObject({ status: "fixed", statusNote: "Mindre padding" });
+    expect(stored).toMatchObject({ status: "fixed", statusNote: "Mindre padding", statusBy: "agent" }); // #40
 
     expect((await call(client, "list_pins")).content[0]?.text).toContain("Ingen pins");
     expect((await call(client, "list_pins", { status: ["fixed"] })).content[0]?.text).toContain("[fixed]");

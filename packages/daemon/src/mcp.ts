@@ -267,7 +267,8 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
       guarded(async () => {
         if (!repo) return noRepo();
         const pin = await pinInRepo(id);
-        const updated = await client.updatePin(id, { status, ...(note === undefined ? {} : { statusNote: note }) });
+        // `by: "agent"` (#40): the browser shows the agent's «avvist» as its own, not as the user's «Fjern».
+        const updated = await client.updatePin(id, { status, by: "agent", ...(note === undefined ? {} : { statusNote: note }) });
         return text(summarizePin(updated));
       }),
   );

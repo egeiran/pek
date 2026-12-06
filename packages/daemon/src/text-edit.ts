@@ -117,6 +117,11 @@ export class TextEdits {
     private readonly canWrite: () => boolean = () => true,
   ) {}
 
+  /** Whether an edit would be written now (`/health`, #40): the page only promises «lagre i koden» then. */
+  writes(): boolean {
+    return this.canWrite();
+  }
+
   async apply(options: { repo: string; scope: string; oldText: string; newText: string; componentChain: readonly string[] }): Promise<TextEditResult> {
     const found = await findTextInSource({
       repo: options.repo,

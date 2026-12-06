@@ -44,7 +44,7 @@ describe("security boundary", () => {
     expect((await fetch(`${daemon.url}/pins?repo=/tmp`)).status).toBe(401);
     const ok = await fetch(`${daemon.url}/health`, { headers: daemon.headers() });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ ok: true, version: "test", protocol: PROTOCOL });
+    expect(await ok.json()).toEqual({ ok: true, version: "test", protocol: PROTOCOL, textEdits: { write: false } });
   });
 
   it("rejects a foreign Host header (DNS rebinding) and accepts localhost", async () => {
