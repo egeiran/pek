@@ -28,7 +28,7 @@ export function removedPins(pins: readonly Pin[], now = Date.now()): Pin[] {
 export function removedLine(pin: Pick<Pin, "status" | "statusBy" | "statusNote">): string {
   const note = pin.statusNote?.trim();
   if (pin.statusBy === "agent") {
-    const what = pin.status === "wontfix" ? "Avvist av agenten" : "Ferdig etter agenten";
+    const what = pin.status === "wontfix" ? "Avvist av agenten" : "Fikset og sjekket av agenten";
     return note ? `${what}: «${note}»` : what;
   }
   return pin.status === "verified" ? "Fjernet av deg etter at den var fikset" : "Fjernet av deg";

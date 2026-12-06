@@ -21,8 +21,8 @@ En kort presentasjon med bilder ligger i [`docs/`](docs/index.html) (landingssid
 - **Endre tekst direkte:** ⌥ + dobbeltklikk på en tekst. Som standard blir endringen en pin med fil og linje; direkte
   skriving i koden kan slås på.
 - **«Gjør som dette»:** lagre et element fra en hvilken som helst side (en knapp, et kort, en hel seksjon) som
-  *referanse* i banken din, og legg det ved en pin. Agenten får bildet, designverdiene og en renset HTML-bit, og lager
-  noe tilsvarende med prosjektets egne farger og komponenter. Banken ligger lokalt i `~/.pek/refs` og rydder seg selv.
+  *referanse* i biblioteket ditt, og legg det ved en pin. Agenten får bildet, designverdiene og en renset HTML-bit, og lager
+  noe tilsvarende med prosjektets egne farger og komponenter. Biblioteket ligger lokalt i `~/.pek/refs` og rydder seg selv.
 
 ## Slik henger det sammen
 
@@ -36,8 +36,8 @@ Claude Code ── pek mcp  (verktøy: list_pins, get_pin, …) ──┤
 - **Extensionen** (WXT + React, overlay i Shadow DOM) endrer aldri sidens egen DOM. Hvor den kjører:
   - **Overlayet** (pins, prikker, økter) kjører bare på lokale dev-servere (`localhost`, `127.0.0.1`, `*.localhost`).
   - **Fangingen av referanser** kjører på en annen side bare når du ber om det: **⌥⇧P** (Pek-modus) eller et klikk på Pek-ikonet
-    laster den i den ene fanen. Selve fangingen viser ingenting av pinsene, øktene eller banken din.
-  - **Biblioteket** (knappen på skinnen, eller «alle» i en pin) viser hele banken din som et panel over siden du står på, også
+    laster den i den ene fanen. Selve fangingen viser ingenting av pinsene, øktene eller biblioteket ditt.
+  - **Biblioteket** (knappen på skinnen, eller «alle» i en pin) viser alle referansene dine som et panel over siden du står på, også
     på andres sider. Det er en egen extension-side i en iframe som siden ikke kan lese eller bygge inn selv, men den
     vises på skjermen.
   - **«Fang på alle sider»** (av som standard) legger i tillegg en liten lytter på alle sider unntatt dev-serverne og
@@ -103,23 +103,24 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 | **⌥ + klikk** | Ny pin på elementet |
 | **⌥ + dra** | Ny pin for et område (f.eks. avstanden mellom to kort) |
 | Klikk side-ikonet på skinnen | Ny pin for hele siden |
-| **⌥ + dobbeltklikk** på en tekst | Endre teksten |
+| **⌥ + dobbeltklikk** på en tekst | Endre teksten. Enter lagrer (boksen sier om det skrives i koden eller blir en pin), ⇧ + Enter gir ny linje |
 | **⇧ + klikk** mens boksen er åpen, eller **«＋ Flere»** i den | Legg til flere elementer i samme pin (inntil 10), eller flere bilder i samme referanse (inntil 6). Et klikk til tar det bort igjen. **«＋ 5 like til»** tar resten av de like |
 | Marker tekst med musa, så **⌥ + klikk** i markeringen | Ny pin på akkurat de ordene, med en lime merkepenn |
 | **⌥⇧P** | Pek-modus i fanen: pek uten å holde ⌥. Klikk et element, dra over tekst for ordene, eller dra fra tomrom for et område. På localhost blir det pins, på andre sider referanser. Siden får ingen klikk (scroll virker). **Esc** eller ⌥⇧P igjen avslutter |
 | **Enter** | Lagre pinen i repoets kø |
-| **⌘ + Enter** | Lagre og send til en Claude-økt (↑↓ velg, Tab bytter tillatelser for en ny økt, Esc lar den ligge i køen) |
+| **⌘ + Enter** | Lagre og send til en Claude-økt (↑↓ velg, Tab bytter tillatelser for en ny økt, Esc lar den ligge i køen). Også i kommentarfeltet på et kort (lagrer først) og på et åpent kort |
 | **Esc** | Lukker det øverste av Peks lag, uansett hvor fokus er: boksen, så kortet, listen eller biblioteket, så Pek-modus. En boks med tekst, flere elementer eller vedlegg kommer tilbake med «Angre» i toasten. Er ingenting av Pek åpent, er Esc sidens |
-| **⌥⇧ + klikk** (eller **⌥⇧ + dra**) | Lagre elementet (eller området) som referanse i banken. På localhost alltid; på andre sider etter ⌥⇧P, eller med «Fang på alle sider» |
-| Klikk et bilde under «som denne» i pin-popoveren | Legg en referanse fra banken ved pinen (raden scroller sidelengs; «alle» åpner biblioteket) |
+| **⌥⇧ + klikk** (eller **⌥⇧ + dra**) | Lagre elementet (eller området) som referanse i biblioteket. På localhost alltid; på andre sider etter ⌥⇧P, eller med «Fang på alle sider» |
+| Klikk et bilde under «som denne» i pin-popoveren | Legg en referanse fra biblioteket ved utkastet (raden scroller sidelengs; «alle» åpner biblioteket) |
 | Klikk **Pek-ikonet** i verktøylinjen | Pek-modus i fanen, som ⌥⇧P |
 | **Skinnen** (midt på høyre kant; ta i grepet og dra den til en annen kant) | Pek-modus av/på, **pin-listen**, ny pin for hele siden og biblioteket. På andre sider i Pek-modus: biblioteket, hele siden som referanse og «Fanget her» |
 
 - **Når Pek ikke får kontakt** med daemonen (nede, uten token, feil token, for gammel), har skinnen et rødt
   ikon (når du holder ⌥, eller når siden har prikker). Klikk det for hva som er galt og «Prøv igjen» eller «Åpne
   innstillinger».
-- **Prikkene** viser status: en ring som pulserer (åpen), fylt med fast ring (plukket opp: en Claude-økt har fått
-  pinen), en bue som snurrer (agenten jobber), gul (venter på svar fra deg). Fiksede pins skjules; haken på skinnen viser dem. Pins som ikke finner elementet sitt etter en endring, står i
+- **Prikkene** viser status: mørk med lys ring (åpen), lime med dobbel ring (plukket opp: en Claude-økt har fått
+  pinen), en lime bue som snurrer (agenten jobber), oransje med en ring som puster (venter på svar fra deg), og lys
+  (fikset). Fiksede pins skjules; haken på skinnen viser dem. Pins som ikke finner elementet sitt etter en endring, står i
   pin-listen, merket «uten element».
 - **Markert tekst:** en tekstpin har en svak lime merkepenn på ordene og prikken ved slutten. Etter en reload finner Pek
   ordene igjen (med litt tekst før og etter, så riktig forekomst velges); er de borte, står pinen i pin-listen som «uten element».
@@ -160,7 +161,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   lagre eller avbryte den først, og tilbyr seg igjen.
 - **Biblioteket** er et flytende panel over siden (siden beholder bredden): dra det i toppen, slipp det nær en kant så
   fester det seg dit, fold det til en pille. Søk i notater, beskrivelser, tagger og sider, filtrer på tagg, merk
-  «behold», endre notatet og taggene (blyanten), slett, og se hva som utløper snart. «Avvis» på et forslag har «Angre». Har du en pin under arbeid, legger et klikk på et bilde det ved pinen.
+  «behold», endre notatet og taggene (blyanten), slett, og se hva som utløper snart. «Avvis» på et forslag har «Angre». Har du et utkast åpent, legger et klikk på et bilde det ved utkastet.
   Boksen på et kort velger det (⇧-klikk velger alle imellom). De valgte kan få en `#tagg` på eller av, «behold», slettes
   med én bekreftelse, eller legges ved utkastet. Uten utkast lager «Ny pin med disse» en pin for hele siden med dem på,
   som du sender til en økt.
@@ -175,14 +176,14 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 - **Én boks om gangen:** et klikk mens en boks står åpen (pin eller referanse) går aldri til siden i Pek-modus. Er boksen
   tom, flytter den seg dit du klikket; har den tekst, flere elementer eller vedlegg, blir den stående og sier hva du kan
   gjøre.
-- **Agenten kan be deg velge:** med `pick_references` viser den noen referanser fra banken. På localhost kommer en toast
+- **Agenten kan be deg velge:** med `pick_references` viser den noen referanser fra biblioteket. På localhost kommer en toast
   («Velg»), som åpner biblioteket på valget. Det du ikke velger, teller som «ikke dette» neste gang.
 - **Smaksprofil og forslag:** agenten holder et kort sammendrag av hva du liker (`~/.pek/taste.md`), og kan foreslå en
-  side for banken. Forslaget står først i biblioteket som en liten plakat med fargene, tittelen og fonten agenten så
+  side for biblioteket. Forslaget står først i biblioteket som en liten plakat med fargene, tittelen og fonten agenten så
   (Pek henter ingen bilder), merket «fra agenten»; «hvorfor» står i tooltip. Du fanger selv, eller avviser. Smaksprofilen
   retter du under **Referanser** i innstillingene.
-- **Referanser:** i popoveren skriver du gjerne hva du liker (`liker luften her #pris`; `#ord` blir tagger). Har du en
-  pin under arbeid på localhost, får du valget «Legg ved utkastet». Banken rydder seg selv: en referanse du ikke har
+- **Referanser:** i popoveren skriver du gjerne hva du liker (`liker luften her #pris`; `#ord` blir tagger). Har du et
+  utkast åpent på localhost, får du valget «Legg ved utkastet». Biblioteket rydder seg selv: en referanse du ikke har
   brukt på 60 dager, forsvinner (bruk = lagt ved en pin, lest av agenten). Den har også et tak på 500 referanser og
   1 GB, der de eldste ubrukte går først.
 - **I Claude Code:** pins du har sendt til økten, kommer med neste melding du skriver. Jobber økten, kommer de når den er
@@ -193,9 +194,10 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 
 - **Extensionen** (tannhjulet nederst i biblioteket, eller høyreklikk Pek-ikonet → Alternativer):
   - «Generelt»: status for daemonen (med token og port bak «Endre», eller oppsettet når noe mangler), skjermbilder,
-    utseende («Følger siden»: papir på lyse sider og blekk på mørke, eller «Alltid mørkt», vist som to små bilder) og
-    tastene. Siden selv er mørk med «Alltid mørkt» og følger systemets lys/mørk-modus med «Følger siden».
-  - «Referanser»: «Fang på alle sider» med listen «aldri her», smaksprofilen og hele biblioteket.
+    Pek-modus og fanging («Fang på alle sider» med listen «aldri her»), utseende («Følger siden»: papir på lyse sider
+    og blekk på mørke, eller «Alltid mørkt», vist som to små bilder) og tastene. Siden selv er mørk med «Alltid mørkt»
+    og følger systemets lys/mørk-modus med «Følger siden».
+  - «Referanser»: smaksprofilen og hele biblioteket.
   - Hurtigtasten ⌥⇧P endrer du på `chrome://extensions/shortcuts`.
 - **`~/.pek/config.json`** (valgfri):
   ```json
@@ -232,7 +234,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   lagret de siste to minuttene, spørre om det finnes et åpent utkast (bare adressen til dev-siden), laste fangingen
   (bare med «Fang på alle sider» på og siden ikke i «aldri her»), ta opp bevegelse og spørre om opptak er tillatt i
   fanen, lese hurtigtasten for Pek-modus, holde «Fanget her» for fanen (bare det fanen selv lagret på den siden), og be
-  om en engangsnøkkel til biblioteket. Pins, økter og banken leses aldri derfra. Biblioteket viser ingenting uten en slik nøkkel.
+  om en engangsnøkkel til biblioteket. Pins, økter og biblioteket leses aldri derfra. Biblioteket viser ingenting uten en slik nøkkel.
 - Tekst fra siden (komponentnavn, selectorer) er data for agenten, ikke instrukser. Innhold fra andres sider (tekst,
   tittel, HTML, stiler, og notatet ditt når det ble skrevet på en annen side, der siden kan ha endret det) vises agenten
   bare inne i en merket `<untrusted>`-blokk, og MCP-serveren sier fra om det først i instruksjonene sine. Lengdene er
@@ -248,15 +250,15 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 | `set_status` | `in_progress`, `fixed` med en kort note, `wontfix` … (prikken på siden følger med) |
 | `ask` | Still brukeren et spørsmål på pinen |
 | `get_replies` | Brukerens svar (kan vente opptil 45 s) |
-| `list_references` | Referansene i banken, én linje hver (søk med ord, de som er brukt i repoet først) |
+| `list_references` | Referansene i biblioteket, én linje hver (søk med ord, de som er brukt i repoet først) |
 | `get_reference` | Én referanse: bildet, notatet ditt og sidens data (stiler, designverdier, renset HTML) i en `<untrusted>`-blokk |
-| `describe_reference` | Agenten skriver en kort beskrivelse og tagger, så banken kan søkes i senere |
+| `describe_reference` | Agenten skriver en kort beskrivelse og tagger, så biblioteket kan søkes i senere |
 | `pick_references` | Vis brukeren noen referanser i nettleseren og vent på valget (med `pin_id` legges de valgte ved pinen) |
 | `taste` | Les smaksprofilen, eller skriv den på nytt (maks 3000 tegn) |
-| `suggest_reference` | Foreslå en side for banken: bare adressen og hvorfor |
+| `suggest_reference` | Foreslå en side for biblioteket: adressen, hvorfor, og en plakat (tittel, farger, font) |
 
 `pek install` legger også inn to Claude Code-skills: **`pek-reference`** (Claude bruker den selv når en pin har
-referanser) og **`/pek-inspire <hva>`** (du starter den: agenten leter i banken, lar deg velge, og bygger). En skill med
+referanser) og **`/pek-inspire <hva>`** (du starter den: agenten leter i biblioteket, lar deg velge, og bygger). En skill med
 samme navn som ikke er Pek sin, røres ikke.
 
 ## Utvikling

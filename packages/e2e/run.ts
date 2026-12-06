@@ -934,6 +934,13 @@ async function main(): Promise<void> {
       await input.evaluate((el) => getComputedStyle(el.closest(".pek-inline") ?? el).color),
       "the editor's text has the panel's colour",
     );
+    // The box says what Enter does (#40): written into the code, since writing is on here.
+    await waitFor("«lagre i koden»", async () => (await page.locator("pek-overlay .pek-keys").first().textContent())?.includes("lagre i koden"));
+    // ⇧+Enter is a new line, as in every other field (#40), and writes nothing.
+    await page.keyboard.press("Shift+Enter");
+    assert((await input.inputValue()).includes("\n"), "⇧+Enter makes a new line");
+    assertEqual(readFileSync(file, "utf8"), original, "nothing written on ⇧+Enter");
+    await page.keyboard.press("Meta+A");
     await page.keyboard.type("Denne ukens bønner"); // replaces the selected text
     await page.screenshot({ path: join(shotsDir, "5-inline-edit.png") });
     await page.keyboard.press("Enter");
@@ -1180,6 +1187,18 @@ async function main(): Promise<void> {
     await waitFor("the rail warns", async () => (await status.count()) === 1, 8000);
     await page.keyboard.up("Alt");
     assertEqual(await status.getAttribute("data-problem"), "daemon_down", "the problem");
+    // A save says it in the box, with the same words and `code` as code (#40: one error line everywhere).
+    await altClick(page, "h2:has-text('Ukas bønner')");
+    await page.keyboard.type("x");
+    await page.keyboard.press("Enter");
+    const errorLine = page.locator("pek-overlay .pek-popover [data-testid=error-line]");
+    await errorLine.waitFor();
+    assertEqual(await errorLine.getAttribute("data-error"), "daemon_down", "the box's error");
+    assertEqual(await errorLine.locator("code").textContent(), "pek start", "the command as code");
+    await page.keyboard.press("Meta+A");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Escape");
+    await waitFor("box closed", async () => (await page.locator("pek-overlay .pek-popover textarea").count()) === 0);
     await page.evaluate(() => (document.querySelector("pek-overlay")?.shadowRoot?.querySelector("[data-testid=daemon-status]") as HTMLElement | null)?.click());
     await page.waitForTimeout(300);
     assertEqual(await panel.count(), 0, "panel opened by a page script");
@@ -1235,7 +1254,7 @@ async function main(): Promise<void> {
     await foreign.keyboard.type("liker radiusen #knapp");
     await foreign.screenshot({ path: join(shotsDir, "10-ref-popover.png") });
     await foreign.keyboard.press("Enter");
-    await waitFor("saved toast", async () => (await foreign.locator("pek-refs .pek-toast").textContent({ timeout: 300 }).catch(() => ""))?.includes("Lagret i banken"));
+    await waitFor("saved toast", async () => (await foreign.locator("pek-refs .pek-toast").textContent({ timeout: 300 }).catch(() => ""))?.includes("Lagret i biblioteket"));
     const refs = refsOnDisk();
     assertEqual(refs.length, 1, "references in the bank");
     const ref = refs[0];
@@ -1699,6 +1718,8 @@ async function main(): Promise<void> {
     await app.mouse.dblclick(heading.x, heading.y);
     await app.keyboard.up("Alt");
     await app.locator("pek-overlay .pek-inline textarea").waitFor();
+    // As a person would: the field has the focus before Esc (it failed now and then when pressed in the same instant).
+    await waitFor("the editor has the focus", () => app.evaluate(() => document.querySelector("pek-overlay")?.shadowRoot?.activeElement?.tagName === "TEXTAREA"));
     await app.keyboard.press("Escape"); // closes the editor (focus is in it); the mode stays
     await waitFor("editor closed", async () => (await app.locator("pek-overlay .pek-inline").count()) === 0);
     await modePill.waitFor();
@@ -2720,6 +2741,62 @@ async function main(): Promise<void> {
     }, 14_000).catch((error: Error) => {
       throw new Error(`${error.message}; toasts seen: ${seen.join(" | ")}`);
     });
+  });
+
+  await step("#40 C: a save on another site that finds the daemon gone says so in the box (no settings button there) and on that site's rail", async () => {
+    const sw = context.serviceWorkers()[0];
+    assert(sw, "no service worker");
+    const foreign = await context.newPage();
+    await foreign.goto(`${FOREIGN}/`, { waitUntil: "load" });
+    await pressIcon(FOREIGN);
+    await foreign.locator("pek-refs [data-testid=rail]").waitFor();
+    const status = foreign.locator("pek-refs [data-testid=daemon-status]");
+    assertEqual(await status.count(), 0, "no warning while the daemon answers");
+    // Port 9: nothing listens. Only the save finds out: there is no poll on another site.
+    await sw.evaluate(async (t) => chrome.storage.local.set({ "pek:settings": { token: t, port: 9 } }), token);
+    try {
+      const at = await center(foreign, ".cta");
+      await foreign.mouse.move(at.x, at.y, { steps: 3 });
+      await foreign.mouse.click(at.x, at.y);
+      await foreign.locator("pek-refs .pek-ref-popover textarea").waitFor();
+      await foreign.keyboard.type("finner ikke daemonen");
+      await foreign.keyboard.press("Enter");
+      const line = foreign.locator("pek-refs .pek-ref-popover [data-testid=error-line]");
+      await line.waitFor({ timeout: 8000 });
+      assertEqual(await line.getAttribute("data-error"), "daemon_down", "the box's error");
+      assertEqual(await line.locator("button").count(), 0, "no «Åpne innstillinger» on another site");
+      await status.waitFor({ timeout: 5000 });
+      assertEqual(await status.getAttribute("data-problem"), "daemon_down", "the rail on another site");
+    } finally {
+      await sw.evaluate(async ([t, port]) => chrome.storage.local.set({ "pek:settings": { token: t, port } }), [token, DAEMON_PORT] as const);
+    }
+    await foreign.close();
+  });
+
+  await step("#40 C/D: ⌘⏎ on an open card opens «Send til økt»; in the comment field it saves first, then opens it", async () => {
+    await openHere("/");
+    const pin = await saveAPin(app, "section h1", "send meg med tastene");
+    await dot(app, pin.number).click();
+    const card = app.locator("pek-overlay .pek-card");
+    await card.waitFor();
+    const picker = app.locator("pek-overlay .pek-picker");
+    await app.keyboard.press("Meta+Enter");
+    await picker.waitFor({ timeout: 8000 });
+    await waitFor("a queue pin's Esc keeps it in the queue", async () => (await picker.textContent())?.includes("behold i køen"));
+    await app.keyboard.press("Escape");
+    await waitFor("picker closed", async () => (await picker.count()) === 0);
+    // The picker takes the card's place, as «Send til økt» on it does: open it again for the comment.
+    if (!(await card.count())) await dot(app, pin.number).click();
+    await card.locator("[data-testid=edit-comment]").click();
+    const field = card.locator("textarea[data-edit-pin]");
+    await field.waitFor();
+    await field.press("Meta+A");
+    await field.pressSequentially("send meg nå");
+    await field.press("Meta+Enter");
+    await waitFor("saved", () => pinsOnDisk().find((p) => p.id === pin.id)?.comment === "send meg nå");
+    await picker.waitFor({ timeout: 8000 });
+    await app.keyboard.press("Escape");
+    await waitFor("picker closed", async () => (await picker.count()) === 0);
   });
 
   await step("#40 B: «Fjernet» lists what you removed and what the agent turned down; «Hent tilbake», «Ikke fikset» and «Sett tilbake i køen» open a pin again", async () => {

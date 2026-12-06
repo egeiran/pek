@@ -68,7 +68,7 @@ export function ago(at: number, now: number): string {
   return `${Math.round(hours / 24)} d siden`;
 }
 
-const STATUS_LABEL: Record<NonNullable<SessionInfo["status"]>, string> = { busy: "jobber", idle: "ledig", waiting: "venter på deg" };
+const STATUS_LABEL: Record<NonNullable<SessionInfo["status"]>, string> = { busy: "jobber", idle: "ledig", waiting: "venter på svar" };
 
 /**
  * «terminal · ledig · aktiv 3 min siden · butikk-40». `unknown` = seen by the hook only,

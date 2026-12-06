@@ -1,9 +1,12 @@
 import { Children, useEffect, useState, type ReactNode } from "react";
+import { LIMITS } from "@pek/shared/limits";
+import { allSitesState } from "@/lib/all-sites";
 import { ERROR_TEXT } from "@/lib/messages";
 import { send } from "@/lib/send";
 import { LOOK_KEY, type Theme } from "@/lib/look";
 import { DEFAULT_REF_SETTINGS, normalizeRefSettings, REF_SETTINGS_KEY, type RefSettings } from "@/lib/ref-settings";
 import { DEFAULT_PORT, normalizeSettings, SCREENSHOT_ORIGINS, SETTINGS_KEY, type Settings } from "@/lib/settings";
+import { wakeHint, wakeShortcut } from "@/lib/shortcut";
 import { CameraIcon, CheckIcon, Kbd, LookIcon, PlugIcon, PointerIcon } from "@/lib/ui/icons";
 import { Rich } from "@/lib/ui/rich";
 import { useLook, usePageSurface } from "@/lib/ui/use-look";
@@ -23,9 +26,11 @@ export function Options() {
   const [connection, setConnection] = useState<Connection>({ state: "idle" });
   const [editing, setEditing] = useState(false);
   const [screenshots, setScreenshots] = useState<boolean | null>(null);
+  /** The wake key as Chrome has it ("⌥⇧P"), "" when none is set, null until read (#40). */
   const [shortcut, setShortcut] = useState<string | null>(null);
   // «Fang» (#32): Pek-modus and the listener on all sites, beside the screenshots that need the same permission.
   const [refSettings, setRefSettings] = useState<RefSettings>(DEFAULT_REF_SETTINGS);
+  const [refsLoaded, setRefsLoaded] = useState(false);
   const [neverHere, setNeverHere] = useState("");
   const stored = useLook();
   // The choice shows at once; storage confirms it a moment later (and a change from elsewhere wins then).
@@ -62,12 +67,21 @@ export function Options() {
       if (value.token) void check();
     });
     void browser.permissions.contains({ origins: SCREENSHOT_ORIGINS }).then(setScreenshots);
-    void browser.commands.getAll().then((commands) => setShortcut(commands.find((c) => c.name === "wake-capture")?.shortcut || ""));
+    void browser.commands.getAll().then((commands) => setShortcut(wakeShortcut(commands)));
     void browser.storage.local.get(REF_SETTINGS_KEY).then((stored) => {
       const value = normalizeRefSettings(stored[REF_SETTINGS_KEY]);
       setRefSettings(value);
       setNeverHere(value.neverHere.join("\n"));
+      setRefsLoaded(true);
     });
+    // The permission can also be taken away at chrome://extensions; the rows that need it follow.
+    const recheck = () => void browser.permissions.contains({ origins: SCREENSHOT_ORIGINS }).then(setScreenshots);
+    browser.permissions.onAdded.addListener(recheck);
+    browser.permissions.onRemoved.addListener(recheck);
+    return () => {
+      browser.permissions.onAdded.removeListener(recheck);
+      browser.permissions.onRemoved.removeListener(recheck);
+    };
   }, []);
 
   async function saveRefSettings(next: RefSettings) {
@@ -77,12 +91,16 @@ export function Options() {
     await browser.storage.local.set({ [REF_SETTINGS_KEY]: value });
   }
 
+  // Background runs the listener only with the choice on and screenshots allowed (#40): shown as it is, not as stored.
+  const allSites = allSitesState(refsLoaded ? refSettings.allSites : null, screenshots);
+
   async function toggleAllSites() {
-    if (refSettings.allSites) return saveRefSettings({ ...refSettings, allSites: false });
-    // The listener needs «alle nettsteder», the same permission as screenshots: asked inside the click.
+    if (allSites === "on") return saveRefSettings({ ...refSettings, allSites: false });
+    // Off, or chosen but without screenshots: the listener needs «alle nettsteder», the same permission as
+    // screenshots, asked inside the click. A choice that is already stored is left as it is.
     const ok = screenshots || (await browser.permissions.request({ origins: SCREENSHOT_ORIGINS }));
     setScreenshots(ok);
-    if (ok) await saveRefSettings({ ...refSettings, allSites: true });
+    if (ok && !refSettings.allSites) await saveRefSettings({ ...refSettings, allSites: true });
   }
 
   function chooseTab(next: "general" | "references") {
@@ -235,40 +253,72 @@ export function Options() {
                   </button>
                 }
               >
-                <p className="pek-row__hint">Et utsnitt av elementet følger pinen. Bildet går bare til daemonen på maskinen din.</p>
+                {screenshots !== null && shortcut !== null && (
+                  <p className="pek-row__hint">
+                    {screenshots ? (
+                      "Et utsnitt av elementet følger hver pin og referanse."
+                    ) : (
+                      <>
+                        Pins lagres uten bilde. Referanser tar et utsnitt likevel: etter <Wake shortcut={shortcut} /> i fanen gir Chrome lov der.
+                      </>
+                    )}{" "}
+                    Bildene går bare til daemonen på maskinen din.
+                  </p>
+                )}
               </Row>
 
               <Row
                 icon={<PointerIcon />}
                 title="Pek-modus og fanging"
                 status={
-                  <span className="pek-state" data-status={refSettings.allSites ? "ok" : "off"} data-testid="all-sites-state">
-                    {refSettings.allSites ? "⌥⇧-klikk overalt" : "Med hurtigtasten"}
+                  <span className="pek-state" data-status={allSites === "on" ? "ok" : "off"} data-testid="all-sites-state" data-state={allSites}>
+                    {allSites === "unknown" || shortcut === null
+                      ? "…"
+                      : allSites === "on"
+                        ? "⌥⇧-klikk overalt"
+                        : allSites === "needs-screenshots"
+                          ? "Av: krever skjermbilder"
+                          : shortcut
+                            ? "Med hurtigtasten"
+                            : "Med Pek-ikonet"}
                   </span>
                 }
               >
-                <p className="pek-row__hint">
-                  <Kbd>{shortcut || "⌥⇧P"}</Kbd> eller Pek-ikonet slår på Pek-modus i fanen: klikk, dra over tekst eller dra et område, uten å holde noe. På
-                  localhost blir det pins, ellers referanser. <Kbd>esc</Kbd> avslutter.
-                  {shortcut === "" && " Hurtigtasten er ikke satt: velg den på chrome://extensions/shortcuts."}
-                </p>
-                <label className="pek-check">
-                  <input
-                    type="checkbox"
-                    checked={refSettings.allSites}
-                    onChange={(event) => {
-                      if (event.nativeEvent.isTrusted) void toggleAllSites();
-                    }}
-                    data-testid="all-sites"
-                  />
-                  <span>
-                    <strong>Fang på alle sider:</strong> <Kbd>⌥⇧</Kbd>-klikk fanger en referanse uten modusen. En liten lytter på alle sider, som ikke gjør
-                    noe før du holder <Kbd>⌥⇧</Kbd>. Krever samme tillatelse som skjermbilder. Aldri i inkognito.
-                  </span>
-                </label>
-                {refSettings.allSites && (
+                {shortcut !== null && (
+                  <p className="pek-row__hint">
+                    <Wake shortcut={shortcut} /> slår på Pek-modus i fanen: klikk, dra over tekst eller dra et område, uten å holde noe. På localhost blir det
+                    pins, ellers referanser. <Kbd>esc</Kbd> avslutter.
+                    {shortcut === "" && " Hurtigtasten er ikke satt: velg den på chrome://extensions/shortcuts."}
+                  </p>
+                )}
+                {/* Only once the choice and the permission are read: never a box that shows the wrong state first. */}
+                {allSites !== "unknown" && (
+                  <label className="pek-check">
+                    <input
+                      type="checkbox"
+                      checked={allSites === "on"}
+                      onChange={(event) => {
+                        if (event.nativeEvent.isTrusted) void toggleAllSites();
+                      }}
+                      data-testid="all-sites"
+                    />
+                    <span>
+                      <strong>Fang på alle sider:</strong> <Kbd>⌥⇧</Kbd>-klikk eller -dra fanger en referanse uten Pek-modus. En liten lytter på alle sider,
+                      som ikke gjør noe før du klikker eller drar med <Kbd>⌥⇧</Kbd> (tastene alene vekker den ikke). Krever samme tillatelse som skjermbilder.
+                      Aldri i inkognito.
+                    </span>
+                  </label>
+                )}
+                {allSites === "needs-screenshots" && (
+                  <p className="pek-row__hint" data-testid="all-sites-reason">
+                    Valget ditt står: lytteren kommer tilbake når du tillater skjermbilder.
+                  </p>
+                )}
+                {allSites === "on" && shortcut !== null && (
                   <label className="pek-field-label">
-                    Aldri på disse sidene (én per linje)
+                    <span>
+                      Ingen <Kbd>⌥⇧</Kbd>-lytter på disse sidene (én per linje). <Wake shortcut={shortcut} /> virker fortsatt der.
+                    </span>
                     <textarea
                       className="pek-field"
                       rows={3}
@@ -298,27 +348,45 @@ export function Options() {
               </Row>
             </section>
 
-            <section className="pek-card-box pek-keys-box" aria-label="Taster">
-              <h2>På localhost</h2>
-              <dl className="pek-keymap">
-                <Key keys={["⌥"]} what="Hold: vis hva du peker på" />
-                <Key keys={["⌥", "klikk"]} what="Ny pin" />
-                <Key keys={["⌥", "dra"]} what="Pin for et område" />
-                <Key keys={["⌥", "dobbeltklikk"]} what="Endre en tekst" />
-                <Key keys={["marker", "⌥", "klikk"]} what="Pin på den markerte teksten" />
-                <Key keys={["⏎"]} what="Lagre i køen" />
-                <Key keys={["⌘⏎"]} what="Send til en Claude-økt" />
-              </dl>
-              <h2>På alle sider</h2>
-              <dl className="pek-keymap">
-                <Key keys={[shortcut || "⌥⇧P"]} what="Pek-modus: klikk og marker uten tast" />
-                <Key keys={["⌥⇧", "klikk"]} what="Referanse (på localhost alltid)" />
-              </dl>
-              <p className="pek-row__hint">
-                Så skriver du «fiks pinsene mine» i Claude Code.
-                {shortcut === "" && " Hurtigtasten for Pek-modus er ikke satt: velg den på chrome://extensions/shortcuts."}
-              </p>
-            </section>
+            {shortcut !== null && (
+              <section className="pek-card-box pek-keys-box" aria-label="Taster">
+                <h2>På localhost</h2>
+                <dl className="pek-keymap">
+                  <Key keys={["⌥"]} what="Hold: vis hva du peker på" />
+                  <Key keys={["⌥", word("klikk")]} what="Ny pin" />
+                  <Key keys={["⌥", word("dra")]} what="Pin for et område" />
+                  <Key keys={["⌥", word("dobbeltklikk")]} what="Endre en tekst" />
+                  <Key keys={[word("marker"), "⌥", word("klikk")]} what="Pin på den markerte teksten" />
+                  <Key keys={["⏎"]} what="Lagre i køen" />
+                  <Key keys={["⌘⏎"]} what="Lagre og send til en Claude-økt" />
+                </dl>
+                <h2>På alle sider</h2>
+                <dl className="pek-keymap">
+                  <Key
+                    keys={shortcut ? [shortcut] : [word("Pek-ikonet")]}
+                    what={shortcut ? "Pek-modus i fanen, som Pek-ikonet: klikk, marker og dra uten tast" : "Pek-modus i fanen: klikk, marker og dra uten tast"}
+                  />
+                  <Key
+                    keys={["⌥⇧", word("klikk")]}
+                    what={`Referanse i biblioteket. På localhost alltid; ellers etter ${wakeHint(shortcut)} i fanen, eller med «Fang på alle sider» på`}
+                  />
+                  <Key keys={["⌥⇧", word("dra")]} what="Alltid et område som referanse, der ⌥⇧-klikk virker" />
+                  <Key
+                    keys={["⇧", word("klikk")]}
+                    what={`Med boksen åpen: flere elementer i samme pin (inntil ${LIMITS.pinElements}), eller flere bilder i samme referanse (inntil ${LIMITS.refPictures})`}
+                  />
+                  <Key keys={[word("«＋ Flere»")]} what="Det samme med vanlige klikk, til du trykker «Ferdig»" />
+                  <Key
+                    keys={["esc"]}
+                    what="Lukker det øverste av Peks lag, uansett hvor fokus er. En boks med tekst, flere elementer eller vedlegg kommer tilbake med «Angre»"
+                  />
+                </dl>
+                <p className="pek-row__hint">
+                  Så skriver du «fiks pinsene mine» i Claude Code.
+                  {shortcut === "" && " Hurtigtasten for Pek-modus er ikke satt: velg den på chrome://extensions/shortcuts."}
+                </p>
+              </section>
+            )}
           </div>
         )}
       </main>
@@ -373,17 +441,32 @@ function LookTile({ theme, chosen, name, hint, label, onChoose }: { theme: Theme
   );
 }
 
-function Key({ keys, what }: { keys: string[]; what: string }) {
+/** The wake key as a keycap with the icon beside it, or just the icon when no key is set (#40). */
+function Wake({ shortcut }: { shortcut: string }) {
+  return shortcut ? (
+    <>
+      <Kbd>{shortcut}</Kbd> eller Pek-ikonet
+    </>
+  ) : (
+    <>Pek-ikonet</>
+  );
+}
+
+/** A word in the key column («klikk», «＋ Flere»), as against a key. */
+type KeyWord = { word: string };
+const word = (text: string): KeyWord => ({ word: text });
+
+function Key({ keys, what }: { keys: (string | KeyWord)[]; what: string }) {
   return (
     <div className="pek-keymap__row">
       <dt>
         {keys.map((key, i) =>
-          /^[a-zæøå]/.test(key) ? (
-            <span key={i} className="pek-keymap__word">
-              {key}
-            </span>
-          ) : (
+          typeof key === "string" ? (
             <Kbd key={i}>{key}</Kbd>
+          ) : (
+            <span key={i} className="pek-keymap__word">
+              {key.word}
+            </span>
           ),
         )}
       </dt>

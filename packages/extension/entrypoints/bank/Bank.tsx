@@ -12,9 +12,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { normalizeTag, parseTags } from "@/lib/design-capture";
 import { ERROR_TEXT, type LibraryItem, type LibraryTarget, type PekErrorCode, type SuggestionItem } from "@/lib/messages";
 import { expiryLabel } from "@/lib/panel";
+import { CONTACT_PROBLEMS, libraryErrorAfter } from "@/lib/status";
 import { pinsLabel } from "@/lib/picker";
 import { shownOnly, span, toggle, toggleAll } from "@/lib/selection";
-import { send } from "@/lib/send";
+import { onDaemonContact, send } from "@/lib/send";
 import { typographyLine } from "@/lib/typography";
 import { CheckIcon, CloseIcon, ExternalIcon, GearIcon, PenIcon, PinIcon, PlusIcon, SearchIcon, SparkIcon, TrashIcon } from "@/lib/ui/icons";
 import { Rich } from "@/lib/ui/rich";
@@ -24,6 +25,7 @@ import { useWakeShortcut } from "@/lib/ui/use-shortcut";
 const PAGE = 24;
 const params = new URLSearchParams(location.search);
 const SETTINGS = params.get("mode") === "settings";
+
 
 /** Only real clicks: the library is ours, but keep the same rule as every other Pek control. */
 function real(event: { isTrusted: boolean; detail: number }): boolean {
@@ -159,7 +161,7 @@ function SettingsView() {
           rows={6}
           maxLength={BANK.taste}
           value={draftTaste}
-          placeholder="Ingen smaksprofil ennå. Den kommer når en agent har brukt banken."
+          placeholder="Ingen smaksprofil ennå. Den kommer når en agent har brukt biblioteket."
           onChange={(event) => setDraftTaste(event.target.value)}
           data-testid="taste"
         />
@@ -191,7 +193,7 @@ export function Bank() {
     void send("claimPanelKey", { key: params.get("key") ?? "" }).then((result) => setAllowed(result.ok && result.data.ok));
   }, []);
   if (allowed === null) return null;
-  if (!allowed) return <p className="pek-lib__locked">Åpne biblioteket fra Pek: ikonet i verktøylinjen, eller «alle» i en pin.</p>;
+  if (!allowed) return <p className="pek-lib__locked">Åpne biblioteket fra Pek: bibliotekknappen på skinnen i Pek-modus, «alle» i en pin, eller fanen «Referanser» i innstillingene.</p>;
   return <Library />;
 }
 
@@ -212,7 +214,7 @@ function Library() {
   const [devTab, setDevTab] = useState(false);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
-  const [notice, setNotice] = useState<{ text: string; action?: { label: string; run: () => void } } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; action?: { label: string; run: () => void }; tone?: "error" } | null>(null);
   /** The card whose note and #tags are being changed (#40), and what is in the field. */
   const [editingNote, setEditingNote] = useState<{ id: string; text: string } | null>(null);
   /** «Avvis» on a suggestion waits a moment before it is deleted, so «Angre» can bring it back (#40). */
@@ -245,8 +247,9 @@ function Library() {
     setItems(list.data.items);
     setTotal(list.data.total);
     setTags(list.data.tags);
-    setTarget(attach.ok ? attach.data.target : null);
-    setDevTab(attach.ok && attach.data.devTab);
+    // In the settings the library attaches to nothing (#40): a draft in another tab would change out of sight.
+    setTarget(!SETTINGS && attach.ok ? attach.data.target : null);
+    setDevTab(!SETTINGS && attach.ok && attach.data.devTab);
     setPicks(open.ok ? open.data : []);
     // One dismissed a moment ago is still on disk until its «Angre» is gone: not back in the list meanwhile.
     setSuggestions(suggested.ok ? suggested.data.filter((suggestion) => !dismissals.current.has(suggestion.id)) : []);
@@ -274,8 +277,8 @@ function Library() {
     };
   }, [load]);
 
-  const say = (text: string, action?: { label: string; run: () => void }) => {
-    const next = { text, action };
+  const say = (text: string, action?: { label: string; run: () => void }, tone?: "error") => {
+    const next = { text, action, tone };
     setNotice(next);
     setTimeout(() => setNotice((current) => (current === next ? null : current)), action ? 8000 : 4000);
   };
@@ -294,6 +297,27 @@ function Library() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  /** What went wrong, in the library's own line (#40): in red, with `code` as code. */
+  const fail = (error: PekErrorCode) => say(ERROR_TEXT[error], undefined, "error");
+
+  // Any call that finds the daemon gone says so here too (#40); one that reaches it again takes the warning away.
+  // Back in contact: the list is fetched again, or «Biblioteket er tomt» would show what the failed load left.
+  const errorRef = useRef(error);
+  errorRef.current = error;
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(
+    () =>
+      onDaemonContact((contact) => {
+        const before = errorRef.current;
+        const next = libraryErrorAfter(before, contact);
+        errorRef.current = next;
+        setError(next);
+        if (before && CONTACT_PROBLEMS.includes(before) && next === null) void loadRef.current();
+      }),
+    [],
+  );
+
   /** The note and #tags in one field, as when it was captured: «liker luften #pris». */
   const startNote = (item: LibraryItem) => setEditingNote({ id: item.id, text: [item.note ?? "", ...item.tags.map((t) => `#${t}`)].filter(Boolean).join(" ") });
   const saveNote = async (id: string, text: string) => {
@@ -303,7 +327,7 @@ function Library() {
     const result = await send("updateReference", { id, note, tags });
     if (!result.ok) {
       // Not saved: the field again, with what was written.
-      say(ERROR_TEXT[result.error]);
+      fail(result.error);
       setEditingNote({ id, text });
     }
     void load();
@@ -348,16 +372,17 @@ function Library() {
     if (target?.kind === "pins" && target.attached.includes(item.id)) return;
     const result = await send("toggleOnDraft", { id: item.id });
     if (!result.ok) {
-      if (result.error === "too_many_references") say(ERROR_TEXT.too_many_references);
+      fail(result.error);
       return void load();
     }
     setTarget((current) => (current ? { ...current, attached: result.data.attached } : current));
-    if (result.data.skipped) say(`${result.data.skipped} av pinsene har allerede 10 referanser, og fikk den ikke.`);
+    if (result.data.skipped) say(`${result.data.skipped} av pinsene har allerede ${LIMITS.references} referanser, og fikk den ikke.`);
   };
 
   const toggleKeep = async (item: LibraryItem) => {
     setItems((list) => list?.map((it) => (it.id === item.id ? { ...it, keep: !item.keep } : it)) ?? null);
-    await send("updateReference", { id: item.id, keep: !item.keep });
+    const result = await send("updateReference", { id: item.id, keep: !item.keep });
+    if (!result.ok) fail(result.error); // said, and the list shows it as it is again
     void load();
   };
 
@@ -369,7 +394,8 @@ function Library() {
     }
     setConfirmDelete(null);
     setItems((list) => list?.filter((it) => it.id !== id) ?? null);
-    await send("deleteReference", { id });
+    const result = await send("deleteReference", { id });
+    if (!result.ok) fail(result.error);
     void load();
   };
 
@@ -392,7 +418,7 @@ function Library() {
     const result = await send("bulkReferences", { ids, ...change });
     // Whatever happened, show the bank as it is now.
     void load();
-    if (!result.ok) return say(ERROR_TEXT[result.error]);
+    if (!result.ok) return fail(result.error);
     say(
       done(result.data.done) +
         (result.data.skipped ? ` ${result.data.skipped} hadde allerede ${LIMITS.refTags} tagger.` : "") +
@@ -411,10 +437,10 @@ function Library() {
   const attachChosen = async () => {
     if (target) {
       const result = await send("attachMany", { ids: chosen });
-      if (!result.ok) return say(ERROR_TEXT[result.error]);
+      if (!result.ok) return fail(result.error);
       setTarget((current) => (current ? { ...current, attached: result.data.attached } : current));
       const where = target.kind === "pins" ? pinsLabel(target.numbers) : "utkastet";
-      say(result.data.skipped ? `Lagt ved ${where}, men ${result.data.skipped} fikk ikke plass (maks 10 per pin).` : `Lagt ved ${where}.`);
+      say(result.data.skipped ? `Lagt ved ${where}, men ${result.data.skipped} fikk ikke plass (maks ${LIMITS.references} per pin).` : `Lagt ved ${where}.`);
       return;
     }
     // No draft and no picked pins: a pin for the whole page, with these on it, to send to a session (#31).
@@ -466,8 +492,8 @@ function Library() {
         </button>
       ))}
       {notice && (
-        <p className="pek-lib__notice" role="status" data-testid="library-notice">
-          {notice.text}
+        <p className="pek-lib__notice" role="status" data-testid="library-notice" data-tone={notice.tone}>
+          <Rich text={notice.text} />
           {notice.action && (
             <button
               type="button"
@@ -527,13 +553,18 @@ function Library() {
       )}
 
       {error && (
-        <p className="pek-lib__error">
+        <p className="pek-lib__error" role="alert" data-testid="library-error" data-error={error}>
           <Rich text={ERROR_TEXT[error]} />
+          {CONTACT_PROBLEMS.includes(error) && (
+            <button type="button" className="pek-button pek-button--sm pek-button--soft" data-testid="library-retry" onClick={(event) => real(event) && void load()}>
+              Prøv igjen
+            </button>
+          )}
         </p>
       )}
 
       {items !== null && items.length === 0 && posters.length === 0 && !error && (
-        <p className="pek-lib__empty">{query || tag ? "Ingen referanser passer." : `Banken er tom. Trykk ${shortcut || "på Pek-ikonet"} på en side du liker, og klikk et element eller dra over tekst.`}</p>
+        <p className="pek-lib__empty">{query || tag ? "Ingen referanser passer." : `Biblioteket er tomt. Trykk ${shortcut || "på Pek-ikonet"} på en side du liker, og klikk et element eller dra over tekst.`}</p>
       )}
 
       <ul className="pek-lib__grid">
@@ -571,7 +602,7 @@ function Library() {
                 aria-pressed={isAttached}
                 title={
                   !target
-                    ? "Ingen pin under arbeid"
+                    ? "Ingen åpent utkast eller valgte pins å legge ved"
                     : onPins
                       ? isAttached
                         ? "Ligger på alle de valgte pinsene"

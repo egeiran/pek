@@ -3,7 +3,7 @@
 import { referenceExpiresAt, type BankReference, type Pick, type Pin } from "@pek/shared";
 import { LIMITS } from "@pek/shared/limits";
 import { cleanFrames, cleanMarks, coverSource, cropRect, framesInCrop, marksInCrop, mosaic, type Frame, type Rect } from "@/lib/crop";
-import type { CapturedItem, DraftTarget, LibraryItem, Message, PekErrorCode, PinCrop, ReferenceChip, RequestMap, RequestType, Result, SuggestionItem } from "@/lib/messages";
+import type { CapturedItem, DaemonContact, DraftTarget, LibraryItem, Message, PekErrorCode, PinCrop, ReferenceChip, RequestMap, RequestType, Result, ShotMissing, SuggestionItem } from "@/lib/messages";
 import { addressOnly } from "@/lib/design-capture";
 import { invocation, invokedHere } from "@/lib/invoked";
 import { MODE_MESSAGE } from "@/lib/mode";
@@ -27,7 +27,22 @@ async function settings() {
   return normalizeSettings(stored[SETTINGS_KEY]);
 }
 
+/** How the last call to the daemon went (#40), sent with every answer so every surface shows the same. */
+let contact: DaemonContact | undefined;
+
 async function daemon<T>(path: string, init: RequestInit = {}): Promise<T> {
+  try {
+    const answer = await callDaemon<T>(path, init);
+    contact = null;
+    return answer;
+  } catch (error) {
+    if (error instanceof PekError && (error.code === "daemon_down" || error.code === "no_token" || error.code === "bad_token")) contact = error.code;
+    else if (error instanceof PekError) contact = null; // it answered, with an error about this request
+    throw error;
+  }
+}
+
+async function callDaemon<T>(path: string, init: RequestInit): Promise<T> {
   const { token, port } = await settings();
   if (!token) throw new PekError("no_token", "no token configured");
   let response: Response;
@@ -58,6 +73,8 @@ async function daemon<T>(path: string, init: RequestInit = {}): Promise<T> {
               ? "too_many_references"
             : body.error === "delivered" || body.error === "too_late"
               ? "too_late"
+            : body.error === "thread_full"
+              ? "thread_full"
             : body.error === "no_route"
               ? "old_daemon" // a daemon from before /sessions and /send
               : response.status === 400
@@ -691,10 +708,13 @@ async function applyListener(): Promise<void> {
 }
 
 /** The screenshot for a pin, from the tab that asks; null without the permission, or without a crop. */
-async function pinShot(crop: PinCrop | null, sender: Browser.runtime.MessageSender): Promise<string | null> {
+async function pinShot(crop: PinCrop | null, sender: Browser.runtime.MessageSender): Promise<{ png: string | null; missing?: ShotMissing }> {
   const { id: tabId, windowId } = sender.tab ?? {};
-  if (!crop || tabId === undefined || windowId === undefined) return null;
-  return screenshot(tabId, windowId, crop.rect, crop.viewport, crop.maxWidth, crop.marks ? cleanMarks(crop.marks) : undefined, crop.frames ? cleanFrames(crop.frames) : undefined);
+  if (!crop || tabId === undefined || windowId === undefined) return { png: null };
+  // Said in the save toast (#40): without the permission, or when Chrome would not take it.
+  if (!(await browser.permissions.contains({ origins: SCREENSHOT_ORIGINS }))) return { png: null, missing: "off" };
+  const png = await screenshot(tabId, windowId, crop.rect, crop.viewport, crop.maxWidth, crop.marks ? cleanMarks(crop.marks) : undefined, crop.frames ? cleanFrames(crop.frames) : undefined);
+  return png ? { png } : { png: null, missing: "failed" };
 }
 
 type Handler<K extends RequestType> = (
@@ -718,16 +738,17 @@ const handlers: { [K in RequestType]: Handler<K> } = {
     }
     // Protocol 9 (#35): an older daemon would drop the other elements without a word.
     if (draft.moreElements?.length) await needProtocol(9, "several elements in one pin");
-    const png = await pinShot(crop, sender);
-    return daemon<Pin>("/pins", {
+    const { png, missing } = await pinShot(crop, sender);
+    const pin = await daemon<Pin>("/pins", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(png ? { ...draft, screenshotPngBase64: png } : draft),
     });
+    return missing ? { ...pin, shotMissing: missing } : pin;
   },
   updatePinElements: async ({ id, moreElements, crop }, sender) => {
     await needProtocol(9, "several elements in one pin");
-    const png = await pinShot(crop, sender);
+    const { png } = await pinShot(crop, sender);
     return daemon<Pin>(`/pins/${encodeURIComponent(id)}/elements`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -946,15 +967,17 @@ const handlers: { [K in RequestType]: Handler<K> } = {
     });
     await rememberRecent(tab.id, ref.id);
     let attachedTo: string | null = null;
+    let attachFull = false;
     if (attach) {
       const target = await newestDraft();
       if (target) {
         const chip = await chipOf(ref, shots.thumb ? `data:image/png;base64,${shots.thumb}` : null);
         const delivered = await browser.tabs.sendMessage(target.tabId, { type: "pek:attach-reference", chip }).catch(() => false);
         if (delivered === true) attachedTo = target.origin;
+        else if (delivered === "full") attachFull = true;
       }
     }
-    return { ref, attachedTo, ...(filmstrip && !motion ? { filmstripLost: true } : {}) };
+    return { ref, attachedTo, ...(attachFull ? { attachFull } : {}), ...(filmstrip && !motion ? { filmstripLost: true } : {}) };
   },
   deleteReference: async ({ id }, sender) => {
     // A page's «Angre» may only delete what that tab just saved; the panel and settings may delete anything.
@@ -1073,6 +1096,8 @@ const handlers: { [K in RequestType]: Handler<K> } = {
     const chip = await chipOf(await daemon<BankReference>(`/refs/${encodeURIComponent(id)}`));
     const attached = await browser.tabs.sendMessage(target.tabId, { type: "pek:toggle-reference", chip }).catch(() => null);
     if (!strings(attached)) throw new PekError("not_allowed", "the draft is gone");
+    // Asked on, and not on: the draft was full (#40). Said, not left for the library to show nothing.
+    if (!target.attached.includes(id) && !attached.includes(id)) throw new PekError("too_many_references", "the draft is full");
     return { attached, skipped: 0 };
   },
   attachMany: async ({ ids }, sender) => {
@@ -1188,11 +1213,12 @@ async function handle(message: Message, sender: Browser.runtime.MessageSender): 
   if ((kind === "foreign" && !FOREIGN_ALLOWED.has(message.type)) || (kind !== "extension" && EXTENSION_ONLY.has(message.type))) {
     return { ok: false, error: "not_allowed", message: `${message.type} is not allowed from this page` };
   }
+  const withContact = (result: Result<unknown>): Result<unknown> => (contact === undefined ? result : { ...result, daemon: contact });
   try {
-    return { ok: true, data: await handler(message as never, sender) };
+    return withContact({ ok: true, data: await handler(message as never, sender) });
   } catch (error) {
-    if (error instanceof PekError) return { ok: false, error: error.code, message: error.message };
-    return { ok: false, error: "unknown", message: error instanceof Error ? error.message : String(error) };
+    if (error instanceof PekError) return withContact({ ok: false, error: error.code, message: error.message });
+    return withContact({ ok: false, error: "unknown", message: error instanceof Error ? error.message : String(error) });
   }
 }
 

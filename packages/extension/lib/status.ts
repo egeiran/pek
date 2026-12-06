@@ -1,5 +1,5 @@
 import type { Pin, PinStatus } from "@pek/shared";
-import type { PekErrorCode } from "./messages";
+import type { DaemonContact, PekErrorCode } from "./messages";
 
 export const STATUS_LABEL: Record<PinStatus, string> = {
   open: "Åpen",
@@ -35,6 +35,23 @@ const DAEMON_PROBLEMS: readonly PekErrorCode[] = ["daemon_down", "no_token", "ba
 export function daemonProblemAfter(current: PekErrorCode | null, result: { ok: true } | { ok: false; error: PekErrorCode }): PekErrorCode | null {
   if (result.ok) return null;
   return DAEMON_PROBLEMS.includes(result.error) ? result.error : current;
+}
+
+/**
+ * The rail's warning after background says how the daemon last answered (#40): the new problem, or none when it
+ * answered. «For gammel» stays until a check of its version says otherwise (an answer is no proof of the version).
+ */
+export function contactProblemAfter(current: PekErrorCode | null, contact: DaemonContact): PekErrorCode | null {
+  return contact === null && current === "old_daemon" ? current : contact;
+}
+
+/** The daemon gone or refusing us: what the library shows with «Prøv igjen» (#40). */
+export const CONTACT_PROBLEMS: readonly PekErrorCode[] = ["daemon_down", "no_token", "bad_token"];
+
+/** The library's error line after a contact report (#40): a new contact problem, cleared when it answers again. */
+export function libraryErrorAfter(current: PekErrorCode | null, contact: DaemonContact): PekErrorCode | null {
+  if (contact) return contact;
+  return current && CONTACT_PROBLEMS.includes(current) ? null : current;
 }
 
 /** Statuses that keep the page polling (plan §7.5). */

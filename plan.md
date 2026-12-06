@@ -42,7 +42,7 @@ uten copy-paste og uten å forlate siden.
 5. I Claude Code skriver jeg «fiks pinsene mine». Hooken har nevnt de nye pinsene i køen med én linje; agenten henter
    dem med `list_pins`, bruker MCP-verktøyene for detaljer/skjermbilde, fikser koden og setter status til `fixed`.
    Pins som er *sendt* til økten, legger hooken inn i sin helhet.
-6. Prikken i nettleseren blir grønn.
+6. I nettleseren forsvinner prikken, og en toast sier at pinen er fikset (haken på skinnen viser fiksede pins).
 
 **Ferdig-kriterium for MVP:** Jeg ⌥-klikker en knapp på `localhost:3000`, skriver «gjør mindre»,
 skriver «fiks pins» i Claude Code (Terminal), og knappen blir mindre – uten at jeg har limt inn noe.
@@ -198,11 +198,12 @@ Verktøybeskrivelsene skal si eksplisitt: *«Hent skjermbilde bare når kommenta
 - **⌥ + klikk** → popover forankret til elementet. Pin opprettes ved Enter/⌘+Enter.
 - **⌥ + dra** *(v1)* → rektangel; pin får `target.kind = "area"` med koordinater relativt til viewport og dokument.
 - **Pin-prikker**: absolutt posisjonert over elementets bounding box, nummerert, farge etter status. Klikk → vis tråd.
-- Overlayet ligger i **Shadow DOM** så sidens CSS ikke påvirker det (og omvendt).
+- Overlayet ligger i **Shadow DOM** så sidens CSS ikke påvirker det (og omvendt). Shadow rooten er lukket siden 1.12
+  (åpen bare i e2e-bygget, §7.8).
 - `pointer-events` og `stopPropagation` slik at ⌥-klikk aldri trigger sidens egne handlers.
 - Bare ekte hendelser (`isTrusted`) starter et utkast eller lagrer det. Ellers kunne et script på siden sende et falskt ⌥-klikk og Enter og lage en pin med sin egen tekst.
-- **Bare brukerens egne endringer** i tekstfeltene (kommentar, svar, tekstredigering): et script kan sette `value` uten
-  hendelse (shadow rooten er åpen), og React tok den verdien med ved brukerens neste ekte tastetrykk (funnet i
+- **Bare brukerens egne endringer** i tekstfeltene (kommentar, svar, tekstredigering): et script kunne sette `value` uten
+  hendelse (shadow rooten var åpen da), og React tok den verdien med ved brukerens neste ekte tastetrykk (funnet i
   gjennomgangen 29.11, med tekst skjøvet ut av syne med linjeskift). Nå teller en endring bare når den er det
   `input`-hendelsen sier: forrige verdi med ett område byttet ut med hendelsens egen tekst (`data`, som Chrome fyller
   for skriving, innliming, slipp og IME, allerede kuttet til `maxLength`), et linjeskift, en sletting, eller angre/gjør om
@@ -303,7 +304,7 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
 ### 7.6 Send til økt (M2, besluttet 27.11, spikes S7–S9)
 - **⌘ + Enter** i popoveren lagrer pinen og åpner en velger. Det samme gjør «Send til økt …» på kortet til en aktiv prikk.
 - Velgeren viser Claude-øktene i repoet fra `GET /sessions`: øktens tittel, det du sist skrev der, terminal/bakgrunn/annen
-  app, ledig/jobber/venter på deg, når den sist var aktiv og Claude Codes eget navn («butikk-40»). Beste forslag
+  app, ledig/jobber/venter på svar, når den sist var aktiv og Claude Codes eget navn («butikk-40»). Beste forslag
   (sist aktiv) står øverst og er valgt. En økt som jobber, rangeres etter siste prompt, ikke etter transkripsjonen den
   skriver i hele tiden. Nederst: **Ny økt i Terminal**.
 - **Tittel og siste prompt** (28.11): Claude Codes egne navn er mappenavn + to tegn og skiller ikke øktene fra hverandre.
@@ -502,7 +503,7 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   lagrer et område og sier «Daemonen er eldre enn extensionen».
 
 ### 7.10 Spørsmål i tråden (M2, 28.11)
-- Agenten spør med `ask` når kommentaren er tvetydig. Prikken blir gul («venter på deg»), og toasten «#3: <spørsmålet>»
+- Agenten spør med `ask` når kommentaren er tvetydig. Prikken blir oransje («venter på deg»), og toasten «#3: <spørsmålet>»
   har «Svar», som åpner kortet (eller listen på skinnen) med markøren i svarfeltet. Enter sender, Shift+Enter gir ny
   linje. Kortet viser de siste meldingene i tråden.
 - **Svaret kommer fram på to måter:** venter agenten med `get_replies` (maks 45 s), får den svaret med en gang. Ellers
@@ -522,7 +523,7 @@ web-appens egne GraphQL-kall med nettleserens Cosmos-cookie, og det bryter «ing
 etterpå. Spikes: `spikes/s10-references/`.
 
 - **Gesten** (rettet etter gjennomgangen 29.11): ⌥⇧ = referanse, ⌥ = pin (uendret). Vanlig ⌥ på alle sider ville tatt `@ [ ] | { }` på et norsk
-  Mac-tastatur og sidenes egne ⌥-klikk. ⌥⇧-hover markerer (lilla, ikke blått som en pin), ⌥⇧-klikk åpner en liten
+  Mac-tastatur og sidenes egne ⌥-klikk. ⌥⇧-hover markerer (blått, ikke lime som en pin), ⌥⇧-klikk åpner en liten
   popover (notat, `#ord` blir tagger, Enter lagrer), ⌥⇧-dra fanger et område. Også på localhost, ved siden av overlayet
   (egen Shadow DOM-host, så tastene deres aldri blandes; overlayet viker for ⌥⇧ og når fangingen er åpen).
 - **Hvor den kjører:**
@@ -736,9 +737,11 @@ Registreres i `~/.claude/settings.json` (av `pek install`), samme kommando for t
 ```
 - **Stop (28.11):** når agenten blir ferdig med en tur, spør hooken etter pins *sendt* til akkurat denne økten
   (`POST /deliver` med `sentOnly: true`; køen røres ikke, og «venter»-linjen spares til neste prompt). Finnes noen,
-  svarer den `{"decision":"block","reason":"[Pek] Brukeren sendte … mens du jobbet. Ta det nå …"}`, og agenten fortsetter
-  med dem. Det samme gjelder et svar på et spørsmål (§7.10). Leveringen skjer én gang, så det blir ingen løkke, og Claude
-  Code stopper uansett etter 8 slike fortsettelser på rad.
+  svarer den `{"decision":"block","reason":…}`. `reason` er den vanlige blokken («[Pek] Brukeren sendte 1 pin til denne
+  økten fra nettleseren:» og pin-linjene) pluss «Dette kom mens du jobbet. Ikke start på det ennå: oppsummer det for
+  brukeren på én linje og spør om du skal ta det nå (f.eks. «Skal jeg ta #4 nå?»). Vent på svaret.» Agenten spør altså,
+  og brukerens «ja» er klarsignalet (§7.6). Et svar på et spørsmål (§7.10) gir «Svaret kom mens du jobbet …» på samme
+  måte. Leveringen skjer én gang, så det blir ingen løkke, og Claude Code stopper uansett etter 8 slike fortsettelser på rad.
 - **Hvilken hendelse:** `hook_event_name`. Bare `UserPromptSubmit` og `Stop` leverer; en annen (kommandoen kopiert til
   `SubagentStop`, `SessionStart` …) leverer ingenting, siden levering merker pins som levert og ingen leser utdataene der.
   Uten navnet (eldre Claude Code) er det `Stop` når `stop_hook_active` finnes, ellers `UserPromptSubmit`.
@@ -793,7 +796,7 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
 - [x] **⌥ + dra (område) og pin for hele siden** (§7.9). Testet: enhetstester for geometri, beholder og re-ankring, e2e (drag fra tekst og fra lenke uten markering eller navigering, skjelvende klikk forblir klikk, falskt drag fra siden avvises, prikken kommer tilbake etter reload, sidepin fra skinnen), og utsnittene er sett på. Ekte agent (Sonnet, `AGENT_SCENARIOS=3`): fant `ProductList` fra område-pinen alene og økte `gap` (13 s).
 - [x] **`ask` / `get_replies` + tråd i overlayet** (§7.10). Testet: daemon-tester (svaret går til økten som spurte, én gang; `get_replies` teller som levert; kø-pins nevnes igjen), MCP mot bygget shim (`get_replies` venter og får svaret innen et sekund), e2e (spørsmål via MCP → toast → svar på siden → hook og `get_replies` har svaret; siden kan ikke skrive eller sende svaret selv). Ekte agent (Sonnet, `AGENT_SCENARIOS=4`): spurte «større knapp, kontrastfarge, eller begge?» med `ask`, ventet med `get_replies`, fikk svaret fra siden og gjorde akkurat det (21 s).
 - [x] `pek install`: legger inn MCP + hook automatisk (+ `pek uninstall`, begge med `--dry-run`, §8). Testet: 26 enhetstester mot midlertidig `CLAUDE_CONFIG_DIR`/`PEK_HOME` og en falsk `claude` (ny installasjon, andre kjøring uten endringer, håndskrevet oppsett, gammel `cli.js` flyttes, ugyldig JSON avvises byte for byte, symlenke, filmodus, backup, `--dry-run`, uten `claude`, `claude` som feiler, uninstall som bare fjerner Pek sitt), og den bygde `cli.js` kjørt i et midlertidig miljø. Ikke kjørt mot ekte `~/.claude`.
-- [x] Origin-mapping for preview/egne domener (`~/.pek/config.json` → `origins`; finnes, men er ikke dokumentert for brukere)
+- [x] Origin-mapping for preview/egne domener (`~/.pek/config.json` → `origins`; dokumentert i README under «Konfigurasjon»)
 - [x] **Utseende** (§7.8): mørkt glass eller «følger siden», ikoner, skinne, bevegelse. Testet: e2e med skjermbilder på lys og mørk flate.
 - [x] **Kø til en opptatt økt** (§7.6, §8): Stop-hooken leverer sendte pins når turen er ferdig, og agenten spør om den skal ta dem. Testet: daemon-tester, e2e med den ekte hook-prosessen, og en ekte økt (28.11).
 - [x] Uavhengig gjennomgang av område, tråd, Stop-hook, `pek install` og utseende ([#1](https://github.com/egeiran/pek/issues/1)).
@@ -824,7 +827,7 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
 **M3 – v2 → open source**
 - [ ] «Gjør som dette» (§7.11, [#16](https://github.com/egeiran/pek/issues/16)): fang element fra *andres* sider som referanse på en pin, i en lokal bank som rydder seg selv.
   - [x] Banken, fanging (⌥⇧, ⌥⇧P, «Fang på alle sider»), vedlegg på pin begge veier, MCP (`list_references`, `get_reference`, `describe_reference`, gjerdet). Testet: enhetstester (shared, daemon, extension), MCP mot bygget shim, e2e.
-  - [x] Biblioteket: flytende panel (dras, fester seg, pille, huskes), søk, tagger, behold, slett, legg ved; Pek-ikonet åpner det på alle sider. Testet: enhetstester (plassering, utløp), e2e (40 steg, inkl. at siden ikke kan lese biblioteket).
+  - [x] Biblioteket: flytende panel (dras, fester seg, pille, huskes), søk, tagger, behold, slett, legg ved; åpnes fra skinnen (Pek-ikonet slår på Pek-modus, #30). Testet: enhetstester (plassering, utløp), e2e (40 steg, inkl. at siden ikke kan lese biblioteket).
   - [x] Valg (`pick_references` → toast → biblioteket → svar til agenten og pinen), smaksprofil (`taste`), forslag (`suggest_reference`), Referanser-fanen i innstillingene, skills (`pek install`/`uninstall`/`doctor`), filmstripe. Testet: enhetstester (daemon 241, extension 74), MCP mot bygget shim, e2e 43/43 (inkl. et ekte opptak etter verktøylinjeikonet).
   - [ ] Manuell test i en ekte økt: `/pek-inspire`, og en agent som bruker en referanse på en pin.
 - [x] Pek-modus på ⌥⇧P (som kommenteringen på Claudes artifacts: hover, klikk og markering uten tast) og
@@ -873,6 +876,26 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
     Protokoll 10 (§5). «＋ Flere» på en ny pin: Esc går tilbake til boksen (ingenting forsvinner); på en lagret pin legges
     endringen bort med «Angre». Presisering: bare toaster fra pollingen venter bak en «Angre»; svaret på det du selv
     gjorde, kommer med en gang (ellers ventet «ny økt åpnes» opptil 10 sekunder), og «Angre» kommer tilbake rett etter.
+  - [x] C + D: feil, daemon-status, ord og taster (én PR, [#43](https://github.com/egeiran/pek/pull/43), 6.12):
+    - Én feillinje (`lib/ui/error-line.tsx`) i boksene og velgeren: samme ord, `kode` som kode, «Åpne innstillinger» ved
+      token-feil, daemonens egne ord bare for avvist input. `thread_full` har egen tekst.
+    - Background husker hvordan daemonen svarte sist (`daemon` på hvert svar, `lib/send.ts` `onDaemonContact`). Skinnen
+      på dev-siden, skinnen på andre sider og biblioteket viser «ingen kontakt» etter et hvilket som helst kall, og
+      biblioteket har «Prøv igjen». Feil på «Slett», «behold» og «legg ved» i biblioteket sies i rødt.
+    - Ingen falske kvitteringer: et fullt utkast svarer «full», og fangingen sier «ikke lagt ved». Biblioteket sier fra
+      når utkastet er fullt. En pin eller referanse uten bilde sier det i toasten («skjermbilder er av» første gang etter at siden er lastet).
+      «Angre» på en referanse etter to minutter sier «For sent å angre her: slett den i biblioteket».
+    - ⇧+Enter gir ny linje i tekstredigeringen. Boksen sier «lagre i koden» bare når daemonen skriver
+      (`/health` `textEdits.write`), ellers «lag en pin av det».
+    - ⌘⏎ i kommentarfeltet (lagrer først) og på et åpent kort åpner «Send til økt». Velgerens Esc sier «uendret» for en
+      sendt pin.
+    - Biblioteket i innstillingene legger ikke ved noe (et utkast i en annen fane ville endret seg uten at du så det).
+    - Innstillingene: tastelisten er komplett, med den ekte snarveien og forbehold for andre sider. «Aldri her» sier at
+      ⌥⇧P virker fortsatt. «Skjermbilder: Av» nevner referanser, og «Fang på alle sider» vises som av når skjermbilder er
+      av (valget huskes, `lib/all-sites.ts`).
+    - Ordene: «biblioteket» (aldri «banken») overalt i UI og dokumentasjon, «utkastet» om en ulagret pin, «Ferdig» bare
+      om «＋ Flere», «venter på svar» om en økt og «venter på deg» bare om en pin, én tekst for `not_active`,
+      `LIMITS.references` i stedet for «10». README, TESTING, plan og CLI-hjelpen er rettet mot koden.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på
@@ -991,7 +1014,7 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
     og hopper over 0×0-innpakninger. Re-ankring tar første treff uten tekstsjekk. `Rect` godtar negative mål, og
     `scene` er ubegrenset.
   - *Tråd:* hooken viser bare trådens siste melding (kuttet til 300 tegn). `set_status needs_input` uten spørsmål gir en
-    gul prikk uten svarfelt. `ask` på en fjernet pin henter den tilbake. «Svar» kan flytte fokus ved neste polling.
+    oransje prikk uten svarfelt. `ask` på en fjernet pin henter den tilbake. «Svar» kan flytte fokus ved neste polling.
   - *Utseende:* ~~den stiplede kanten maler hver frame mens et område er åpent (ca. 30 ms/s)~~: går i trinn i fire
     runder og står så stille (30.11; i headless 60 → 26 stilberegninger og 65 → 21 ms hovedtråd i sekundet, median
     av tre kjøringer). ~~Overlayet er skjult under hele lagringen, uten `finally`~~: `whileHidden` viser det igjen
