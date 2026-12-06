@@ -1,8 +1,19 @@
 // Messages between content script / options page and the background script.
 // All daemon traffic goes through background (CLAUDE.md): content scripts never fetch it.
 import type { BankReference, Pick, Pin, PinCreate, PinElement, PinStatus, SendRequest, SessionInfo, TextEditRequest, TextEditResult, Typography } from "@pek/shared";
+import { LIMITS } from "@pek/shared/limits";
 import type { Frame, Rect } from "./crop";
 import type { ReferenceCapture, ReferenceItemCapture } from "./design-capture";
+
+/** Why a pin was saved without the picture it asked for (#40). */
+export type ShotMissing = "off" | "failed";
+
+/** The few words the save toast adds when the picture is missing; null when there is nothing to say. */
+export function shotMissingText(missing: ShotMissing | undefined, saidOff: boolean): string | null {
+  if (missing === "failed") return "uten bilde: Chrome tok det ikke";
+  if (missing === "off" && !saidOff) return "uten bilde: skjermbilder er av i innstillingene";
+  return null;
+}
 
 export type PekErrorCode =
   | "no_token"
@@ -19,6 +30,7 @@ export type PekErrorCode =
   | "not_allowed"
   | "not_invoked"
   | "too_late"
+  | "thread_full"
   | "unknown";
 
 export interface Delivery {
@@ -82,7 +94,14 @@ export interface DraftTarget {
   origin: string;
 }
 
-export type Result<T> = { ok: true; data: T } | { ok: false; error: PekErrorCode; message: string };
+/**
+ * `daemon` (#40): how the last call from background to the daemon went, whatever this request was: null when it
+ * answered, else why not. Missing until background has talked to it. Every surface shows it from there.
+ */
+export type Result<T> = ({ ok: true; data: T } | { ok: false; error: PekErrorCode; message: string }) & { daemon?: DaemonContact };
+
+/** The daemon could not be reached, or would not answer us (#40). */
+export type DaemonContact = "daemon_down" | "no_token" | "bad_token" | null;
 
 /** What the content script sends to create a pin. The screenshot is taken by background. */
 export type PinDraft = Omit<PinCreate, "screenshotPngBase64">;
@@ -97,7 +116,8 @@ export interface PinCrop {
 }
 
 export interface RequestMap {
-  health: { request: Record<string, never>; response: { version: string } };
+  /** `textEdits.write` (protocol 10): whether a text edit is written into the code; missing (older daemon) = off. */
+  health: { request: Record<string, never>; response: { version: string; protocol?: number; textEdits?: { write: boolean } } };
   resolve: { request: { origin: string }; response: { repo: string | null } };
   listPins: { request: { repo: string }; response: Pin[] };
   createPin: {
@@ -107,7 +127,8 @@ export interface RequestMap {
      * `frames`: numbered frames round several elements (#35), painted the same way.
      */
     request: { draft: PinDraft; crop: PinCrop | null };
-    response: Pin;
+    /** `shotMissing` (#40): a picture was wanted but not taken: «off» (no permission), «failed» (Chrome said no). */
+    response: Pin & { shotMissing?: ShotMissing };
   };
   /** «Legg til flere» on a saved pin (#35, protocol 9): its other elements, the whole list, and a new picture. */
   updatePinElements: { request: { id: string; moreElements: PinElement[]; crop: PinCrop | null }; response: Pin };
@@ -159,7 +180,8 @@ export interface RequestMap {
       save?: string;
     };
     /** `filmstripLost`: motion was asked for but is gone (the service worker slept and the session store was full). */
-    response: { ref: BankReference; attachedTo: string | null; filmstripLost?: boolean };
+    /** `attachFull`: a draft was there, but it has all the references it can take (#40). */
+    response: { ref: BankReference; attachedTo: string | null; attachFull?: boolean; filmstripLost?: boolean };
   };
   /**
    * The pictures for a reference with several (#35), kept by background until the save right after. Several rounds
@@ -257,11 +279,12 @@ export const ERROR_TEXT: Record<PekErrorCode, string> = {
   invalid: "Daemonen avviste pinen.",
   no_claude: "Fant ikke `claude` da daemonen startet. Kjør `pek start` fra et skall der `claude` virker.",
   launch_failed: "Klarte ikke å åpne Terminal.",
-  not_active: "Bare åpne pins kan sendes til en økt.",
-  bank_full: "Banken er full: alt i den er merket «behold». Fjern noen i innstillingene.",
-  too_many_references: "Pinen har allerede 10 referanser.",
+  not_active: "Pinen er ikke aktiv lenger: den er fikset eller fjernet.",
+  bank_full: "Biblioteket er fullt: alt i det er merket «behold». Slett noen i biblioteket.",
+  too_many_references: `Pinen har allerede ${LIMITS.references} referanser.`,
   too_late: "For sent å angre: pinen er alt sendt til en økt, eller over to minutter gammel. Fjern den i stedet.",
   not_invoked: "Chrome tillater ikke opptak i denne fanen nå. Bruk hurtigtasten for Pek-modus (eller Pek-ikonet) mens boksen er åpen, og prøv igjen.",
   not_allowed: "Pek tillater ikke det fra denne siden.",
+  thread_full: `Tråden er full (${LIMITS.thread} meldinger). Skriv det i en ny pin i stedet.`,
   unknown: "Noe gikk galt.",
 };

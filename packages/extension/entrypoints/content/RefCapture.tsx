@@ -13,23 +13,24 @@ import type { Rect } from "@/lib/crop";
 import { captureArea, captureElement, captureItem, captureText, parseTags } from "@/lib/design-capture";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { backgroundsOf, pagePrefersDark, surfaceFor, type Surface } from "@/lib/look";
-import { ERROR_TEXT, type CapturedItem, type DraftTarget, type PekErrorCode } from "@/lib/messages";
+import { ERROR_TEXT, type CapturedItem, type DaemonContact, type DraftTarget, type PekErrorCode } from "@/lib/messages";
 import { escLayer, onEscKey } from "@/lib/esc";
 import { busy, runMotion, type Motion } from "@/lib/motion";
 import { inPek, isPekHost, isReferenceGesture, onArm, onInvoked, onRefRequest, refHasInput, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
 import { selectorFor } from "@/lib/selector";
 import { wakeHint } from "@/lib/shortcut";
 import { caretAt, pointInRects, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
-import { send, whileHidden } from "@/lib/send";
+import { onDaemonContact, send, whileHidden } from "@/lib/send";
 import { ShiftHold } from "@/lib/shift-hold";
 import { rememberScroll, stagePictures } from "@/lib/stage";
 import { BankPanel } from "./BankPanel";
-import { CheckIcon, CloseIcon, Kbd, LibraryIcon, PagePlusIcon, PointerIcon, StackIcon } from "@/lib/ui/icons";
+import { CheckIcon, CloseIcon, Kbd, LibraryIcon, OfflineIcon, PagePlusIcon, PointerIcon, StackIcon } from "@/lib/ui/icons";
 import { useRailEdge } from "@/lib/ui/use-rail";
 import { Dock } from "./Dock";
 import { LikeButton, PickBar, PickFrames } from "./PickBar";
 import { SIZES } from "@/lib/ui/sizes";
-import { Rich } from "@/lib/ui/rich";
+import { plainText, Rich } from "@/lib/ui/rich";
+import { ErrorLine } from "@/lib/ui/error-line";
 import { ToastView, useToasts } from "@/lib/ui/toast";
 import { useLook } from "@/lib/ui/use-look";
 import { useWakeShortcut } from "@/lib/ui/use-shortcut";
@@ -122,6 +123,9 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const [edge, moveRail] = useRailEdge();
   const [captured, setCaptured] = useState<Captured[]>([]);
   const [showCaptured, setShowCaptured] = useState(false);
+  /** How the daemon last answered (#40): «ingen kontakt» on this rail too, not only on a dev page's. */
+  const [daemonProblem, setDaemonProblem] = useState<DaemonContact>(null);
+  useEffect(() => onDaemonContact(setDaemonProblem), []);
   // Kept by background for this tab and page (#40): what was saved before a reload is still there, with «Angre».
   useEffect(() => {
     void send("capturedHere", { op: "get" }).then((result) => {
@@ -376,7 +380,8 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
           return rest;
         });
       } else setCaptured((list) => list.map((item) => (item.id === id ? { ...item, at: 0 } : item))); // too late: no «Angre»
-      showToast(undo.ok ? "Fjernet fra banken" : ERROR_TEXT[undo.error]);
+      // A page may only take back what it saved in the last two minutes; after that, the library can (#40).
+      showToast(undo.ok ? "Fjernet fra biblioteket" : undo.error === "not_allowed" ? "For sent å angre her: slett den i biblioteket" : ERROR_TEXT[undo.error]);
     },
     [showToast],
   );
@@ -451,14 +456,20 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     // Pek-modus stays on after a save (plan §7.12): the point is to capture one thing after another.
     const id = result.data.ref.id;
     const pictures = current.more.length + 1;
-    const missing = pictures > 1 ? [result.data.ref, ...result.data.ref.items].filter((picture) => !picture.hasImage).length : 0;
+    const missing = [result.data.ref, ...result.data.ref.items].filter((picture) => !picture.hasImage).length;
     const label = pictures > 1 ? `${pictures} bilder · ${current.label}` : current.label;
     const item: Captured = { id, label, note, tags, at: Date.now() };
     setCaptured((list) => [item, ...list].slice(0, 20));
     void send("capturedHere", { op: "add", item });
-    const lost = `${result.data.filmstripLost ? " (bevegelsen gikk tapt: ta den opp på nytt)" : ""}${missing > 0 ? ` (${missing} uten bilde)` : ""}`;
-    const what = pictures > 1 ? `${pictures} bilder lagret som én referanse` : "Lagret i banken";
-    showToast(`${result.data.attachedTo ? `${what} og lagt ved utkastet på ${result.data.attachedTo}` : `${what} · utløper om 60 dager uten bruk`}${lost}`, {
+    // What did not happen is said (#40): a picture Chrome would not take, a motion lost, a draft that was full.
+    const lost = `${result.data.filmstripLost ? " (bevegelsen gikk tapt: ta den opp på nytt)" : ""}${missing > 0 ? (pictures > 1 ? ` (${missing} uten bilde)` : " (uten bilde: Chrome tok det ikke)") : ""}`;
+    const what = pictures > 1 ? `${pictures} bilder lagret som én referanse` : "Lagret i biblioteket";
+    const where = result.data.attachedTo
+      ? `${what} og lagt ved utkastet på ${result.data.attachedTo}`
+      : result.data.attachFull
+        ? `${what}, men ikke lagt ved: ${ERROR_TEXT.too_many_references.replace("Pinen", "utkastet")}`
+        : `${what} · utløper om 60 dager uten bruk`;
+    showToast(`${where}${lost}`, {
       label: "Angre",
       run: () => void undoCapture(id),
     });
@@ -1023,14 +1034,14 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
               </span>
             )}
           </div>
-          {draft.motion.state === "error" && <div className="pek-popover__error"><Rich text={ERROR_TEXT[draft.motion.error]} /></div>}
-          {draft.error && <div className="pek-popover__error"><Rich text={ERROR_TEXT[draft.error]} /></div>}
+          {draft.motion.state === "error" && <ErrorLine error={draft.motion.error} />}
+          {draft.error && <ErrorLine error={draft.error} />}
           <div className="pek-keys">
             {draft.saving ? (
               draft.more.length > 0 ? "Tar bildene …" : "Lagrer …"
             ) : (
               <>
-                <span className="pek-keys__k"><Kbd>⏎</Kbd>lagre i banken</span>
+                <span className="pek-keys__k"><Kbd>⏎</Kbd>lagre i biblioteket</span>
                 <span className="pek-keys__k pek-keys__end"><Kbd>esc</Kbd></span>
               </>
             )}
@@ -1107,6 +1118,23 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
             <StackIcon />
             {captured.length > 0 && <span className="pek-rail__n">{captured.length}</span>}
           </button>
+          {daemonProblem && (
+            <button
+              type="button"
+              className="pek-rail__btn"
+              data-kind="daemon"
+              data-testid="daemon-status"
+              data-problem={daemonProblem}
+              aria-label={plainText(ERROR_TEXT[daemonProblem])}
+              title={plainText(ERROR_TEXT[daemonProblem])}
+              tabIndex={-1}
+              onClick={(event) => {
+                if (realPointerClick(event)) showToast(ERROR_TEXT[daemonProblem]);
+              }}
+            >
+              <OfflineIcon />
+            </button>
+          )}
         </Dock>
       )}
       <ToastView toasts={toasts} done={toastDone} surface={surfaceAt(innerWidth / 2, innerHeight - 44)} />

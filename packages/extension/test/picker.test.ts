@@ -40,7 +40,7 @@ describe("send picker", () => {
     const named = session({ name: "butikk-40", title: "Lua-farge", lastPrompt: "hvilken farge har lua", status: "waiting", lastActiveAt: now - 60_000 });
     expect(sessionTitle(named)).toBe("Lua-farge");
     expect(sessionPrompt(named)).toBe("«hvilken farge har lua»");
-    expect(sessionMeta(named, now)).toBe("terminal · venter på deg · aktiv 1 min siden · butikk-40");
+    expect(sessionMeta(named, now)).toBe("terminal · venter på svar · aktiv 1 min siden · butikk-40");
     // A Pek-launched session: its title is its name, so the name is not repeated.
     expect(sessionMeta(session({ name: "Pek #7", title: "Pek #7", startedAt: now - 120_000 }), now)).toBe("terminal · startet 2 min siden");
     expect(sessionPrompt(session())).toBeUndefined();
@@ -60,7 +60,7 @@ describe("where a sent pin is", () => {
 
   it("adds what the session does now, when Claude Code says (#25)", () => {
     expect(deliveryLabel(true, "Pek #3", true, "busy")).toBe("levert til «Pek #3» · jobber");
-    expect(deliveryLabel(true, "Pek #3", true, "waiting")).toBe("levert til «Pek #3» · venter på deg");
+    expect(deliveryLabel(true, "Pek #3", true, "waiting")).toBe("levert til «Pek #3» · venter på svar");
     expect(deliveryLabel(false, "Pek #3", true, "idle")).toBe("i kø hos «Pek #3» · ledig");
     expect(deliveryLabel(true, undefined, true, "busy")).toBe("levert · jobber");
     // A session that is gone has no state to report.

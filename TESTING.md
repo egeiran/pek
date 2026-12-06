@@ -83,7 +83,7 @@ Etter oppdatering: start daemonen på nytt (`pek doctor` sier fra om en gammel),
 gammel `pek mcp`, som verken har de nye verktøyene eller gjerdet rundt sidens innhold, og som viser referansene på en
 pin rett i JSON-en.
 - [ ] **Hurtigtasten:** på en hvilken som helst side (en du liker utseendet på), trykk **⌥⇧P**. En blå ramme går
-      rundt vinduet, og skinnen kommer. Klikk en knapp, skriv `liker radiusen #knapp`, Enter. Toasten sier «Lagret i banken», og modusen
+      rundt vinduet, og skinnen kommer. Klikk en knapp, skriv `liker radiusen #knapp`, Enter. Toasten sier «Lagret i biblioteket», og modusen
       står til Esc.
       `ls ~/.pek/refs` viser en `.json`, en `.png` og en `.thumb.png`. Står det ingen hurtigtast i innstillingene, sett
       den på `chrome://extensions/shortcuts`.
@@ -91,21 +91,21 @@ pin rett i JSON-en.
 - [ ] **Vedlegg fra en annen fane:** ⌥-klikk noe på localhost (utkastet står åpent), gå til en annen side, ⌥⇧P og klikk.
       Popoveren viser «Legg ved utkastet på localhost:3000» (på). Enter. Tilbake på localhost har utkastet et lite bilde
       under «som denne». Skriv `gjør denne som referansen`, Enter.
-- [ ] **Vedlegg fra banken:** ⌥-klikk noe nytt på localhost: «som denne» viser de siste referansene. Klikk ett for å
+- [ ] **Vedlegg fra biblioteket:** ⌥-klikk noe nytt på localhost: «som denne» viser de siste referansene. Klikk ett for å
       legge det ved (klikk igjen tar det bort).
 - [ ] **⌥⇧ på localhost:** hold ⌥⇧ og beveg musa: blå hjørner og en blå glød mot kanten (en pin har lime). ⌥⇧-klikk lagrer en referanse, ikke en pin.
-- [ ] **«Fang på alle sider»** (innstillingene, av som standard): slå på, last en side på nytt, og hold ⌥⇧ over et
-      element: markeringen kommer uten hurtigtasten. Legg siden i «aldri her», last på nytt: ⌥⇧ gjør ingenting der
-      (hurtigtasten virker fortsatt).
+- [ ] **«Fang på alle sider»** (Generelt i innstillingene, av som standard): slå på, last en side på nytt, og
+      ⌥⇧-klikk et element: boksen åpnes uten hurtigtasten, og siden får ikke klikket. Å bare holde ⌥⇧ gjør ingenting.
+      Legg siden i «aldri her», last på nytt: ⌥⇧-klikk gjør ingenting der (hurtigtasten virker fortsatt).
 - [ ] **Agenten:** si «fiks pinsene mine». `list_pins` sier «– 1 referanse (siden du fanget fra)», og agenten henter den med
       `get_pin`/`get_reference` og lager noe tilsvarende med prosjektets egne farger, uten å kopiere sidens tekst.
-- [ ] **Angre:** «Angre» i toasten etter en lagring fjerner referansen fra banken.
+- [ ] **Angre:** «Angre» i toasten etter en lagring fjerner referansen fra biblioteket.
 - [ ] **Biblioteket:** knappen på skinnen (i Pek-modus på en hvilken som helst side), eller «alle» først i raden «som denne».
       Panelet flyter over siden. Dra det i toppen mot venstre kant: det fester seg der, og ligger der neste gang. Fold
-      det sammen (–) og åpne pillen igjen. Søk, klikk en tagg, merk «behold» (nålen), slett (to klikk). Med en pin
-      under arbeid på localhost legger et klikk på et bilde det ved pinen, og «som denne» i popoveren følger med.
+      det sammen (–) og åpne pillen igjen. Søk, klikk en tagg, merk «behold» (nålen), slett (to klikk). Med et utkast
+      åpent på localhost legger et klikk på et bilde det ved utkastet, og «som denne» i popoveren følger med.
 - [ ] **Innstillingene** ligger nå bak tannhjulet nederst i biblioteket (eller høyreklikk Pek-ikonet → Alternativer).
-      Fanen **Referanser** har «Fang på alle sider», smaksprofilen og hele biblioteket i stor visning.
+      Fanen **Referanser** har smaksprofilen og hele biblioteket i stor visning. «Fang på alle sider» står på Generelt.
 - [ ] **Bevegelse:** trykk ⌥⇧P på en side med en hover-effekt, klikk elementet, «Ta opp bevegelse», og før musa over
       elementet når nedtellingen er ferdig. Popoveren sier «Bevegelse tatt opp · 8 bilder». Lagre, og be agenten se på
       den (`get_reference` med `filmstrip`).
@@ -134,7 +134,19 @@ pin rett i JSON-en.
       sine 10 sekunder med «+1», og «fikset»-toasten kommer etterpå.
 - [ ] **Biblioteket (#40):** blyanten på et kort gjør notatet og taggene til ett felt (`ny tanke #ny`, Enter). «Avvis» på
       et forslag har «Angre» i noen sekunder.
-- [ ] **Valg:** be agenten «finn noe i banken som passer til prisboksen, og la meg velge». En toast på localhost sier
+- [ ] **Ingen kontakt (#40):** stopp daemonen. Lagre en pin: boksen sier «Pek-daemonen svarer ikke. Start den med
+      `pek start`» (kommandoen som kode), og skinnen blir rød med en gang. Åpne biblioteket på en annen side: det sier det
+      samme, med «Prøv igjen». Start daemonen, og «Prøv igjen» henter biblioteket.
+- [ ] **Uten bilde (#40):** slå av skjermbilder i innstillingene og lagre en pin: toasten sier «uten bilde: skjermbilder
+      er av i innstillingene» første gang i fanen.
+- [ ] **Fullt utkast (#40):** et utkast med 10 referanser, og ⌥⇧-klikk noe på en annen side: toasten sier «Lagret i
+      biblioteket, men ikke lagt ved: utkastet har allerede 10 referanser».
+- [ ] **Tekstredigering (#40):** ⌥ + dobbeltklikk en tekst. ⇧+Enter gir ny linje. Med skriving av sier boksen «⏎ lag en pin
+      av det», med skriving på «⏎ lagre i koden».
+- [ ] **⌘⏎ (#40):** på et åpent kort åpner ⌘⏎ «Send til økt». I kommentarfeltet (blyanten) lagrer ⌘⏎ og åpner velgeren.
+- [ ] **Innstillingene (#40):** tastelisten har ⇧-klikk, «＋ Flere», ⌥⇧-dra og esc. Med skjermbilder av står «Fang på alle
+      sider» som av, med «Av: krever skjermbilder».
+- [ ] **Valg:** be agenten «finn noe i biblioteket som passer til prisboksen, og la meg velge». En toast på localhost sier
       «Agenten vil at du velger». «Velg» åpner biblioteket på valget; velg ett og «Send valget». Agenten fortsetter med det.
 - [ ] **Skills:** kjør `pek install` (den legger `pek-reference` og `pek-inspire` i `~/.claude/skills/`). I en ny økt:
       `/pek-inspire pricing card`. `pek doctor` sier «Skills: pek-reference, pek-inspire».
@@ -161,12 +173,13 @@ registrert» til du har gjort det. Start deretter nye Claude-økter.
       Nederst står «Ny økt i Terminal». Har du to økter i repoet: ser du hvilken som er hvilken?
 - [ ] Trykk **Enter**. Toasten sier «sendt til «…». Skriv noe der» (eller «står i kø hos «…»» hvis økten jobber).
       Kortet på prikken sier «i kø hos «…»» til agenten har fått den, så «levert til «…»» (navnet på økten, aldri id-en),
-      og hva økten gjør nå («· jobber», «· venter på deg», «· ledig»). Når hooken har levert pinen, blir prikken fylt med
-      fast ring («Plukket opp» i tooltip og på kortet), før agenten har sagt noe selv.
+      og hva økten gjør nå («· jobber», «· venter på svar», «· ledig»). Når hooken har levert pinen, blir prikken lime med
+      dobbel ring («Plukket opp» i tooltip og på kortet), før agenten har sagt noe selv.
 - [ ] Skriv f.eks. «fiks den» i økten. Agenten har pinen fra hooken («Brukeren sendte 1 pin til denne økten»), fikser
-      den, og prikken blir grønn.
+      den, og prikken forsvinner: toasten sier «Pin #… er fikset: …» med «Vis».
 - [ ] ⌥-klikk noe annet, ⌘ + Enter, **↓** til «Ny økt i Terminal», **Tab** til «redigerer fritt», og **Enter**. Et nytt
-      Terminal-vindu åpner seg med `claude` og prompten «Fiks Pek-pinen #…». Agenten begynner selv, og prikken blir gul og så grønn.
+      Terminal-vindu åpner seg med `claude` og prompten «Fiks Pek-pinen #…». Agenten begynner selv: prikken blir
+      lime med dobbel ring (plukket opp), får en lime bue hvis agenten sier at den jobber, og forsvinner når pinen er fikset.
       (Sier Claude at mappen ikke er godkjent: godta, og prøv igjen.)
 - [ ] Lagre to pins med vanlig **Enter**. Skriv noe i en økt i repoet: du får bare én linje, «[Pek] 2 nye pins venter
       i køen (#…)». Skriv «fiks pinsene mine»: agenten henter dem selv med `list_pins`.
@@ -175,7 +188,7 @@ registrert» til du har gjort det. Start deretter nye Claude-økter.
 - [ ] **Fjern:** klikk en prikk og søppelbøtta. Prikken forsvinner, og toasten sier «Pin #… fjernet» med «Angre». Angre gir
       prikken tilbake. En fjernet pin kommer ikke i hooken eller i `list_pins`.
 - [ ] **Fikset skjules:** når agenten setter en pin til fikset mens siden er åpen, forsvinner prikken og toasten sier
-      «Pin #… er fikset: …» med «Vis». Haken på skinnen viser de grønne prikkene igjen.
+      «Pin #… er fikset: …» med «Vis». Haken på skinnen (eller «Vis») viser de fiksede, lyse prikkene igjen.
 - [ ] **Utseende:** i innstillingene (høyreklikk Pek-ikonet → Alternativer) velger du «Følger siden» eller «Alltid mørkt»
       (de to små bildene). Det skifter med en gang i åpne faner, også i biblioteket og fangingen, og innstillingssiden
       selv blir mørk med «Alltid mørkt». Ser panelene riktige ut på en mørk side og over en gradient (hero-en)?
@@ -188,7 +201,7 @@ registrert» til du har gjort det. Start deretter nye Claude-økter.
 
 **Spørsmål i tråden** (nytt, §7.10 i planen):
 - [ ] Lag en tvetydig pin («gjør den større») og send den til en økt. Be agenten: «spør meg på pinen hvis noe er uklart».
-      Prikken blir gul, og toasten viser spørsmålet med «Svar».
+      Prikken blir oransje, og toasten viser spørsmålet med «Svar».
 - [ ] Klikk «Svar», skriv svaret og trykk Enter. Venter agenten (`get_replies`), fortsetter den med en gang. Ellers: skriv
       noe i økten, så får den svaret fra hooken.
 
@@ -263,7 +276,8 @@ Av de mindre funnene er 4 rettet med test:
 - ødelagt id gir nå 400, ikke 500;
 - ⌥-klikk mens siden laster.
 
-Tre punkter står åpne i `plan.md` §12: levert, men aldri vist; hook og MCP i ulike repoer; åpen Shadow DOM.
+Tre punkter sto åpne i `plan.md` §12: levert, men aldri vist; hook og MCP i ulike repoer; åpen Shadow DOM. Den siste
+er løst 1.12: overlayet og fangingen har en lukket shadow root (åpen bare i e2e-bygget).
 
 Ikke testet automatisk: at et ekte Terminal-vindu åpner seg fra velgeren (testet for seg i spike S9), og om økter i
 VS Code og desktop-appen dukker opp i velgeren (S7). Se sjekklisten over.
@@ -290,7 +304,7 @@ Resten av guiden skriver `pek …`. Uten alias, skriv `node ~/dev/Prosjekter/pek
 pek start
 ```
 
-Du skal se `pek 0.0.0 lytter på http://127.0.0.1:4747`. La den stå. Her logges hver pin som lagres.
+Du skal se `pek 0.3.0 lytter på http://127.0.0.1:4747` (versjonen er den `pek --version` gir). La den stå. Her logges hver pin som lagres.
 Første gang lages tokenet i `~/.pek/token`.
 
 ## 3. Installer extensionen i Chrome
@@ -301,10 +315,10 @@ Første gang lages tokenet i `~/.pek/token`.
 3. Innstillingssiden åpnes av seg selv første gang. Senere: høyreklikk Pek-ikonet → Alternativer, eller tannhjulet nederst
    i biblioteket (Pek-ikonet slår på Pek-modus). Fest ikonet via puslespill-ikonet.
 4. Kopier tokenet: `pek token | pbcopy`. Lim det inn, la porten stå på 4747, og klikk **Lagre og test**.
-   ✅ Forventet: «Tilkoblet · pek 0.3.0» i grønt ved Daemon, og skjemaet foldes bort (det kommer tilbake med «Endre»).
+   ✅ Forventet: «Tilkoblet · pek 0.3.0» ved Daemon, og skjemaet foldes bort (det kommer tilbake med «Endre»).
    Versjonen øverst (ved Pek-logoen) er extensionens; er de ulike, sier siden fra.
 5. **Skjermbilder:** klikk **Tillat** ved Skjermbilder. Chrome spør om tilgang til «alle nettsteder». Godta.
-   ✅ Forventet: «På» i grønt. Fortell meg hvis dialogen ikke kommer, eller hvis den sier noe rart.
+   ✅ Forventet: «På» ved Skjermbilder. Fortell meg hvis dialogen ikke kommer, eller hvis den sier noe rart.
 
 Etter en ny `pnpm -r build`: klikk ↻ på Pek-kortet i `chrome://extensions`. Åpne localhost-faner får det nye scriptet automatisk.
 (Bruk den bygde mappen. `pnpm --filter extension dev` virker også, men åpner ikke Chrome selv: da laster du inn `.output/chrome-mv3-dev` i stedet, og har to Pek-er hvis begge er lastet inn.)
@@ -344,7 +358,8 @@ Start på nytt med `rm -rf ~/dev/Prosjekter/pek/.pek`.
 
 **Enklest:** `pek install`. Se gjerne først hva den vil gjøre med `pek install --dry-run`. Den registrerer MCP-serveren
 (gjennom `claude mcp add`) og legger hooken i `~/.claude/settings.json` med backup ved siden av. Alt annet i filen blir stående,
-og er filen ikke gyldig JSON, endrer den ingenting. Den lager også tokenet. Kjøres den på nytt, endrer den ingenting.
+og er filen ikke gyldig JSON, endrer den ingenting. Den legger også de to skillsene (`pek-reference`, `pek-inspire`) i
+`~/.claude/skills/` og lager tokenet. Kjøres den på nytt, endrer den ingenting.
 
 **For hånd:** `pek setup` skriver ut kommandoene med de riktige stiene for din maskin: absolutt sti til `node` og til
 `packages/daemon/dist/cli.js` (GUI-apper har ofte ikke skallets PATH, og `npx` er for tregt for hooken). I korthet:
@@ -355,12 +370,14 @@ claude mcp add --scope user pek -- <node> <pek>/packages/daemon/dist/cli.js mcp
 
 og i `~/.claude/settings.json` samme kommando, `<node> <pek>/packages/daemon/dist/cli.js hook`, under både
 `hooks.UserPromptSubmit` og `hooks.Stop` (se §8 i planen). Har filen allerede `"hooks"`, legg dem inn i det eksisterende objektet.
+Skillsene legger bare `pek install` inn.
 
 Hooken kjører på hver prompt og hver gang en tur er ferdig, i alle prosjekter. Den tar ca. 60–100 ms og er helt stille
 når det ikke finnes noe til økten, når repoet ikke har pins, eller når daemonen er nede.
 
-**Sjekk:** start `claude` i repoet, skriv `/mcp`. `pek` skal stå som tilkoblet, med seks verktøy (`list_pins`, `get_pin`,
-`get_screenshot`, `set_status`, `ask`, `get_replies`).
+**Sjekk:** start `claude` i repoet, skriv `/mcp`. `pek` skal stå som tilkoblet, med tolv verktøy (`list_pins`, `get_pin`,
+`get_screenshot`, `set_status`, `ask`, `get_replies`, `list_references`, `get_reference`, `describe_reference`,
+`suggest_reference`, `pick_references`, `taste`).
 
 **Eller kjør `pek doctor` i repoet** (med adressen til playground som argument, f.eks. `pek doctor http://localhost:3001`).
 Rapporten bare leser, og viser:
@@ -383,7 +400,8 @@ Fra plan.md §3: *Jeg ⌥-klikker en knapp på localhost:3000, skriver «gjør m
 5. ✅ Forventet:
    - Agenten vet om pin #1 uten at du har limt inn noe (hooken nevnte den, og agenten henter den med `list_pins`).
    - Den kaller kanskje `get_pin` eller `get_screenshot`, endrer `components/NavButton.tsx` og/eller `NavMenu.tsx`, og kaller `set_status` med `fixed` og et notat.
-   - I nettleseren blir knappen mindre (HMR), og prikken blir **grønn** innen 2 sekunder. Klikk prikken for å se notatet.
+   - I nettleseren blir knappen mindre (HMR). Innen 2 sekunder forsvinner prikken, og toasten sier «Pin #1 er fikset: …».
+     «Vis» (eller haken på skinnen) viser prikken igjen; klikk den for å se notatet.
 6. Rydd etterpå: `git checkout examples/playground` og `rm -rf .pek`.
 
 ## 8. VS Code og desktop (valgfritt, men nyttig)
@@ -418,19 +436,22 @@ Når noe ikke virker: lim inn utskriften fra `pek doctor <adressen>` sammen med 
 | «Daemonen er eldre enn extensionen» | Stopp `pek start` (Ctrl+C) og start den igjen |
 | Tekstredigering blir pins selv om `write` er `true` | `pek doctor` sier «Config: … er ikke gyldig JSON» hvis f.eks. `{ }` rundt mangler. Hele filen skal være `{ "textEdits": { "write": true } }` |
 | Velgeren viser bare navn som «repo-40» | Økten har ingen tittel ennå (ingen melding skrevet), eller Claude Code har endret transkripsjonsformatet. Skriv én melding i økten og åpne velgeren igjen |
-| Vil ikke at Pek skriver i koden selv | `~/.pek/config.json`: `{ "textEdits": { "write": false } }`. Da blir hver redigering en pin med fil og linje |
+| Vil ikke at Pek skriver i koden selv | Det er standard. Har du slått det på, fjern `textEdits` fra `~/.pek/config.json` (eller sett `write` til `false`). Da blir hver redigering en pin med fil og linje, og tekstredigeringen lover ikke «lagre i koden» |
 | «Fant ikke `claude`» | Daemonen ble startet fra et skall uten `claude` på PATH. Start `pek start` fra en vanlig terminal |
 | Logger | Daemonen: terminalfane 1. Extensionen: `chrome://extensions` → Pek → «service worker» (background) og DevTools-konsollen på siden |
 
 ## 11. Fjerne alt igjen
 
 ```bash
-pek uninstall                # fjerner MCP-registreringen og hooken (se først: pek uninstall --dry-run)
+pek uninstall                # fjerner MCP-registreringen, hookene og skillsene (se først: pek uninstall --dry-run)
 rm -rf ~/.pek ~/dev/Prosjekter/pek/.pek
 ```
 
-For hånd i stedet for `pek uninstall`: `claude mcp remove --scope user pek`, og fjern UserPromptSubmit-hooken med
-«cli.js hook» fra `~/.claude/settings.json`.
+For hånd i stedet for `pek uninstall`:
+- `claude mcp remove --scope user pek`;
+- fjern oppføringene med «cli.js hook» under både `UserPromptSubmit` og `Stop` i `~/.claude/settings.json`;
+- slett mappene `~/.claude/skills/pek-reference` og `~/.claude/skills/pek-inspire`, hvis `SKILL.md` i dem har
+  linjen `pek:managed` (ellers er det en annen skill med samme navn).
 
 Og fjern Pek i `chrome://extensions`.
 
