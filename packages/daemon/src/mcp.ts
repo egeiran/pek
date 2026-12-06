@@ -268,7 +268,7 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
     {
       title: "Set a pin's status",
       description:
-        "Update a pin's status; the user sees it as the colour of the dot in the browser. " +
+        "Update a pin's status; the user sees it and your note in the browser (verified, wontfix: under «Fjernet»). " +
         "Set in_progress when you start on a pin and fixed with a short note when done. " +
         "On a longer task you may set in_progress again with a note on what you are doing (e.g. «editing gap in ProductList»), " +
         "once or twice at most: the user sees it on the pin. " +
@@ -491,8 +491,9 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
     {
       title: "Let the user pick references",
       description:
-        "Show the user 3–6 references from the bank in the browser and let them pick. Waits up to wait_seconds " +
-        "(default 45) for the answer; if none yet, call again with pick_id. With pin_id, the picked ones go on that pin.",
+        `Let the user pick among up to ${BANK.pickCandidates} references from the bank. They are told on a localhost tab ` +
+        "of this repo's dev server and pick in the Pek library; no such tab open, no notice. Waits up to wait_seconds " +
+        `(default ${BANK.pickWaitSeconds}) for the answer; if none yet, call again with pick_id. With pin_id, the picked ones go on that pin.`,
       inputSchema: {
         candidates: z.array(z.string()).min(1).max(BANK.pickCandidates).optional().describe("Reference ids (r_…)."),
         question: z.string().min(1).max(LIMITS.label).optional().describe("Short, in the user's language."),
@@ -523,7 +524,9 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
           throw error;
         }
         if (pick.status === "open") {
-          return text(`Brukeren har ikke valgt ennå (pick_id: ${pick.id}). Valget står i biblioteket i nettleseren. Kall pick_references med pick_id for å vente videre.`);
+          return text(
+            `Brukeren har ikke valgt ennå (pick_id: ${pick.id}). Valget står i biblioteket, og brukeren får beskjed i en fane med dette repoets dev-server på localhost. Kall pick_references med pick_id for å vente videre.`,
+          );
         }
         const picked = pick.picked.length ? pick.picked.join(", ") : "ingen";
         const passed = pick.passed.length ? ` Ikke disse: ${pick.passed.join(", ")}.` : "";

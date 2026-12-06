@@ -184,7 +184,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   retter du under **Referanser** i innstillingene.
 - **Referanser:** i popoveren skriver du gjerne hva du liker (`liker luften her #pris`; `#ord` blir tagger). Har du et
   utkast åpent på localhost, får du valget «Legg ved utkastet». Biblioteket rydder seg selv: en referanse du ikke har
-  brukt på 60 dager, forsvinner (bruk = lagt ved en pin, lest av agenten). Den har også et tak på 500 referanser og
+  brukt på 60 dager, forsvinner (bruk = lagt ved en pin, lest av agenten, valgt eller endret av deg; å åpne den er ikke bruk). Den har også et tak på 500 referanser og
   1 GB, der de eldste ubrukte går først.
 - **I Claude Code:** pins du har sendt til økten, kommer med neste melding du skriver. Jobber økten, kommer de når den er
   ferdig, og agenten spør om den skal ta dem. Pins i køen nevnes med én linje; si «fiks pinsene mine», så henter agenten
@@ -249,13 +249,13 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 | `list_pins` | Pins i repoet, én linje per pin (standard: åpne, de som venter på svar, og de som er påbegynt av en økt som ikke kjører lenger) |
 | `get_pin` | Hele pinen som JSON, med tråden |
 | `get_screenshot` | Utsnittet som bilde (`filmstrip: true` for bevegelsen du tok opp på pinen; med `reference: n` bildet av pinens n-te referanse) |
-| `set_status` | `in_progress`, `fixed` med en kort note, `wontfix` … (prikken på siden følger med) |
+| `set_status` | `in_progress`, `fixed` med en kort note, `wontfix` … (prikken på siden følger med; `wontfix` og `verified` står under «Fjernet» i pin-listen, med noten) |
 | `ask` | Still brukeren et spørsmål på pinen (svaret kommer med `get_replies` eller med neste melding) |
 | `get_replies` | Brukerens svar (kan vente opptil 45 s) |
 | `list_references` | Referansene i biblioteket, én linje hver (søk med ord, de som er brukt i repoet først) |
 | `get_reference` | Én referanse: bildet, notatet ditt og sidens data (stiler, designverdier, renset HTML) i en `<untrusted>`-blokk |
 | `describe_reference` | Agenten skriver en kort beskrivelse og tagger, så biblioteket kan søkes i senere |
-| `pick_references` | Vis brukeren noen referanser i nettleseren og vent på valget (med `pin_id` legges de valgte ved pinen) |
+| `pick_references` | La brukeren velge blant opptil 12 referanser fra biblioteket og vent på valget. Du får beskjed på en localhost-fane med repoets dev-server (med `pin_id` legges de valgte ved pinen) |
 | `taste` | Les smaksprofilen, eller skriv den på nytt (maks 3000 tegn) |
 | `suggest_reference` | Foreslå en side for biblioteket: adressen, hvorfor, og en plakat (tittel, farger, font) |
 

@@ -2,7 +2,7 @@
 // with the official MCP client.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { Pin, type BankReference } from "@pek/shared";
+import { BANK, Pin, type BankReference } from "@pek/shared";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -108,6 +108,14 @@ describe("pek mcp", () => {
     expect(byName.get_screenshot?.description).toContain("Only fetch the screenshot when");
     // #25: progress notes while working show on the pin, but sparingly (each call may prompt the user).
     expect(byName.set_status?.description).toMatch(/in_progress again with a note[\s\S]*once or twice at most/);
+    // #40 E: what the texts promise is what happens.
+    expect(byName.set_status?.description).toContain("the user sees it and your note in the browser (verified, wontfix: under «Fjernet»)");
+    expect(byName.pick_references?.description).toContain(`up to ${BANK.pickCandidates} references`);
+    expect(byName.pick_references?.description).toContain("localhost tab of this repo's dev server");
+    expect(byName.pick_references?.description).not.toMatch(/3–6|in the browser/);
+    expect(byName.ask?.description).toContain("in every session in this repo for a pin sent to none");
+    expect(byName.list_pins?.description).toContain("in_progress pins begun by a session that has ended (marked)");
+    expect(byName.get_screenshot?.description).toContain("filmstrip: true for the pin's motion");
   });
 
   it("lists, reads, screenshots and updates pins for the repo it was started in", async () => {
