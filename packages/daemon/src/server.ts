@@ -24,6 +24,7 @@ import {
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
+import { holders, isAbandoned } from "./abandoned.js";
 import { isValidPinId } from "./ids.js";
 import { PickError, type Picks } from "./picks.js";
 import { RefError, type ImageVariant, type ReferenceCopy, type RefStore } from "./refs.js";
@@ -127,6 +128,19 @@ function slimForHook(pin: Pin): Pin {
   };
 }
 
+/**
+ * A pin for the hook's queue part: `{ id, number }`, as always. `answered` (#40 E): the user answered a question on it,
+ * so the hook prints its line with the answer. `abandoned`: begun by a session that has ended.
+ */
+function queueEntry(pin: Pin, abandoned: boolean): { id: string; number: number; answered?: Pin; abandoned?: true } {
+  return {
+    id: pin.id,
+    number: pin.number,
+    ...(pin.thread.at(-1)?.from === "user" ? { answered: slimForHook(pin) } : {}),
+    ...(abandoned ? { abandoned: true as const } : {}),
+  };
+}
+
 function digest(value: string): Buffer {
   return createHash("sha256").update(value).digest();
 }
@@ -206,6 +220,30 @@ export function createPekServer(options: ServerOptions): Server {
     return result;
   }
 
+  /**
+   * In_progress pins in `repo` no running session holds (#40 E). Which sessions run is asked only when one of them has
+   * a session; not known (no `claude agents` answer, no directory): those stay out.
+   */
+  async function abandonedPins(repo: string): Promise<Pin[]> {
+    const begun = await store.list(repo, { statuses: ["in_progress"] });
+    const running = begun.some((pin) => holders(pin).length) && sessions ? await sessions.running(repo).catch(() => null) : null;
+    return begun.filter((pin) => isAbandoned(pin, running));
+  }
+
+  /**
+   * An agent takes a pin (in_progress) that a session which has ended held (#40 E): those sessions, so the store lets go
+   * of them, and the pin is not «left» to every other session's list_pins while this agent works on it. Not known
+   * whether they run: none. Fast when the holder is the session asking: the hook has seen it.
+   */
+  async function ended(id: string, update: PinUpdate): Promise<string[]> {
+    if (update.by !== "agent" || update.status !== "in_progress" || !sessions) return [];
+    const pin = await store.get(id);
+    const ids = pin ? holders(pin) : [];
+    if (!pin || !ids.length || (await sessions.anyRunning(pin.repo, ids).catch(() => null)) !== false) return [];
+    log(`pin #${pin.number}: økten den var sendt til (${ids.map((s) => s.slice(0, 8)).join(", ")}) kjører ikke lenger, en annen agent tok den`);
+    return ids;
+  }
+
   async function locate(origin: string): Promise<{ repo: string; cwd: string } | null> {
     if (resolver.locate) return resolver.locate(origin);
     const repo = await resolver.resolve(origin);
@@ -275,7 +313,11 @@ export function createPekServer(options: ServerOptions): Server {
         const repo = requireRepo(url.searchParams.get("repo"));
         const statusParam = url.searchParams.get("status");
         const statuses = statusParam ? parse(z.array(PinStatus), statusParam.split(",").filter(Boolean)) : undefined;
-        return send(res, 200, await store.list(repo, { statuses }));
+        const pins = await store.list(repo, { statuses });
+        // `abandoned=1` (list_pins by default, #40 E): also the in_progress pins no running session holds. An older
+        // daemon ignores it and sends the statuses asked for, so an in_progress pin in this answer is always such a one.
+        if (url.searchParams.get("abandoned") !== "1" || !statuses || statuses.includes("in_progress")) return send(res, 200, pins);
+        return send(res, 200, [...pins, ...(await abandonedPins(repo))].sort((a, b) => a.number - b.number));
       }
     }
 
@@ -375,10 +417,14 @@ export function createPekServer(options: ServerOptions): Server {
     if (method === "POST" && path === "/deliver") {
       const { repo: raw, sessionId, sentOnly } = parse(DeliverBody, await readJson(req, maxBodyBytes));
       const repo = requireRepo(raw);
+      // Before deliver: the asking session runs, so it never hears that its own pin was left.
       if (sessionId) sessions?.touch(sessionId, repo);
-      const { pins, waiting } = await store.deliver(repo, sessionId, { sentOnly });
+      // Which sessions run, without waiting for `claude agents` (#40 E): the hook gives up after 400 ms.
+      const running = () => sessions?.runningNow(repo) ?? null;
+      const { pins, waiting, abandoned } = await store.deliver(repo, sessionId, { sentOnly, running });
       // Slim: the hook prints summarizePin lines; whole references (HTML, styles) would only slow it past its timeout.
-      return send(res, 200, { pins: pins.map(slimForHook), waiting: waiting.map((pin) => ({ id: pin.id, number: pin.number })) });
+      const queue = [...waiting.map((pin) => queueEntry(pin, false)), ...abandoned.map((pin) => queueEntry(pin, true))];
+      return send(res, 200, { pins: pins.map(slimForHook), waiting: queue.sort((a, b) => a.number - b.number) });
     }
 
     // «Send N til økt» (#31): before /pins/:id, which would take «send» for an id.
@@ -437,7 +483,7 @@ export function createPekServer(options: ServerOptions): Server {
       }
       if (sub === undefined && method === "PATCH") {
         const update = parse(PinUpdate, await readJson(req, maxBodyBytes));
-        if (!update.reopen) return send(res, 200, await store.update(id, update));
+        if (!update.reopen) return send(res, 200, await store.update(id, update, { release: await ended(id, update) }));
         // Reopened (#40): the session it was sent to gets it again if that session still runs; else the queue.
         const pin = await store.get(id);
         if (!pin) throw new HttpError(404, "not_found");

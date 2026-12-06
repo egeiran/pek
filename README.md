@@ -188,7 +188,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   1 GB, der de eldste ubrukte går først.
 - **I Claude Code:** pins du har sendt til økten, kommer med neste melding du skriver. Jobber økten, kommer de når den er
   ferdig, og agenten spør om den skal ta dem. Pins i køen nevnes med én linje; si «fiks pinsene mine», så henter agenten
-  dem.
+  dem. Svarer du på et spørsmål på en pin i køen, kommer svaret med neste melding i alle øktene i repoet, én gang. En pin
+  som ble stående «jobber» etter at økten sluttet, tar agenten opp igjen, merket «påbegynt av en økt som ikke kjører
+  lenger» (en økt regnes som i gang til den har vært stille i 2 timer, eller `claude agents` sier den er borte).
 
 ## Konfigurasjon
 
@@ -244,11 +246,11 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 
 | Verktøy | Hva det gjør |
 |---|---|
-| `list_pins` | Pins i repoet, én linje per pin (standard: åpne og de som venter på svar) |
+| `list_pins` | Pins i repoet, én linje per pin (standard: åpne, de som venter på svar, og de som er påbegynt av en økt som ikke kjører lenger) |
 | `get_pin` | Hele pinen som JSON, med tråden |
 | `get_screenshot` | Utsnittet som bilde (`filmstrip: true` for bevegelsen du tok opp på pinen; med `reference: n` bildet av pinens n-te referanse) |
 | `set_status` | `in_progress`, `fixed` med en kort note, `wontfix` … (prikken på siden følger med) |
-| `ask` | Still brukeren et spørsmål på pinen |
+| `ask` | Still brukeren et spørsmål på pinen (svaret kommer med `get_replies` eller med neste melding) |
 | `get_replies` | Brukerens svar (kan vente opptil 45 s) |
 | `list_references` | Referansene i biblioteket, én linje hver (søk med ord, de som er brukt i repoet først) |
 | `get_reference` | Én referanse: bildet, notatet ditt og sidens data (stiler, designverdier, renset HTML) i en `<untrusted>`-blokk |

@@ -6,6 +6,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { BANK, hostOf, LIMITS, noteIsUsers, oneLine, PinStatus, REFERENCE_DATA_NOTE, referenceLabel, SuggestionPoster, summarizeReference, summarizePin, type BankReference, type BankReferenceItem, type Pick, type Pin, type PinReference, type PinReferenceItem } from "@pek/shared";
 import { z } from "zod";
+import { ABANDONED_NOTE } from "./abandoned.js";
 import { DaemonClient, DaemonError } from "./client.js";
 import { findRepoRoot, repoFamily } from "./repo-root.js";
 import { VERSION } from "./version.js";
@@ -177,7 +178,7 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
         "describing what to change. Returns one line per pin: number, comment, React component chain " +
         "(innermost first, parents in parentheses), CSS selector, route, status and id. " +
         "Use the component names, visible text and classes to find the code with search. " +
-        `Defaults to status ${DEFAULT_STATUSES.join(" and ")}.`,
+        `Defaults to status ${DEFAULT_STATUSES.join(" and ")}, plus in_progress pins begun by a session that has ended (marked).`,
       inputSchema: {
         status: z.array(PinStatus).optional().describe("Statuses to include. Default: open, needs_input."),
       },
@@ -185,10 +186,12 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
     ({ status }) =>
       guarded(async () => {
         if (!repo) return noRepo();
-        const lists = await Promise.all(repos.map((r) => client.listPins(r, status ?? DEFAULT_STATUSES)));
+        // By default the daemon adds the in_progress pins no running session holds (#40 E); it alone knows which run.
+        const lists = await Promise.all(repos.map((r) => client.listPins(r, status ?? DEFAULT_STATUSES, { abandoned: status === undefined })));
         const pins = lists.flat();
         if (pins.length === 0) return text("Ingen pins med den statusen i dette repoet.");
-        return text(pins.map(summarizePin).join("\n"));
+        const line = (pin: Pin) => (status === undefined && pin.status === "in_progress" ? `${summarizePin(pin)} – ${ABANDONED_NOTE}` : summarizePin(pin));
+        return text(pins.map(line).join("\n"));
       }),
   );
 
@@ -295,7 +298,8 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
         "Ask the user a short, concrete question on the pin itself, in the browser, when the comment is ambiguous " +
         "and you cannot pick a reasonable reading (e.g. «the number or the whole card?»). The dot turns amber and the " +
         "question shows on it. Then wait for the answer with get_replies (wait_seconds), or end your turn: the answer " +
-        "also arrives with the user's next message in this session. Don't ask what you can find out yourself.",
+        "also comes with the user's next message, in the session the pin was sent to, or in every session in this repo " +
+        "for a pin sent to none. Don't ask what you can find out yourself.",
       inputSchema: {
         id: z.string().describe("Pin id."),
         question: z.string().min(1).max(LIMITS.message).describe("One short question, in the user's language."),
