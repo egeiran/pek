@@ -876,7 +876,7 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
     Protokoll 10 (§5). «＋ Flere» på en ny pin: Esc går tilbake til boksen (ingenting forsvinner); på en lagret pin legges
     endringen bort med «Angre». Presisering: bare toaster fra pollingen venter bak en «Angre»; svaret på det du selv
     gjorde, kommer med en gang (ellers ventet «ny økt åpnes» opptil 10 sekunder), og «Angre» kommer tilbake rett etter.
-  - [ ] C + D: feil, daemon-status, ord og taster (én PR, 6.12):
+  - [x] C + D: feil, daemon-status, ord og taster (én PR, [#43](https://github.com/egeiran/pek/pull/43), 6.12):
     - Én feillinje (`lib/ui/error-line.tsx`) i boksene og velgeren: samme ord, `kode` som kode, «Åpne innstillinger» ved
       token-feil, daemonens egne ord bare for avvist input. `thread_full` har egen tekst.
     - Background husker hvordan daemonen svarte sist (`daemon` på hvert svar, `lib/send.ts` `onDaemonContact`). Skinnen
