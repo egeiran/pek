@@ -18,6 +18,7 @@ export type PekErrorCode =
   | "too_many_references"
   | "not_allowed"
   | "not_invoked"
+  | "too_late"
   | "unknown";
 
 export interface Delivery {
@@ -125,6 +126,13 @@ export interface RequestMap {
   editPinComment: { request: { id: string; comment: string }; response: Pin };
   /** «Fjern» and its «Angre» (plan §7.5). */
   setPinStatus: { request: { id: string; status: PinStatus }; response: Pin };
+  /**
+   * «Hent tilbake», «Ikke fikset», «Sett tilbake i køen» (#40, protocol 10): open again and not delivered. `session`:
+   * the session it was sent to gets it again if it still runs; `queue`: the queue, sent nowhere.
+   */
+  reopenPin: { request: { id: string; to: "session" | "queue" }; response: Pin };
+  /** «Angre» right after saving a pin (#40, protocol 10): gone, if no session has had it and it is at most 2 min old. */
+  undoPin: { request: { id: string }; response: null };
   editText: { request: { edit: TextEditRequest }; response: TextEditResult };
   undoTextEdit: { request: { id: string }; response: { file: string; line: number } };
   openOptions: { request: Record<string, never>; response: null };
@@ -198,7 +206,10 @@ export interface RequestMap {
 
   // ---- the library (extension page in the floating panel; refused from content scripts) ----
   libraryReferences: { request: { q?: string; tag?: string; limit: number }; response: { items: LibraryItem[]; total: number; tags: string[] } };
-  updateReference: { request: { id: string; keep: boolean }; response: null };
+  /** «Behold», and the note and #tags changed in the library (#40). */
+  updateReference: { request: { id: string; keep?: boolean; note?: string; tags?: string[] }; response: null };
+  /** Esc in the library panel: the tab closes the top of Pek's layers, as if Esc were pressed there (#40). */
+  escInLibrary: { request: Record<string, never>; response: null };
   /**
    * What the library attaches to, and whether its own tab is a dev page (then «Ny pin med disse» can start a pin
    * there, #31).
@@ -249,6 +260,7 @@ export const ERROR_TEXT: Record<PekErrorCode, string> = {
   not_active: "Bare åpne pins kan sendes til en økt.",
   bank_full: "Banken er full: alt i den er merket «behold». Fjern noen i innstillingene.",
   too_many_references: "Pinen har allerede 10 referanser.",
+  too_late: "For sent å angre: pinen er alt sendt til en økt, eller over to minutter gammel. Fjern den i stedet.",
   not_invoked: "Chrome tillater ikke opptak i denne fanen nå. Bruk hurtigtasten for Pek-modus (eller Pek-ikonet) mens boksen er åpen, og prøv igjen.",
   not_allowed: "Pek tillater ikke det fra denne siden.",
   unknown: "Noe gikk galt.",

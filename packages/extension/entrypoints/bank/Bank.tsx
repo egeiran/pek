@@ -9,14 +9,14 @@
 import type { Pick } from "@pek/shared";
 import { BANK, LIMITS } from "@pek/shared/limits";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { normalizeTag } from "@/lib/design-capture";
+import { normalizeTag, parseTags } from "@/lib/design-capture";
 import { ERROR_TEXT, type LibraryItem, type LibraryTarget, type PekErrorCode, type SuggestionItem } from "@/lib/messages";
 import { expiryLabel } from "@/lib/panel";
 import { pinsLabel } from "@/lib/picker";
 import { shownOnly, span, toggle, toggleAll } from "@/lib/selection";
 import { send } from "@/lib/send";
 import { typographyLine } from "@/lib/typography";
-import { CheckIcon, CloseIcon, ExternalIcon, GearIcon, PinIcon, PlusIcon, SearchIcon, SparkIcon, TrashIcon } from "@/lib/ui/icons";
+import { CheckIcon, CloseIcon, ExternalIcon, GearIcon, PenIcon, PinIcon, PlusIcon, SearchIcon, SparkIcon, TrashIcon } from "@/lib/ui/icons";
 import { Rich } from "@/lib/ui/rich";
 import { useLook, usePageSurface } from "@/lib/ui/use-look";
 import { useWakeShortcut } from "@/lib/ui/use-shortcut";
@@ -212,7 +212,11 @@ function Library() {
   const [devTab, setDevTab] = useState(false);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; action?: { label: string; run: () => void } } | null>(null);
+  /** The card whose note and #tags are being changed (#40), and what is in the field. */
+  const [editingNote, setEditingNote] = useState<{ id: string; text: string } | null>(null);
+  /** «Avvis» on a suggestion waits a moment before it is deleted, so «Angre» can bring it back (#40). */
+  const dismissals = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const [error, setError] = useState<PekErrorCode | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -244,7 +248,8 @@ function Library() {
     setTarget(attach.ok ? attach.data.target : null);
     setDevTab(attach.ok && attach.data.devTab);
     setPicks(open.ok ? open.data : []);
-    setSuggestions(suggested.ok ? suggested.data : []);
+    // One dismissed a moment ago is still on disk until its «Angre» is gone: not back in the list meanwhile.
+    setSuggestions(suggested.ok ? suggested.data.filter((suggestion) => !dismissals.current.has(suggestion.id)) : []);
   }, [query, tag, limit]);
 
   // Search as you type, a moment after the last key.
@@ -269,10 +274,74 @@ function Library() {
     };
   }, [load]);
 
-  const say = (text: string) => {
-    setNotice(text);
-    setTimeout(() => setNotice((current) => (current === text ? null : current)), 4000);
+  const say = (text: string, action?: { label: string; run: () => void }) => {
+    const next = { text, action };
+    setNotice(next);
+    setTimeout(() => setNotice((current) => (current === next ? null : current)), action ? 8000 : 4000);
   };
+
+  // Esc in the panel (#40): the tab closes the top of Pek's layers (the library, unless a box is above it), as Esc
+  // there would. The panel is a frame of its own, so the page's key listener never hears it. Not in the settings.
+  useEffect(() => {
+    if (SETTINGS) return;
+    const onKey = (event: KeyboardEvent) => {
+      // A field that took the key for itself (the note being changed) has called preventDefault.
+      if (event.key !== "Escape" || !event.isTrusted || event.isComposing || event.defaultPrevented || event.repeat) return;
+      event.preventDefault();
+      void send("escInLibrary", {});
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  /** The note and #tags in one field, as when it was captured: «liker luften #pris». */
+  const startNote = (item: LibraryItem) => setEditingNote({ id: item.id, text: [item.note ?? "", ...item.tags.map((t) => `#${t}`)].filter(Boolean).join(" ") });
+  const saveNote = async (id: string, text: string) => {
+    const { note, tags } = parseTags(text);
+    setEditingNote(null);
+    setItems((list) => list?.map((it) => (it.id === id ? { ...it, note: note || undefined, tags } : it)) ?? null);
+    const result = await send("updateReference", { id, note, tags });
+    if (!result.ok) {
+      // Not saved: the field again, with what was written.
+      say(ERROR_TEXT[result.error]);
+      setEditingNote({ id, text });
+    }
+    void load();
+  };
+
+  /** «Avvis»: the suggestion goes now, and is deleted when «Angre» is no longer offered (or the library closes). */
+  const dismiss = (suggestion: SuggestionItem) => {
+    setSuggestions((list) => list.filter((it) => it.id !== suggestion.id));
+    const gone = () => {
+      dismissals.current.delete(suggestion.id);
+      void send("deleteReference", { id: suggestion.id }).then(() => load());
+    };
+    dismissals.current.set(suggestion.id, setTimeout(gone, 8000));
+    say("Forslaget er avvist", {
+      label: "Angre",
+      run: () => {
+        clearTimeout(dismissals.current.get(suggestion.id));
+        dismissals.current.delete(suggestion.id);
+        setNotice(null);
+        void load();
+      },
+    });
+  };
+  useEffect(() => {
+    // Closing the library (or the page) carries out what was dismissed.
+    const flush = () => {
+      for (const [id, timer] of dismissals.current) {
+        clearTimeout(timer);
+        void send("deleteReference", { id });
+      }
+      dismissals.current.clear();
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   const toggleAttach = async (item: LibraryItem) => {
     // Picked pins only get references: one they all have already stays (#31).
@@ -367,7 +436,7 @@ function Library() {
           id={pickId}
           onDone={(sent) => {
             setPickId(null);
-            if (sent) setNotice("Valget er sendt til agenten.");
+            if (sent) setNotice({ text: "Valget er sendt til agenten." });
             void load();
           }}
         />
@@ -398,7 +467,22 @@ function Library() {
       ))}
       {notice && (
         <p className="pek-lib__notice" role="status" data-testid="library-notice">
-          {notice}
+          {notice.text}
+          {notice.action && (
+            <button
+              type="button"
+              className="pek-button pek-button--sm pek-button--soft"
+              data-testid="library-notice-action"
+              onClick={(event) => {
+                if (!real(event)) return;
+                const run = notice.action?.run;
+                setNotice(null);
+                run?.();
+              }}
+            >
+              {notice.action.label}
+            </button>
+          )}
         </p>
       )}
 
@@ -458,10 +542,7 @@ function Library() {
           <Poster
             key={suggestion.id}
             suggestion={suggestion}
-            onDismiss={() => {
-              setSuggestions((list) => list.filter((it) => it.id !== suggestion.id));
-              void send("deleteReference", { id: suggestion.id }).then(() => load());
-            }}
+            onDismiss={() => dismiss(suggestion)}
           />
         ))}
         {(items ?? []).map((item) => {
@@ -470,7 +551,7 @@ function Library() {
           const isPicked = chosen.includes(item.id);
           const onPins = target?.kind === "pins";
           return (
-            <li key={item.id} className="pek-lib-card" data-attached={isAttached} data-picked={isPicked || undefined} data-testid="library-card">
+            <li key={item.id} className="pek-lib-card" data-id={item.id} data-attached={isAttached} data-picked={isPicked || undefined} data-testid="library-card">
               <button
                 type="button"
                 role="checkbox"
@@ -511,10 +592,52 @@ function Library() {
                 </span>
               </div>
               {item.typography && <p className="pek-lib-card__type" title="Typografien teksten står i">{typographyLine(item.typography)}</p>}
-              {item.note && <p className="pek-lib-card__note">{item.note}</p>}
-              {item.description && <p className="pek-lib-card__desc">{item.description}</p>}
-              {item.tags.length > 0 && <p className="pek-lib-card__tags" data-testid="library-tags">{item.tags.map((t) => `#${t}`).join(" ")}</p>}
+              {editingNote?.id === item.id ? (
+                <label className="pek-lib-card__edit" data-testid="library-note-editor">
+                  <textarea
+                    className="pek-lib-card__field"
+                    rows={3}
+                    autoFocus
+                    // The note, and room for the #tags after it (lib/design-capture.ts parseTags caps both).
+                    maxLength={LIMITS.refNote + LIMITS.refTags * (LIMITS.refTag + 2)}
+                    value={editingNote.text}
+                    placeholder="Hva du liker her #tagg"
+                    onChange={(event) => {
+                      if (!event.nativeEvent.isTrusted) return;
+                      const text = event.target.value;
+                      setEditingNote((current) => (current?.id === item.id ? { ...current, text } : current));
+                    }}
+                    onKeyDown={(event) => {
+                      if (!event.nativeEvent.isTrusted || event.nativeEvent.isComposing) return;
+                      if (event.key === "Enter" && !event.shiftKey) {
+                        event.preventDefault();
+                        void saveNote(item.id, editingNote.text);
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        setEditingNote(null);
+                      }
+                    }}
+                  />
+                  <span className="pek-lib-card__keys">⏎ lagre · esc avbryt · #ord blir tagger</span>
+                </label>
+              ) : (
+                <>
+                  {item.note && <p className="pek-lib-card__note">{item.note}</p>}
+                  {item.description && <p className="pek-lib-card__desc">{item.description}</p>}
+                  {item.tags.length > 0 && <p className="pek-lib-card__tags" data-testid="library-tags">{item.tags.map((t) => `#${t}`).join(" ")}</p>}
+                </>
+              )}
               <div className="pek-lib-card__actions">
+                <button
+                  type="button"
+                  className="pek-button pek-button--sm pek-button--icon"
+                  data-testid="library-edit-note"
+                  title="Endre notatet og taggene"
+                  aria-label="Endre notatet og taggene"
+                  onClick={(event) => real(event) && startNote(item)}
+                >
+                  <PenIcon />
+                </button>
                 <button
                   type="button"
                   className="pek-button pek-button--sm pek-button--icon pek-lib__keep"
@@ -677,7 +800,7 @@ function Poster({ suggestion, onDismiss }: { suggestion: SuggestionItem; onDismi
   const palette = (suggestion.palette ?? []).filter((color) => /^#[0-9a-f]{6}$/i.test(color));
   const shortcut = useWakeShortcut();
   return (
-    <li className="pek-lib-card pek-lib-card--poster" data-testid="suggestion" title={`Fra agenten: ${suggestion.why}`}>
+    <li className="pek-lib-card pek-lib-card--poster" data-id={suggestion.id} data-testid="suggestion" title={`Fra agenten: ${suggestion.why}`}>
       <div className="pek-lib-poster" aria-hidden="true">
         {palette.length ? (
           <span className="pek-lib-poster__stripes" data-testid="poster-stripes">

@@ -13,7 +13,7 @@ import {
   type PinStatus,
   type PinUpdate,
 } from "@pek/shared";
-import { lstat, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./fs-util.js";
 import { ensureExcluded } from "./git.js";
@@ -39,12 +39,15 @@ function threadWithRoom(pin: Pin): PinMessage[] {
   return pin.thread;
 }
 
+/** «Angre» right after saving a pin (#40): this long after it was made, never once a session has had it. */
+export const UNDO_CREATE_MS = 2 * 60 * 1000;
+
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
 
 export class StoreError extends Error {
   constructor(
-    readonly code: "not_found" | "bad_screenshot" | "bad_repo" | "bad_target" | "thread_full" | "too_many_references" | "not_active",
+    readonly code: "not_found" | "bad_screenshot" | "bad_repo" | "bad_target" | "thread_full" | "too_many_references" | "not_active" | "delivered" | "too_late",
     message: string,
   ) {
     super(message);
@@ -123,6 +126,7 @@ export class PinStore {
    */
   async create(repo: string, input: PinCreate, copies: readonly ReferenceCopy[] = []): Promise<Pin> {
     const png = this.decodeScreenshot(input.screenshotPngBase64);
+    const strip = this.decodeScreenshot(input.filmstripPngBase64);
     return this.withLock(repo, async () => {
       await this.assertPekDirSafe(repo);
       await mkdir(this.pinsDir(repo), { recursive: true });
@@ -132,10 +136,9 @@ export class PinStore {
       const number = existing.reduce((max, pin) => Math.max(max, pin.number), 0) + 1;
       let id = newPinId();
       while (existing.some((pin) => pin.id === id)) id = newPinId();
-      if (png) {
-        await mkdir(this.shotsDir(repo), { recursive: true });
-        await writeFileAtomic(this.shotFile(repo, id), png);
-      }
+      if (png || strip) await mkdir(this.shotsDir(repo), { recursive: true });
+      if (png) await writeFileAtomic(this.shotFile(repo, id), png);
+      if (strip) await writeFileAtomic(this.stripFile(repo, id), strip);
       const references: PinReference[] = [];
       for (const copy of copies.slice(0, LIMITS.references)) references.push(await this.storeReference(repo, id, references.length + 1, copy));
       const now = new Date().toISOString();
@@ -151,7 +154,7 @@ export class PinStore {
         target: input.target,
         moreElements: input.moreElements ?? [],
         page: input.page,
-        lazy: { ...input.lazy, hasScreenshot: png !== null },
+        lazy: { ...input.lazy, hasScreenshot: png !== null, ...(strip ? { hasFilmstrip: true } : {}) },
         references,
         thread: [],
         createdAt: now,
@@ -257,6 +260,8 @@ export class PinStore {
         if (pin.deliverTo && pin.delivered) next.delivered = false;
       }
       if (update.status !== undefined) next.status = update.status;
+      // Who changed it (#40): the agent's «avvist» is shown as its own, not as the user's «Fjern».
+      if (statusChanged) next.statusBy = update.by ?? "user";
       if (update.statusNote !== undefined) next.statusNote = update.statusNote;
       // A note belongs to the status it was written for.
       else if (statusChanged) delete next.statusNote;
@@ -269,11 +274,59 @@ export class PinStore {
     return message.from === "agent" ? this.ask(id, message.text) : this.reply(id, message.text);
   }
 
+  /**
+   * «Hent tilbake», «Ikke fikset», «Sett tilbake i køen» (#40): open again and not delivered, so a session gets it
+   * again. `session`: the running session it was sent to (its hook brings it with the next prompt there); null: it
+   * goes to the queue, sent nowhere, and every session is told about it again.
+   */
+  async reopen(id: string, session: string | null): Promise<Pin> {
+    const pin = await this.mutate(id, (current) => {
+      const next: Pin = { ...current, status: "open", statusBy: "user", delivered: false };
+      delete next.statusNote; // a note belongs to the status it was written for
+      if (session) next.deliverTo = session;
+      else {
+        delete next.deliverTo;
+        delete next.deliveredTo;
+      }
+      return next;
+    });
+    for (const entry of this.notified.values()) entry.ids.delete(id);
+    return pin;
+  }
+
+  /**
+   * «Angre» right after saving (#40): the pin goes, with its pictures, as if it had never been made. Only a pin no
+   * session has had or been sent (else 409 `delivered`: «Fjern» it instead), and only for UNDO_CREATE_MS.
+   */
+  async remove(id: string, now = Date.now()): Promise<void> {
+    const repo = isValidPinId(id) ? await this.repoOf(id) : null;
+    if (!repo) throw new StoreError("not_found", `pin ${id} not found`);
+    await this.withLock(repo, async () => {
+      await this.assertPekDirSafe(repo);
+      const pin = await this.readPin(repo, id);
+      if (!pin) {
+        this.idToRepo.delete(id);
+        throw new StoreError("not_found", `pin ${id} not found`);
+      }
+      if (pin.delivered || pin.deliverTo || pin.deliveredTo) throw new StoreError("delivered", `#${pin.number} er alt sendt til en økt: fjern den i stedet`);
+      if (now - Date.parse(pin.createdAt) > UNDO_CREATE_MS) throw new StoreError("too_late", `#${pin.number} ble laget for over to minutter siden: fjern den i stedet`);
+      await rm(this.pinFile(repo, id), { force: true });
+      // Its pictures: <id>.png, <id>.strip.png, <id>.ref<n>….png. Ids are [A-Za-z0-9_-], so «<id>.» is its own.
+      const shots = await readdir(this.shotsDir(repo)).catch(() => [] as string[]);
+      for (const name of shots) if (name.startsWith(`${id}.`)) await rm(join(this.shotsDir(repo), name), { force: true });
+      this.idToRepo.delete(id);
+      await this.writeQueue(repo);
+      this.log(`pin #${pin.number} (${pin.id}) angret`);
+    });
+    for (const entry of this.notified.values()) entry.ids.delete(id);
+  }
+
   /** The agent asks on the pin (plan §7.10): the question goes in the thread and the dot says «venter på deg». */
   async ask(id: string, question: string): Promise<Pin> {
     return this.mutate(id, (pin) => ({
       ...pin,
       status: "needs_input",
+      statusBy: "agent",
       thread: [...threadWithRoom(pin), { from: "agent", text: question, at: new Date().toISOString() }],
     }));
   }
@@ -293,7 +346,7 @@ export class PinStore {
       const session = current.deliveredTo ?? current.deliverTo;
       // in_progress only with a session to bring it to: a queue pin in_progress is in no list by default.
       const status = current.status === "in_progress" && session ? "in_progress" : "open";
-      return { ...current, thread, status, delivered: false, ...(session ? { deliverTo: session } : {}) };
+      return { ...current, thread, status, statusBy: "user", delivered: false, ...(session ? { deliverTo: session } : {}) };
     });
     for (const entry of this.notified.values()) entry.ids.delete(id);
     return pin;
@@ -375,10 +428,11 @@ export class PinStore {
     });
   }
 
-  async screenshot(id: string): Promise<Buffer | null> {
+  /** The pin's picture, or with `filmstrip` its motion (#40 F). */
+  async screenshot(id: string, filmstrip = false): Promise<Buffer | null> {
     const pin = await this.get(id);
-    if (!pin?.lazy.hasScreenshot) return null;
-    const path = this.shotFile(pin.repo, pin.id);
+    if (!pin || !(filmstrip ? pin.lazy.hasFilmstrip : pin.lazy.hasScreenshot)) return null;
+    const path = filmstrip ? this.stripFile(pin.repo, pin.id) : this.shotFile(pin.repo, pin.id);
     try {
       // A committed shots/<id>.png -> ~/.ssh/id_rsa must not reach the agent as an "image".
       if ((await lstat(path)).isSymbolicLink()) return null;
@@ -567,6 +621,10 @@ export class PinStore {
   private pinFile(repo: string, id: string): string {
     return join(this.pinsDir(repo), `${id}.json`);
   }
+  private stripFile(repo: string, id: string): string {
+    return join(this.shotsDir(repo), `${id}.strip.png`);
+  }
+
   private shotFile(repo: string, id: string): string {
     return join(this.shotsDir(repo), `${id}.png`);
   }

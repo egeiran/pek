@@ -1140,6 +1140,49 @@
   height: 13px;
 }
 
+/* «Fjernet de siste 14 dagene» (#40, board 3 B): a bin at the bottom of the list, folded until opened. */
+.pek-pins__removed {
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+}
+
+.pek-pins__removed-toggle {
+  width: 100%;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font: 600 var(--fs-xs) / 1.2 var(--mono);
+  letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pek-pins__removed-toggle:hover {
+  background: var(--chip);
+  color: var(--text);
+}
+
+.pek-pins__removed-line {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 7px 8px;
+}
+
+.pek-pins__removed-line .pek-pins__meta {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.pek-pins__removed-line .pek-button {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+
 .pek-pins__empty {
   margin: 10px 4px 2px;
   color: var(--muted);
@@ -1235,7 +1278,7 @@
   bottom: 72px;
 }
 
-.pek-toast:not(:has(.pek-toast__action)) {
+.pek-toast:not(:has(.pek-toast__action, .pek-toast__more)) {
   padding-right: 16px;
 }
 
@@ -1251,6 +1294,15 @@
   flex: none;
   padding: 0 var(--space-6);
   pointer-events: auto;
+}
+
+/* More toasts wait behind this one (#40): one at a time, an «Angre» is never taken away early. */
+.pek-toast__more {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, currentColor 14%, transparent); /* follows the toast's surface */
+  font: 600 var(--fs-xs) / 1.2 var(--mono);
 }
 
 /* ---------- «Send til økt» (plan §7.6) ---------- */

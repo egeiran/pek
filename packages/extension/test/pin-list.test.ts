@@ -66,3 +66,31 @@ describe("several elements in one pin (#35)", () => {
     expect(pinWhere({ target: element("Buy") } as never)).toBe("Buy");
   });
 });
+
+describe("«Fjernet» at the bottom of the list (#40)", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const now = Date.parse("2026-12-06T12:00:00Z");
+  const removed = (number: number, status: Pin["status"], daysAgo: number, extra: Partial<Pin> = {}) =>
+    ({ ...pin(number, "/", status), updatedAt: new Date(now - daysAgo * DAY).toISOString(), ...extra }) as Pin;
+
+  it("lists what was removed or turned down the last 14 days, newest first", async () => {
+    const { removedPins, REMOVED_DAYS } = await import("@/lib/pin-list");
+    const pins = [removed(1, "wontfix", 3), removed(2, "verified", 1), removed(3, "wontfix", REMOVED_DAYS + 1), removed(4, "fixed", 0), removed(5, "open", 0)];
+    expect(removedPins(pins, now).map((p) => p.number)).toEqual([2, 1]);
+  });
+
+  it("says who took it away, with the agent's note", async () => {
+    const { removedLine } = await import("@/lib/pin-list");
+    expect(removedLine({ status: "wontfix", statusBy: "agent", statusNote: "Fonten kommer fra temaet" })).toBe("Avvist av agenten: «Fonten kommer fra temaet»");
+    expect(removedLine({ status: "wontfix", statusBy: "agent" })).toBe("Avvist av agenten");
+    expect(removedLine({ status: "wontfix", statusBy: "user" })).toBe("Fjernet av deg");
+    expect(removedLine({ status: "wontfix" })).toBe("Fjernet av deg"); // a pin from before protocol 10
+    expect(removedLine({ status: "verified", statusBy: "user" })).toBe("Fjernet av deg etter at den var fikset");
+  });
+
+  it("brings a pin removed after it was fixed back as fixed, anything else open again", async () => {
+    const { restoreOf } = await import("@/lib/pin-list");
+    expect(restoreOf({ status: "verified" })).toEqual({ status: "fixed" });
+    expect(restoreOf({ status: "wontfix" })).toEqual({ reopen: "session" });
+  });
+});

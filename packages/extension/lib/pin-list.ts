@@ -13,6 +13,35 @@ export function matches(pin: Pick<Pin, "status">, filter: PinFilter): boolean {
   return ACTIVE_STATUSES.includes(pin.status);
 }
 
+/** «Fjernet» at the bottom of the pin list (#40, board 3 B): removed or turned down this long ago at most. */
+export const REMOVED_DAYS = 14;
+
+/** What «Fjern» or the agent took away the last REMOVED_DAYS days (by when it last changed), newest first. */
+export function removedPins(pins: readonly Pin[], now = Date.now()): Pin[] {
+  const since = now - REMOVED_DAYS * 24 * 60 * 60 * 1000;
+  return pins
+    .filter((pin) => (pin.status === "wontfix" || pin.status === "verified") && Date.parse(pin.updatedAt) >= since)
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+}
+
+/** Who took it away, and the agent's note: «Avvist av agenten: «…»», «Fjernet av deg», «Fjernet av deg etter at den var fikset». */
+export function removedLine(pin: Pick<Pin, "status" | "statusBy" | "statusNote">): string {
+  const note = pin.statusNote?.trim();
+  if (pin.statusBy === "agent") {
+    const what = pin.status === "wontfix" ? "Avvist av agenten" : "Ferdig etter agenten";
+    return note ? `${what}: «${note}»` : what;
+  }
+  return pin.status === "verified" ? "Fjernet av deg etter at den var fikset" : "Fjernet av deg";
+}
+
+/**
+ * «Hent tilbake»: a pin removed after it was fixed is fixed again (nothing to do for an agent); anything else is open
+ * again, for the session it was sent to if that still runs, else the queue (#40, `reopen`).
+ */
+export function restoreOf(pin: Pick<Pin, "status">): { status: "fixed" } | { reopen: "session" } {
+  return pin.status === "verified" ? { status: "fixed" } : { reopen: "session" };
+}
+
 export function pathOf(url: string): string {
   try {
     return new URL(url).pathname;

@@ -94,6 +94,7 @@ const ComputedStyles = z
 /** Fanges alltid, men sendes til agenten bare når den ber om det. */
 export const PinLazy = z.object({
   hasScreenshot: z.boolean().default(false),           // bildet ligger i .pek/shots/<id>.png
+  hasFilmstrip: z.boolean().optional(),                // bevegelse (#40 F): .pek/shots/<id>.strip.png, bildene venstre–høyre, topp–bunn
   screenshotOutdated: z.boolean().optional(),          // tatt før elementene i pinen ble endret (#35): tallene i det gjelder ikke
   computedStyles: ComputedStyles.optional(),           // utvalgte egenskaper
   outerHTML: z.string().max(2048).optional(),
@@ -300,6 +301,7 @@ export const Pin = z.object({
   sendNow: z.boolean().default(false), // ⌘ + Enter
   status: PinStatus,
   statusNote: z.string().max(LIMITS.statusNote).optional(), // kort melding fra agenten, vises i overlayet
+  statusBy: z.enum(["user", "agent"]).optional(), // hvem som satte statusen sist (#40): skiller agentens «avvist» fra brukerens «Fjern»
   delivered: z.boolean().default(false), // har hooken lagt den inn i en prompt?
   deliverTo: z.string().uuid().optional(),   // «Send til økt»: bare denne Claude-økten får pinen av hooken
   deliveredTo: z.string().uuid().optional(), // økten som fikk den
@@ -327,8 +329,9 @@ export const PinCreate = Pin.pick({
 }).extend({
   references: z.array(PinReferenceInput).max(LIMITS.references).default([]),
   moreElements: MoreElements.default([]),
-  lazy: PinLazy.omit({ hasScreenshot: true, screenshotOutdated: true }).optional(),
+  lazy: PinLazy.omit({ hasScreenshot: true, screenshotOutdated: true, hasFilmstrip: true }).optional(),
   screenshotPngBase64: z.string().optional(),
+  filmstripPngBase64: z.string().optional(), // bevegelse (#40 F), som for en referanse
 }).refine((pin) => pin.moreElements.length === 0 || pin.target.kind === "element", "flere elementer bare når det første er et element");
 export type PinCreate = z.infer<typeof PinCreate>;
 
@@ -373,13 +376,20 @@ export const TasteUpdate = z.object({ markdown: z.string().max(BANK.taste) });
 export type TasteUpdate = z.infer<typeof TasteUpdate>;
 
 /** PATCH /pins/:id */
-export const PinUpdate = z.object({
-  status: PinStatus.optional(),
-  statusNote: z.string().max(LIMITS.statusNote).optional(),
-  delivered: z.boolean().optional(),
-  // Brukerens egen kommentar, rettet i nettleseren (1.12): bare på en aktiv pin. MCP sender den aldri.
-  comment: z.string().trim().min(1).max(LIMITS.comment).optional(),
-});
+export const PinUpdate = z
+  .object({
+    status: PinStatus.optional(),
+    statusNote: z.string().max(LIMITS.statusNote).optional(),
+    delivered: z.boolean().optional(),
+    // Brukerens egen kommentar, rettet i nettleseren (1.12): bare på en aktiv pin. MCP sender den aldri.
+    comment: z.string().trim().min(1).max(LIMITS.comment).optional(),
+    // Hvem som endrer statusen (#40): MCP-shimen sier «agent»; uten feltet er det brukeren (nettleseren).
+    by: z.enum(["user", "agent"]).optional(),
+    // Gjenåpning fra nettleseren (#40): «Hent tilbake», «Ikke fikset», «Sett tilbake i køen». Statusen blir `open`, ikke
+    // levert. `session`: økten den var sendt til, får den igjen hvis den fortsatt kjører; ellers, og med `queue`, går den i køen.
+    reopen: z.enum(["session", "queue"]).optional(),
+  })
+  .refine((update) => update.reopen === undefined || (update.status === undefined && update.delivered === undefined), "reopen setter status og levering selv");
 export type PinUpdate = z.infer<typeof PinUpdate>;
 
 /**

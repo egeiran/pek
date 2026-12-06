@@ -241,6 +241,17 @@ describe("PinUpdate (PATCH /pins/:id)", () => {
     expect(PinUpdate.safeParse({ comment: "   " }).success).toBe(false);
     expect(PinUpdate.safeParse({ comment: "x".repeat(LIMITS.comment + 1) }).success).toBe(false);
   });
+
+  it("says who changes the status, and reopens on its own (#40)", () => {
+    expect(PinUpdate.parse({ status: "wontfix", by: "agent" })).toEqual({ status: "wontfix", by: "agent" });
+    expect(PinUpdate.safeParse({ by: "page" }).success).toBe(false);
+    expect(PinUpdate.parse({ reopen: "session" })).toEqual({ reopen: "session" });
+    expect(PinUpdate.parse({ reopen: "queue" })).toEqual({ reopen: "queue" });
+    expect(PinUpdate.safeParse({ reopen: "later" }).success).toBe(false);
+    // Reopening sets the status and the delivery itself.
+    expect(PinUpdate.safeParse({ reopen: "queue", status: "open" }).success).toBe(false);
+    expect(PinUpdate.safeParse({ reopen: "session", delivered: false }).success).toBe(false);
+  });
 });
 
 describe("PinMessage", () => {

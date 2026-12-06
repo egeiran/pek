@@ -1,5 +1,6 @@
 // Isolated-world content script: mounts the overlay in a Shadow DOM host on local dev pages.
 import { createRoot, type Root } from "react-dom/client";
+import { isEscMessage, pressEsc } from "@/lib/esc";
 import { isModeMessage, pinMode, requestModeToggle } from "@/lib/mode";
 import { isArmMessage, isBoxOpenMessage, isInvokedMessage, refMode, requestArm, requestInvoked } from "@/lib/ref-mode";
 import { DEV_MATCHES } from "@/lib/settings";
@@ -23,6 +24,8 @@ export default defineContentScript({
       if (isModeMessage(message)) requestModeToggle();
       if (isArmMessage(message)) requestArm();
       if (isInvokedMessage(message)) requestInvoked();
+      // Esc in the library panel (#40): the same as Esc here.
+      if (isEscMessage(message)) pressEsc();
       // Asked before the wake key or the icon toggles anything (#40): with a box open, they only let Pek record.
       if (isBoxOpenMessage(message)) sendResponse(pinMode.box || refMode.drafting);
     };
