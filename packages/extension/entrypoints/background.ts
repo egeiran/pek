@@ -8,6 +8,7 @@ import { addressOnly } from "@/lib/design-capture";
 import { invocation, invokedHere } from "@/lib/invoked";
 import { MODE_MESSAGE } from "@/lib/mode";
 import { BOX_OPEN_MESSAGE, INVOKED_MESSAGE } from "@/lib/ref-mode";
+import { ESC_MESSAGE } from "@/lib/esc";
 import { actionTitle, wakeShortcut } from "@/lib/shortcut";
 import { isDevUrl, isNeverHere, listenerExcludes, normalizeRefSettings, REF_SETTINGS_KEY } from "@/lib/ref-settings";
 import { DEV_MATCHES, normalizeSettings, SCREENSHOT_ORIGINS, SETTINGS_KEY } from "@/lib/settings";
@@ -55,6 +56,8 @@ async function daemon<T>(path: string, init: RequestInit = {}): Promise<T> {
               ? "bank_full"
             : body.error === "too_many_references"
               ? "too_many_references"
+            : body.error === "delivered" || body.error === "too_late"
+              ? "too_late"
             : body.error === "no_route"
               ? "old_daemon" // a daemon from before /sessions and /send
               : response.status === 400
@@ -778,6 +781,20 @@ const handlers: { [K in RequestType]: Handler<K> } = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ status }),
     }),
+  reopenPin: async ({ id, to }) => {
+    // Protocol 10 (#40): an older daemon would drop `reopen` and answer with the pin as it was.
+    await needProtocol(10, "reopening a pin");
+    return daemon<Pin>(`/pins/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reopen: to }),
+    });
+  },
+  undoPin: async ({ id }) => {
+    await needProtocol(10, "undoing a saved pin");
+    await daemon<{ deleted: string }>(`/pins/${encodeURIComponent(id)}`, { method: "DELETE" });
+    return null;
+  },
   editText: ({ edit }) =>
     daemon("/text-edits", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(edit) }),
   undoTextEdit: ({ id }) => daemon(`/text-edits/${encodeURIComponent(id)}/undo`, { method: "POST" }),
@@ -992,8 +1009,15 @@ const handlers: { [K in RequestType]: Handler<K> } = {
     const tags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([t]) => t);
     return { items, total: refs.length, tags };
   },
-  updateReference: async ({ id, keep }) => {
-    await daemon(`/refs/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ keep }) });
+  escInLibrary: async (_request, sender) => {
+    // Only the library panel's own frame asks (EXTENSION_ONLY); the tab's top frame is where Pek's layers are.
+    if (sender.tab?.id !== undefined) await browser.tabs.sendMessage(sender.tab.id, { type: ESC_MESSAGE }, { frameId: 0 }).catch(() => {});
+    return null;
+  },
+  updateReference: async ({ id, keep, note, tags }) => {
+    // Only what was changed: the note and tags from the library's own field (#40), or «behold».
+    const update = { ...(keep === undefined ? {} : { keep }), ...(note === undefined ? {} : { note }), ...(tags === undefined ? {} : { tags }) };
+    await daemon(`/refs/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(update) });
     return null;
   },
   libraryDraft: async (_request, sender) => {
@@ -1111,6 +1135,7 @@ const handlers: { [K in RequestType]: Handler<K> } = {
 
 /** Only our own extension pages (the library panel, settings) may ask for these. */
 const EXTENSION_ONLY: ReadonlySet<RequestType> = new Set<RequestType>([
+  "escInLibrary",
   "libraryReferences",
   "updateReference",
   "libraryDraft",

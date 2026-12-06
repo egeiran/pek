@@ -118,6 +118,22 @@ pin rett i JSON-en.
 - [ ] **Tekst som referanse (#40):** marker noen ord på en annen side, og ⌥⇧-klikk i markeringen: popoveren viser ordene
       i «…», og referansen er tekst. ⌥⇧-dra er et område, også første gang etter «Fang på alle sider».
 - [ ] **Inkognito (#40):** åpne localhost i et inkognitovindu: ingen skinne, ⌥⇧P og ikonet gjør ingenting.
+- [ ] **Esc (#40):** ⌥-klikk noe og skriv et ord. Klikk på siden (fokus ut av boksen) og trykk Esc: boksen lukkes, og
+      toasten sier «Utkastet er lukket» med «Angre». «Angre» gir boksen tilbake med ordet. I Pek-modus med pin-listen
+      åpen: Esc lukker listen først, så modusen. Det samme med biblioteket og «Fanget her». En referanseboks med notat
+      lukkes med «Angre» på samme måte.
+- [ ] **Angre etter lagring (#40):** lagre en pin, og klikk «Angre» i toasten med en gang: pinen er borte fra
+      `.pek/pins/`, og boksen står med teksten.
+- [ ] **Fjernet (#40):** fjern en pin, og be agenten avvise en annen med et notat (`set_status wontfix`). En toast sier
+      «Agenten avviste #N: …». Nederst i pin-listen: «Fjernet de siste 14 dagene (2)», med «Fjernet av deg» og «Avvist av
+      agenten: «…»». «Hent tilbake» på den avviste: den er åpen igjen.
+- [ ] **Ikke fikset og Sett tilbake i køen (#40):** la agenten fikse en pin, åpne kortet (filteret «Fikset» i listen),
+      «Ikke fikset», skriv hva som er galt og trykk Enter: pinen er åpen, og tråden har det du skrev. La agenten sette en
+      pin i arbeid (`in_progress`) og avslutt økten: «Sett tilbake i køen» på kortet, og neste økt hører om den.
+- [ ] **Toastene (#40):** fjern en pin (toasten har «Angre») og la agenten fikse en annen i samme øyeblikk: «Angre» står
+      sine 10 sekunder med «+1», og «fikset»-toasten kommer etterpå.
+- [ ] **Biblioteket (#40):** blyanten på et kort gjør notatet og taggene til ett felt (`ny tanke #ny`, Enter). «Avvis» på
+      et forslag har «Angre» i noen sekunder.
 - [ ] **Valg:** be agenten «finn noe i banken som passer til prisboksen, og la meg velge». En toast på localhost sier
       «Agenten vil at du velger». «Velg» åpner biblioteket på valget; velg ett og «Send valget». Agenten fortsetter med det.
 - [ ] **Skills:** kjør `pek install` (den legger `pek-reference` og `pek-inspire` i `~/.claude/skills/`). I en ny økt:

@@ -14,6 +14,7 @@ import { captureArea, captureElement, captureItem, captureText, parseTags } from
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
 import { backgroundsOf, pagePrefersDark, surfaceFor, type Surface } from "@/lib/look";
 import { ERROR_TEXT, type CapturedItem, type DraftTarget, type PekErrorCode } from "@/lib/messages";
+import { escLayer, onEscKey } from "@/lib/esc";
 import { busy, runMotion, type Motion } from "@/lib/motion";
 import { inPek, isPekHost, isReferenceGesture, onArm, onInvoked, onRefRequest, refHasInput, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
 import { selectorFor } from "@/lib/selector";
@@ -27,8 +28,9 @@ import { CheckIcon, CloseIcon, Kbd, LibraryIcon, PagePlusIcon, PointerIcon, Stac
 import { useRailEdge } from "@/lib/ui/use-rail";
 import { Dock } from "./Dock";
 import { LikeButton, PickBar, PickFrames } from "./PickBar";
-import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
+import { SIZES } from "@/lib/ui/sizes";
 import { Rich } from "@/lib/ui/rich";
+import { ToastView, useToasts } from "@/lib/ui/toast";
 import { useLook } from "@/lib/ui/use-look";
 import { useWakeShortcut } from "@/lib/ui/use-shortcut";
 
@@ -103,7 +105,8 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   const [armed, setArmed] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
-  const [toast, setToast] = useState<Toast | null>(null);
+  // One toast at a time; one with a button stays its time, and the next waits (#40, lib/toast-queue.ts).
+  const { toasts, show: showToastNow, done: toastDone } = useToasts();
   const [capturing, setCapturing] = useState(false);
   /** ⇧ is held, not just for a capital letter: an open reference can take more, so its box is see-through (#35). */
   const [shiftHeld, setShiftHeld] = useState(false);
@@ -166,11 +169,8 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
 
   const isOurs = useCallback((event: Event) => event.composedPath().includes(host), [host]);
 
-  const showToast = useCallback((text: string, action?: Toast["action"]) => {
-    const next: Toast = { text, action };
-    setToast(next);
-    setTimeout(() => setToast((current) => (current === next ? null : current)), action ? TOAST_MS.action : TOAST_MS.plain);
-  }, []);
+  /** `wait`: from the polling, so it waits behind a toast with a button (an «Angre») instead of taking its place. */
+  const showToast = useCallback((text: string, action?: Toast["action"], wait = false) => showToastNow(text, action, wait), [showToastNow]);
 
   const elementAt = useCallback(
     (x: number, y: number): Element | null => {
@@ -522,6 +522,43 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
     [elementAt, disarm],
   );
 
+  // ---- Esc (#40, lib/esc.ts): one rule in both hosts ----
+
+  /** Esc on the reference box: it closes; with a note, more pictures or a motion, «Angre» brings it back. */
+  const closeRefEsc = useCallback(() => {
+    const current = draftRef.current;
+    if (!current) return;
+    cancel();
+    // While the pictures are taken, Esc stops the save: nothing is saved, and the toast says so.
+    if (current.saving || !refHasInput(current)) return;
+    showToast("Referansen er lukket", {
+      label: "Angre",
+      run: () => {
+        if (draftRef.current) return showToast("Lagre eller avbryt den åpne referansen først");
+        if (!current.el.isConnected) return showToast("Elementet finnes ikke på siden lenger");
+        putDraft({ ...current, adding: false, saving: false, motion: busy(current.motion) ? { state: "none" } : current.motion });
+      },
+    });
+  }, [cancel, showToast, putDraft]);
+
+  const refBoxOpen = draft !== null;
+  useEffect(() => {
+    // «＋ Flere» first goes back to the box.
+    escLayer("ref-box", refBoxOpen ? () => (draftRef.current?.adding ? setAdding(false) : closeRefEsc()) : null);
+  }, [refBoxOpen, closeRefEsc, setAdding]);
+  useEffect(() => {
+    escLayer("captured", showCaptured ? () => setShowCaptured(false) : null);
+  }, [showCaptured]);
+  useEffect(() => {
+    escLayer("ref-mode", armed ? () => disarm() : null);
+  }, [armed, disarm]);
+  useEffect(
+    () => () => {
+      for (const layer of ["ref-box", "captured", "ref-mode"] as const) escLayer(layer, null);
+    },
+    [],
+  );
+
   // The wake key or the icon with the box open (#40): Chrome lets Pek record now; nothing else changes.
   useEffect(() => onInvoked(() => setCanRecord(true)), []);
 
@@ -696,8 +733,10 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         if (event.key === "Shift" && !event.metaKey && !event.ctrlKey) hold.down();
         else if (event.key !== "Alt") hold.typed(); // ⌥⇧ is how the reference was opened, and adds to it too
       }
-      // «＋ Flere» (#35): the box is away, so Esc and Enter go back to it; the page does not see them.
-      if (draftRef.current?.adding && event.isTrusted && !event.isComposing && (event.key === "Escape" || event.key === "Enter")) {
+      // Esc closes the top of Pek's layers, in either host, whatever has focus (#40, lib/esc.ts).
+      if (onEscKey(event)) return;
+      // «＋ Flere» (#35): the box is away, so Enter goes back to it; the page does not see it.
+      if (draftRef.current?.adding && event.isTrusted && !event.isComposing && event.key === "Enter") {
         event.preventDefault();
         event.stopImmediatePropagation();
         if (!event.repeat) setAdding(false);
@@ -707,21 +746,10 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
         // Typing works (no preventDefault); the page just never hears about it.
         event.stopImmediatePropagation();
         if (!event.isTrusted || !draftRef.current) return;
-        if (event.key === "Escape") {
-          event.preventDefault();
-          cancel();
-        } else if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
           event.preventDefault();
           if (!event.repeat) void save(); // a held ⏎ that just closed «＋ Flere» must not also save
         }
-        return;
-      }
-      if (event.key === "Escape" && event.isTrusted && (draftRef.current || armedRef.current)) {
-        // Ours: the page's own Esc (a modal, a menu) does not see it.
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (draftRef.current) cancel();
-        else disarm();
         return;
       }
       if (event.isTrusted && (event.key === "Shift" || event.key === "Alt") && isReferenceGesture(event) && pointer.current && !draftRef.current) {
@@ -1080,28 +1108,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
           </button>
         </Dock>
       )}
-      {toast && (
-        <div className="pek-toast" data-surface={surfaceAt(innerWidth / 2, innerHeight - 44)} role="status">
-          <span className="pek-toast__text">
-            <Rich text={toast.text} />
-          </span>
-          {toast.action && (
-            <button
-              type="button"
-              className="pek-toast__action pek-button pek-button--soft pek-button--sm pek-button--round"
-              tabIndex={-1}
-              onClick={(event) => {
-                if (!realPointerClick(event)) return;
-                const run = toast.action?.run;
-                setToast(null);
-                run?.();
-              }}
-            >
-              {toast.action.label}
-            </button>
-          )}
-        </div>
-      )}
+      <ToastView toasts={toasts} done={toastDone} surface={surfaceAt(innerWidth / 2, innerHeight - 44)} />
     </div>
     </>
   );

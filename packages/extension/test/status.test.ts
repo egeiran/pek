@@ -57,3 +57,24 @@ describe("questions from the agent", () => {
     expect(pickedUp({ status: "open", delivered: false })).toBe(false);
   });
 });
+
+describe("what the agent did since the last poll (#40)", () => {
+  const by = (number: number, status: PinStatus, statusBy: "user" | "agent", statusNote?: string) => ({ id: `p${number}`, number, status, statusBy, statusNote }) as Pin;
+
+  it("counts a pin the agent marked verified straight away as fixed, never the user's «Fjern»", () => {
+    const before = [by(1, "in_progress", "agent"), by(2, "fixed", "agent"), by(3, "open", "user")];
+    const after = [by(1, "verified", "agent"), by(2, "verified", "user"), by(3, "verified", "user")];
+    expect(newlyFixed(before, after).map((p) => p.number)).toEqual([1]);
+  });
+
+  it("tells of the agent's «avvist», with its note, and not of the user's own", async () => {
+    const { newlyRejected, rejectToast } = await import("@/lib/status");
+    const before = [by(1, "in_progress", "agent"), by(2, "open", "user"), by(3, "wontfix", "agent")];
+    const after = [by(1, "wontfix", "agent", "Fonten kommer fra temaet"), by(2, "wontfix", "user"), by(3, "wontfix", "agent")];
+    const rejected = newlyRejected(before, after);
+    expect(rejected.map((p) => p.number)).toEqual([1]);
+    expect(rejectToast(rejected[0]!)).toBe("Agenten avviste #1: Fonten kommer fra temaet");
+    expect(rejectToast({ number: 4 })).toBe("Agenten avviste #4");
+    expect(newlyRejected([], after)).toEqual([]); // the first load is not news
+  });
+});

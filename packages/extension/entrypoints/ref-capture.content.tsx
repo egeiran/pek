@@ -5,6 +5,7 @@
 // can type in it while you are in it: the note from another site is data, plan §12). Only the e2e build keeps it
 // open, for Playwright.
 import { createRoot, type Root } from "react-dom/client";
+import { isEscMessage, pressEsc } from "@/lib/esc";
 import { isArmMessage, isBoxOpenMessage, isInvokedMessage, refMode, requestArm, requestInvoked } from "@/lib/ref-mode";
 import { RefCapture } from "./content/RefCapture";
 import css from "./content/style.css?inline";
@@ -24,6 +25,8 @@ export default defineContentScript({
     const onMessage = (message: unknown, _sender: unknown, sendResponse: (answer: unknown) => void) => {
       if (isArmMessage(message)) requestArm();
       if (isInvokedMessage(message)) requestInvoked();
+      // Esc in the library panel (#40): the same as Esc here.
+      if (isEscMessage(message)) pressEsc();
       // Asked before the wake key or the icon toggles the mode (#40): with the box open, they only let Pek record.
       if (isBoxOpenMessage(message)) sendResponse(refMode.drafting);
     };

@@ -273,6 +273,30 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
 
 **Fjern** (kortet til en prikk, 28.11): setter `verified` på en fikset pin og `wontfix` på alt annet, med `PATCH /pins/:id`. Begge skjules overalt: på siden, i hooken og i `list_pins` (som standard). Filen blir liggende i `.pek/pins/`, så tallet brukes aldri om igjen, og «Angre» i toasten setter den gamle statusen tilbake. Ingen endring i dataformatet. Ekte sletting av gamle filer: se «Åpne spørsmål».
 
+**Esc, angre og hente tilbake** ([#40](https://github.com/egeiran/pek/issues/40) B, 6.12):
+- **Esc** følger én regel i begge vertene (`lib/esc.ts`): den lukker det øverste av Peks lag, uansett fokus. Rekkefølgen
+  er referanseboksen, velgeren, linjen for «＋ Flere», et felt på et kort, pin-boksen eller kortet (det som står
+  foran), pin-listen eller daemon-panelet, biblioteket, «Fanget her» og til slutt Pek-modus. En boks med tekst, flere
+  elementer eller vedlegg (og en referanseboks med notat, flere bilder eller bevegelse) lukkes med «Angre» i toasten,
+  som gir den tilbake. «＋ Flere» på en ny pin går tilbake til boksen, siden ingenting forsvinner. På en lagret pin
+  legges endringen bort, med «Angre». Mens bildene tas, stopper Esc lagringen. Med ingenting av Pek åpent er Esc sidens.
+  Bibliotekpanelet er en egen ramme som siden ikke hører. Der sender biblioteket Esc til fanen via background
+  (`escInLibrary`, bare fra egne sider), og fanen lukker det øverste laget som om Esc var trykket der. Notatfeltet på et
+  kort tar sin egen Esc.
+- **Toastene** (`lib/toast-queue.ts`) kommer én om gangen. Det pollingen har å si («fikset», «spør», «avvist», «velg»)
+  venter mens en toast med knapp står, og toasten viser «+N». Svaret på noe brukeren selv gjorde, kommer med en gang.
+- **«Angre» etter lagring:** toasten for en ny pin har «Angre» (`DELETE /pins/:id`, §5), som gir boksen tilbake med
+  teksten. Er pinen alt sendt til en økt eller eldre enn 2 minutter, sier toasten at den må fjernes med «Fjern».
+- **«Fjernet»** nederst i pin-listen (tavle 3 B): `wontfix` og `verified` endret de siste 14 dagene, nyeste først, med
+  «Fjernet av deg» eller «Avvist av agenten: «notat»» (`statusBy`). «Hent tilbake» gjør en `verified` fikset igjen og alt
+  annet åpent igjen (`reopen: "session"`). Agentens `wontfix` gir toasten «Agenten avviste #3: …», og en `verified`
+  fra agenten teller som fikset.
+- **«Ikke fikset»** på kortet til en fikset pin: «Hva er fortsatt galt?» (valgfritt), Enter åpner den igjen, og teksten
+  går i tråden som en linje fra brukeren. **«Sett tilbake i køen»** på en pin i `in_progress` (`reopen: "queue"`).
+- **Biblioteket:** blyanten på et kort gjør notatet og taggene til ett felt (som ved fanging, `#ord` blir tagger).
+  Notater fra andre sider forblir merket som data for agenten (`capturedOn`). «Avvis» på et forslag sletter først når
+  «Angre» er borte (8 s), eller når biblioteket lukkes.
+
 ### 7.6 Send til økt (M2, besluttet 27.11, spikes S7–S9)
 - **⌘ + Enter** i popoveren lagrer pinen og åpner en velger. Det samme gjør «Send til økt …» på kortet til en aktiv prikk.
 - Velgeren viser Claude-øktene i repoet fra `GET /sessions`: øktens tittel, det du sist skrev der, terminal/bakgrunn/annen
@@ -841,6 +865,11 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
     alltid et område (også det første draget fra lytteren), «Fanget her» over en reload, «N nye» for alle nye pins i
     fanen, aldri i inkognito. Et klikk på «Ta opp bevegelse» spør Chrome (`getMediaStreamId`) før nedtellingen; den
     ubrukte id-en står ikke i veien for opptaket etterpå (e2e). Sier Chrome nei, blir knappen grå igjen med en gang.
+  - [ ] B: Esc, angre og hente tilbake (§7.5): én Esc-regel med «Angre», toast-køen, «Angre» etter lagring, «Fjernet» med
+    «Hent tilbake», «Ikke fikset», «Sett tilbake i køen», agentens «avvist», notatet i biblioteket og «Avvis» med «Angre».
+    Protokoll 10 (§5). «＋ Flere» på en ny pin: Esc går tilbake til boksen (ingenting forsvinner); på en lagret pin legges
+    endringen bort med «Angre». Avvik fra beslutningen: bare toaster fra pollingen venter bak en «Angre»; svaret på det
+    du selv gjorde, kommer med en gang, ellers ventet «ny økt åpnes» opptil 10 sekunder.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på

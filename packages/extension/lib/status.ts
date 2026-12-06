@@ -56,10 +56,30 @@ export function removedStatus(status: PinStatus): PinStatus {
   return status === "fixed" ? "verified" : "wontfix";
 }
 
-/** Pins the agent marked fixed since the last poll, for the «Pin #3 er fikset» toast. */
+/**
+ * Pins the agent marked fixed since the last poll, for the «Pin #3 er fikset» toast: also one it marked verified
+ * straight away (#40). The user's own «Fjern» on a fixed pin (verified) is not news.
+ */
 export function newlyFixed(before: readonly Pin[], after: readonly Pin[]): Pin[] {
   const was = new Map(before.map((pin) => [pin.id, pin.status]));
-  return after.filter((pin) => pin.status === "fixed" && was.has(pin.id) && was.get(pin.id) !== "fixed");
+  return after.filter((pin) => {
+    if (!was.has(pin.id)) return false;
+    const previous = was.get(pin.id);
+    if (pin.status === "fixed") return previous !== "fixed";
+    return pin.status === "verified" && pin.statusBy === "agent" && previous !== "fixed" && previous !== "verified";
+  });
+}
+
+/** Pins the agent turned down since the last poll (#40): «Agenten avviste #3: …». Never the user's own «Fjern». */
+export function newlyRejected(before: readonly Pin[], after: readonly Pin[]): Pin[] {
+  const was = new Map(before.map((pin) => [pin.id, pin.status]));
+  return after.filter((pin) => pin.status === "wontfix" && pin.statusBy === "agent" && was.has(pin.id) && was.get(pin.id) !== "wontfix");
+}
+
+/** «Agenten avviste #3: Fonten kommer fra temaet». */
+export function rejectToast(pin: Pick<Pin, "number" | "statusNote">): string {
+  const note = pin.statusNote?.trim() ?? "";
+  return `Agenten avviste #${pin.number}${note ? `: ${note.length > 90 ? `${note.slice(0, 89)}…` : note}` : ""}`;
 }
 
 /** Pins where the agent just asked the user something (plan §7.10), for the «agenten spør» toast. */

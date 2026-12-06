@@ -19,6 +19,7 @@ import { editableText, fallbackComment, fallbackReason, sameText } from "@/lib/t
 import { deliveryLabel, nextPermission, PERMISSION_LABEL, pickerOptions, pinsLabel, sessionMeta, sessionPrompt, sessionTitle, type PickerOption } from "@/lib/picker";
 import { requestChainEntries } from "@/lib/probe-client";
 import { onModeToggle, pinMode } from "@/lib/mode";
+import { escLayer, onEscKey } from "@/lib/esc";
 import { useWakeShortcut } from "@/lib/ui/use-shortcut";
 import { reanchor } from "@/lib/reanchor";
 import { selectorFor } from "@/lib/selector";
@@ -26,12 +27,13 @@ import { textIndex, type TextIndex, type TextQuote } from "@/lib/text-quote";
 import { caretAt, describeText, holderOf, locateText, pointInRects, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { send, whileHidden } from "@/lib/send";
 import { ShiftHold } from "@/lib/shift-hold";
-import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking, newlyFixed, pickedUp, pinStateLabel, removedStatus, shownOnPage } from "@/lib/status";
+import { ACTIVE_STATUSES, askToast, daemonProblemAfter, fixedToast, newlyAsking, newlyFixed, newlyRejected, pickedUp, pinStateLabel, rejectToast, removedStatus, shownOnPage } from "@/lib/status";
 import { plainText, Rich } from "@/lib/ui/rich";
 import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, surfaceFor, type Surface, type Theme } from "@/lib/look";
-import { SIZES, TOAST_MS } from "@/lib/ui/sizes";
+import { SIZES } from "@/lib/ui/sizes";
+import { ToastView, useToasts } from "@/lib/ui/toast";
 import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PagePlusIcon, PenIcon, PinsIcon, PlusIcon, PointerIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon } from "@/lib/ui/icons";
-import { counts, elementsLabel, FILTER_LABEL, groupPins, pinWhere, routeUrl, type PinFilter } from "@/lib/pin-list";
+import { counts, elementsLabel, FILTER_LABEL, groupPins, pinWhere, removedLine, removedPins, REMOVED_DAYS, restoreOf, routeUrl, type PinFilter } from "@/lib/pin-list";
 import { useRailEdge } from "@/lib/ui/use-rail";
 import { Dock } from "./Dock";
 import { LikeButton, PickBar, PickFrames } from "./PickBar";
@@ -287,10 +289,15 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const anchored = useRef(false);
   const [pins, setPins] = useState<Pin[]>([]);
   const [repoState, setRepoState] = useState<RepoState | null>(null);
-  const [toast, setToast] = useState<Toast | null>(null);
+  // One toast at a time; one with a button stays its time, and the next waits (#40, lib/toast-queue.ts).
+  const { toasts, show: showToastNow, done: toastDone } = useToasts();
   const [openPin, setOpenPin] = useState<string | null>(null);
+  const openPinRef = useRef(openPin);
+  openPinRef.current = openPin;
   /** A dot's card and a draft with text can both be open: the one clicked last is on top. */
   const [front, setFront] = useState<"card" | "draft">("draft");
+  const frontRef = useRef(front);
+  frontRef.current = front;
   /** What is open beside the rail: the pin list (#30), or what is wrong with the daemon. */
   const [list, setList] = useState<"pins" | "daemon" | null>(null);
   /** The rail's edge (#30), the same on every site. */
@@ -323,9 +330,17 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const [locate, setLocate] = useState<string | null>(null);
   /** The user's comment being changed on a card or in the list (1.12): which pin, and the words so far. */
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  /** «Ikke fikset» (#40): the pin whose «Hva er fortsatt galt?» field is open, and what is typed there. */
+  const [notFixed, setNotFixed] = useState<{ id: string; text: string } | null>(null);
+  const notFixedRef = useRef(notFixed);
+  notFixedRef.current = notFixed;
+  /** «Fjernet de siste 14 dagene» at the bottom of the pin list (#40), folded out. */
+  const [showRemoved, setShowRemoved] = useState(false);
   const editingRef = useRef(editing);
   editingRef.current = editing;
   const focusEdit = useRef<string | null>(null);
+  /** The «Hva er fortsatt galt?» field to focus when it shows (#40). */
+  const focusNotFixed = useRef<string | null>(null);
   /** Pek cannot reach its daemon (down, no token, wrong token, too old): a warning on the rail (#26). */
   const [daemonProblem, setDaemonProblem] = useState<PekErrorCode | null>(null);
   const noteDaemon = useCallback((result: { ok: true } | { ok: false; error: PekErrorCode }) => {
@@ -449,11 +464,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
 
   const isOurs = useCallback((event: Event) => event.composedPath().includes(host), [host]);
 
-  const showToast = useCallback((text: string, action?: Toast["action"]) => {
-    const next: Toast = { text, action };
-    setToast(next);
-    setTimeout(() => setToast((current) => (current === next ? null : current)), action ? TOAST_MS.action : TOAST_MS.plain);
-  }, []);
+  /** `wait`: from the polling, so it waits behind a toast with a button (an «Angre») instead of taking its place. */
+  const showToast = useCallback((text: string, action?: Toast["action"], wait = false) => showToastNow(text, action, wait), [showToastNow]);
 
   // ---- repo + pins ----
 
@@ -484,6 +496,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     const here = (pin: Pin) => pathOf(pin.page.url) === location.pathname;
     const fixed = newlyFixed(pinsRef.current, result.data).filter(here);
     const asking = newlyAsking(pinsRef.current, result.data).filter(here);
+    // The agent turned one down (#40): say so, with its note; it is in «Fjernet» at the bottom of the list.
+    const rejected = newlyRejected(pinsRef.current, result.data);
     pinsRef.current = result.data;
     setPins(result.data);
     const question = asking[0];
@@ -500,8 +514,19 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             setList("pins");
           }
         },
-      });
-    } else if (fixed.length && !showFixedRef.current) showToast(fixedToast(fixed), { label: "Vis", run: () => setShowFixed(true) });
+      }, true);
+    }
+    // The toasts wait their turn (#40): an «Angre» is never taken away, and the question comes first.
+    for (const pin of rejected) {
+      showToast(rejectToast(pin), {
+        label: "Vis",
+        run: () => {
+          setShowRemoved(true);
+          setList("pins");
+        },
+      }, true);
+    }
+    if (fixed.length && !showFixedRef.current) showToast(fixedToast(fixed), { label: "Vis", run: () => setShowFixed(true) }, true);
   }, [showToast, noteDaemon]);
 
   /** Send the answer typed under the agent's question. */
@@ -575,6 +600,48 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     [showToast],
   );
 
+  /**
+   * «Hent tilbake», «Ikke fikset», «Sett tilbake i køen» (#40): open again, so an agent gets it. What the user wrote
+   * about what is still wrong goes in the pin's thread, as a line from them.
+   */
+  const reopenPin = useCallback(
+    async (pin: Pin, to: "session" | "queue", said?: string) => {
+      const result = await send("reopenPin", { id: pin.id, to });
+      if (!result.ok) return showToast(ERROR_TEXT[result.error]);
+      let updated = result.data;
+      const text = said?.trim();
+      if (text) {
+        const reply = await send("replyToPin", { id: pin.id, text });
+        if (reply.ok) updated = reply.data;
+        else showToast(ERROR_TEXT[reply.error]);
+      }
+      setPins((list) => list.map((p) => (p.id === updated.id ? updated : p)));
+      setNotFixed(null);
+      showToast(
+        updated.deliverTo
+          ? `#${updated.number} er åpen igjen: økten får den med neste melding der`
+          : `#${updated.number} er åpen igjen, i køen: neste økt hører om den`,
+      );
+    },
+    [showToast],
+  );
+
+  const reopenRef = useRef(reopenPin);
+  reopenRef.current = reopenPin;
+
+  /** «Hent tilbake» in «Fjernet»: fixed again if it was removed after the fix, else open again (lib/pin-list.ts). */
+  const restorePin = useCallback(
+    async (pin: Pin) => {
+      const how = restoreOf(pin);
+      if ("reopen" in how) return reopenPin(pin, how.reopen);
+      const result = await send("setPinStatus", { id: pin.id, status: how.status });
+      if (!result.ok) return showToast(ERROR_TEXT[result.error]);
+      setPins((list) => list.map((p) => (p.id === result.data.id ? result.data : p)));
+      showToast(`#${pin.number} er tilbake under «Fikset»`);
+    },
+    [reopenPin, showToast],
+  );
+
   useEffect(() => {
     void resolveRepo(true).then((state) => {
       if (state.repo) void refreshPins();
@@ -619,7 +686,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       for (const pick of result.data) {
         if (seenPicks.current.has(pick.id)) continue;
         seenPicks.current.add(pick.id);
-        showToast(`Agenten vil at du velger: «${pick.question}»`, { label: "Velg", run: () => requestPanel({ pick: pick.id }) });
+        showToast(`Agenten vil at du velger: «${pick.question}»`, { label: "Velg", run: () => requestPanel({ pick: pick.id }) }, true);
       }
     };
     void check();
@@ -1346,7 +1413,26 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         setFresh((list) => [...list.filter((id) => id !== result.data.id), result.data.id]);
         void send("freshPins", { op: "add", id: result.data.id });
         if (thenPick) void openPicker([result.data], rect);
-        else showToast(`Pin #${result.data.number}${current.more.length > 0 ? ` (${current.more.length + 1} elementer)` : ""} lagret i køen`);
+        else {
+          const saved = result.data;
+          showToast(`Pin #${saved.number}${current.more.length > 0 ? ` (${current.more.length + 1} elementer)` : ""} lagret i køen`, {
+            // «Angre» (#40): the pin goes again, and its box comes back with what was written (if no other is open).
+            label: "Angre",
+            run: () =>
+              void send("undoPin", { id: saved.id }).then((undone) => {
+                if (!undone.ok) return showToast(ERROR_TEXT[undone.error]);
+                setPins((list) => list.filter((pin) => pin.id !== saved.id));
+                setFresh((list) => list.filter((id) => id !== saved.id));
+                const back = { ...current, saving: false, error: undefined, errorDetail: undefined };
+                if (!draftRef.current && back.el.isConnected) {
+                  draftRef.current = back;
+                  setDraft(back);
+                  setFront("draft");
+                }
+                showToast(`Pin #${saved.number} er angret`);
+              }),
+          });
+        }
       } else {
         const latest = draftRef.current ?? current;
         setDraft({ ...latest, saving: false, error: result.error, errorDetail: result.message });
@@ -1525,6 +1611,80 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     } else setHover(null);
   }, [resolveRepo, hoverElement, elementAtPointer]);
   useEffect(() => onModeToggle(toggleMode), [toggleMode]);
+
+  // ---- Esc (#40, lib/esc.ts): one rule in both hosts. What this host has open, closed top first ----
+
+  /** Esc on a box: it closes; with words, more elements or references in it, «Angre» brings it back. */
+  const closeDraftEsc = useCallback(() => {
+    const current = draftRef.current;
+    if (!current) return;
+    draftRef.current = null;
+    cancelDraft();
+    // While it is being saved, Esc stops what can still be stopped (the pictures); nothing to bring back.
+    if (current.saving || !hasInput(current)) return;
+    showToast(current.mode === "edit" ? "Endringen er lagt bort" : "Utkastet er lukket", {
+      label: "Angre",
+      run: () => {
+        if (draftRef.current || extendRef.current) return showToast("Lagre eller avbryt den åpne boksen først");
+        if (!current.el.isConnected) return showToast("Elementet finnes ikke på siden lenger");
+        const back: Draft = { ...current, adding: false, saving: false };
+        draftRef.current = back;
+        setDraft(back);
+        setFront("draft");
+      },
+    });
+  }, [cancelDraft, showToast]);
+
+  /** Esc on more elements for a saved pin (#35): kept as it was; what was changed comes back with «Angre». */
+  const closeExtendEsc = useCallback(() => {
+    const current = extendRef.current;
+    if (!current || current.saving) return;
+    const els = extendEls.current;
+    setExtend(null);
+    if (unchanged(current)) return;
+    showToast("Endringen er lagt bort", {
+      label: "Angre",
+      run: () => {
+        if (draftRef.current || extendRef.current) return showToast("Lagre eller avbryt den åpne boksen først");
+        extendEls.current = els;
+        setExtend({ ...current, saving: false });
+      },
+    });
+  }, [showToast]);
+
+  const boxOpen = draft !== null;
+  const pickBarOpen = !!draft?.adding || extend !== null;
+  const fieldOpen = editing !== null || notFixed !== null;
+  const pickerOpen = picker !== null;
+  useEffect(() => {
+    escLayer("picker", pickerOpen ? () => closePicker() : null);
+  }, [pickerOpen, closePicker]);
+  useEffect(() => {
+    escLayer("pick-bar", pickBarOpen ? () => (extendRef.current ? closeExtendEsc() : setAdding(false)) : null);
+  }, [pickBarOpen, closeExtendEsc, setAdding]);
+  useEffect(() => {
+    escLayer("field", fieldOpen ? () => (notFixedRef.current ? setNotFixed(null) : setEditing(null)) : null);
+  }, [fieldOpen]);
+  useEffect(() => {
+    // The box or the card, whichever is in front; the other is next.
+    const close = () => {
+      if (draftRef.current && (frontRef.current === "draft" || !openPinRef.current)) closeDraftEsc();
+      else setOpenPin(null);
+    };
+    escLayer("pin", boxOpen || openPin !== null ? close : null);
+  }, [boxOpen, openPin, closeDraftEsc]);
+  useEffect(() => {
+    escLayer("list", list !== null ? () => setList(null) : null);
+  }, [list]);
+  useEffect(() => {
+    escLayer("mode", mode ? () => toggleMode() : null);
+  }, [mode, toggleMode]);
+  useEffect(
+    () => () => {
+      for (const layer of ["picker", "pick-bar", "field", "pin", "list", "mode"] as const) escLayer(layer, null);
+    },
+    [],
+  );
 
   // ---- window listeners (capture phase, so we run before the page's own handlers) ----
 
@@ -1742,16 +1902,17 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         if (event.key === "Shift" && !event.altKey && !event.metaKey && !event.ctrlKey) hold.down();
         else hold.typed();
       }
-      // «＋ Flere», or a saved pin being changed (#35): the box is away, so Esc and Enter are the bar's. The page's
-      // own (a modal, a form) do not see them.
-      // Not while a reference is being written, in the other host, or the picker is open: those keys are theirs.
-      if ((draftRef.current?.adding || extendRef.current) && !refMode.drafting && !refMode.armed && !pickerRef.current && event.isTrusted && !event.isComposing && (event.key === "Escape" || event.key === "Enter") && !(shadow.activeElement instanceof HTMLTextAreaElement)) {
+      // Esc closes the top of Pek's layers, in either host, whatever has focus (#40, lib/esc.ts).
+      if (onEscKey(event)) return;
+      // «＋ Flere», or a saved pin being changed (#35): the box is away, so Enter is the bar's («Ferdig»). The page's
+      // own (a modal, a form) does not see it.
+      // Not while a reference is being written, in the other host, or the picker is open: that key is theirs.
+      if ((draftRef.current?.adding || extendRef.current) && !refMode.drafting && !refMode.armed && !pickerRef.current && event.isTrusted && !event.isComposing && event.key === "Enter" && !(shadow.activeElement instanceof HTMLTextAreaElement)) {
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.repeat) return;
         if (!extendRef.current) setAdding(false);
-        else if (event.key === "Enter") void saveExtend(firstElement.current);
-        else if (!extendRef.current.saving) setExtend(null);
+        else void saveExtend(firstElement.current);
         return;
       }
       if (isOurs(event)) {
@@ -1760,13 +1921,18 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         if (!event.isTrusted) return;
         // The focused field, from our root (a closed root hides it from composedPath() here).
         const field = shadow.activeElement;
+        if (field instanceof HTMLTextAreaElement && field.dataset.reopenPin) {
+          if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            const pin = pinsRef.current.find((p) => p.id === field.dataset.reopenPin);
+            if (pin && !event.repeat) void reopenRef.current(pin, "session", notFixedRef.current?.text);
+          }
+          return;
+        }
         if (field instanceof HTMLTextAreaElement && field.dataset.editPin) {
           if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
             void saveComment(field.dataset.editPin);
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            setEditing(null);
           }
           return;
         }
@@ -1774,9 +1940,6 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
             if (replyArmed.current === field.dataset.replyPin) void sendReply(field.dataset.replyPin);
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            field.blur();
           }
           return;
         }
@@ -1785,10 +1948,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           return;
         }
         if (!draftRef.current) return;
-        if (event.key === "Escape") {
-          event.preventDefault();
-          cancelDraft();
-        } else if (event.key === "Enter" && !event.isComposing && (draftRef.current.mode === "edit" || !event.shiftKey)) {
+        if (event.key === "Enter" && !event.isComposing && (draftRef.current.mode === "edit" || !event.shiftKey)) {
           event.preventDefault();
           if (event.repeat) return; // a held ⏎ that just closed «＋ Flere» must not also save
           if (draftRef.current.mode === "edit") void applyEdit();
@@ -1800,15 +1960,6 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         if (hoverRef.current) setHover(null);
         return;
       }
-      if (event.key === "Escape" && modeRef.current && event.isTrusted) {
-        // Esc closes an empty draft, then ends Pek-modus. The page's own Esc (a modal) does not see it.
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (draftRef.current) {
-          if (!hasInput(draftRef.current)) cancelDraft();
-        } else toggleMode();
-        return;
-      }
       if (event.key === "Alt") {
         clearTimeout(altTimer.current);
         if (event.isTrusted) setAltHeld(true);
@@ -1816,8 +1967,6 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       if (event.key === "Alt" && !draftRef.current) {
         void resolveRepo();
         hoverElement(elementAtPointer());
-      } else if (event.key === "Escape" && draftRef.current && !hasInput(draftRef.current)) {
-        cancelDraft();
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
@@ -2230,6 +2379,109 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       </span>
     </label>
   );
+  /** «Ikke fikset» (#40): what is still wrong, if you want to say; Enter opens the pin again, Esc leaves it fixed. */
+  const notFixedField = (pin: Pin) => (
+    <label className="pek-edit" data-testid="not-fixed">
+      <textarea
+        ref={(el) => {
+          if (el && focusNotFixed.current === pin.id) {
+            focusNotFixed.current = null;
+            el.focus();
+          }
+        }}
+        data-reopen-pin={pin.id}
+        className="pek-edit__input"
+        rows={2}
+        maxLength={LIMITS.message}
+        placeholder="Hva er fortsatt galt? (valgfritt)"
+        value={notFixed?.id === pin.id ? notFixed.text : ""}
+        onChange={(event) => {
+          const text = ownEdit(`not-fixed:${pin.id}`, notFixedRef.current?.text ?? "", event);
+          if (text !== null) setNotFixed((current) => (current && current.id === pin.id ? { ...current, text } : current));
+        }}
+      />
+      <span className="pek-keys">
+        <span className="pek-keys__k"><Kbd>⏎</Kbd>åpne igjen</span>
+        <span className="pek-keys__k pek-keys__end"><Kbd>esc</Kbd></span>
+      </span>
+    </label>
+  );
+  /** A fixed pin can be opened again (#40), and one an agent took but left can go back to the queue. */
+  const reviveButton = (pin: Pin) =>
+    pin.status === "fixed" && notFixed?.id !== pin.id ? (
+      <button
+        type="button"
+        className="pek-button"
+        data-testid="not-fixed-open"
+        title="Ikke fikset: åpne pinen igjen, så agenten får den"
+        tabIndex={-1}
+        onClick={(event) => {
+          if (!realPointerClick(event)) return;
+          focusNotFixed.current = pin.id;
+          setNotFixed({ id: pin.id, text: "" });
+        }}
+      >
+        Ikke fikset
+      </button>
+    ) : pin.status === "in_progress" ? (
+      <button
+        type="button"
+        className="pek-button pek-button--ghost"
+        data-testid="requeue"
+        title="Sett tilbake i køen: tatt av en økt som ikke jobber med den lenger? Neste økt hører om den"
+        tabIndex={-1}
+        onClick={(event) => {
+          if (realPointerClick(event)) void reopenPin(pin, "queue");
+        }}
+      >
+        Sett tilbake i køen
+      </button>
+    ) : null;
+  /** «Fjernet de siste 14 dagene» at the bottom of the pin list (#40, board 3 B), with «Hent tilbake». */
+  const removedSection = (removed: Pin[]) => (
+    <section className="pek-pins__removed" data-testid="removed">
+      <button
+        type="button"
+        className="pek-pins__removed-toggle"
+        data-testid="removed-toggle"
+        aria-expanded={showRemoved}
+        tabIndex={-1}
+        onClick={(event) => {
+          if (realPointerClick(event)) setShowRemoved((open) => !open);
+        }}
+      >
+        {showRemoved ? "▾" : "▸"} Fjernet de siste {REMOVED_DAYS} dagene ({removed.length})
+      </button>
+      {showRemoved && (
+        <ul>
+          {removed.map((pin) => (
+            <li key={pin.id} data-pin-id={pin.id} className="pek-pins__row" data-testid="removed-row">
+              <div className="pek-pins__line pek-pins__removed-line">
+                <span className="pek-card__num">#{pin.number}</span>
+                {/* Generated content, as the rest of the list: window.find() in the page does not reach it. */}
+                <span className="pek-pins__comment pek-gen" data-t={pin.comment} aria-hidden="true" />
+                <span className="pek-pins__meta" aria-hidden="true">
+                  <span className="pek-pins__where pek-gen" data-t={removedLine(pin)} />
+                </span>
+                <button
+                  type="button"
+                  className="pek-button pek-button--sm"
+                  data-testid="restore"
+                  aria-label={`Hent tilbake #${pin.number}`}
+                  tabIndex={-1}
+                  onClick={(event) => {
+                    if (realPointerClick(event)) void restorePin(pin);
+                  }}
+                >
+                  Hent tilbake
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
   /** «Endre» on a pin that is still to be done. */
   const editButton = (pin: Pin) =>
     ACTIVE_STATUSES.includes(pin.status) && editing?.id !== pin.id ? (
@@ -2330,6 +2582,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
    * whole page): a click opens its thread and actions here. On another page: a click goes there.
    */
   const groups = list === "pins" ? groupPins(pins, path, pinFilter) : null;
+  const removedNow = list === "pins" ? removedPins(pins) : [];
   // The list's own order, for ⇧-click; a pick counts only while its pin is shown (another filter, a refresh).
   const shownOrder = groups ? [...groups.here, ...groups.elsewhere.flatMap((group) => group.pins)].map((pin) => pin.id) : [];
   const pickedShown = shownOnly(picked, shownOrder);
@@ -2399,6 +2652,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         {open && (
           <div className="pek-pins__detail">
             {editing?.id === pin.id && commentEditor(pin)}
+            {notFixed?.id === pin.id && notFixedField(pin)}
             {pin.statusNote && (
               <p className="pek-card__note">
                 <SparkIcon />
@@ -2408,6 +2662,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             {thread(pin)}
             <div className="pek-card__actions">
               <span style={{ marginLeft: "auto" }} />
+              {reviveButton(pin)}
               {editButton(pin)}
               {ACTIVE_STATUSES.includes(pin.status) && (
                 <button
@@ -2637,6 +2892,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           <ul>{group.pins.map((pin) => pinRow(pin, false))}</ul>
         </section>
       ))}
+      {removedNow.length > 0 && removedSection(removedNow)}
       {pickedPins.length > 0 && bulkBar(pickedPins)}
     </div>
   );
@@ -2776,6 +3032,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             </button>
           </div>
           {editing?.id === openPinData.id ? commentEditor(openPinData) : <p className="pek-card__comment">{openPinData.comment}</p>}
+          {notFixed?.id === openPinData.id && notFixedField(openPinData)}
           {(openPinData.moreElements?.length ?? 0) > 0 && (
             <p className="pek-card__meta" data-testid="card-elements">
               <span>{elementsNote(openPinData)}</span>
@@ -2802,6 +3059,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
             </p>
           )}
           <div className="pek-card__actions">
+            {reviveButton(openPinData)}
             {editButton(openPinData)}
             {openPinData.target.kind === "element" && ACTIVE_STATUSES.includes(openPinData.status) && (
               <button
@@ -3270,28 +3528,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       {/* Pek-modus (#30): a thin lime line round the window, and the mode button lit on the rail. */}
       {mode && <div className="pek-frame" data-kind="pin" data-testid="mode-frame" role="status" aria-label="Pek-modus er på: esc avslutter" />}
 
-      {toast && (
-        <div className="pek-toast" data-surface={surfaceAt(innerWidth / 2, innerHeight - 44)} role="status">
-          <span className="pek-toast__text">
-            <Rich text={toast.text} />
-          </span>
-          {toast.action && (
-            <button
-              type="button"
-              className="pek-toast__action pek-button pek-button--soft pek-button--sm pek-button--round"
-              tabIndex={-1}
-              onClick={(event) => {
-                if (!realPointerClick(event)) return;
-                const run = toast.action?.run;
-                setToast(null);
-                run?.();
-              }}
-            >
-              {toast.action.label}
-            </button>
-          )}
-        </div>
-      )}
+      <ToastView toasts={toasts} done={toastDone} surface={surfaceAt(innerWidth / 2, innerHeight - 44)} />
     </div>
   );
 }

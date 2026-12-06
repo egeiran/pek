@@ -1405,7 +1405,9 @@ async function main(): Promise<void> {
     const pickId = /pick_id: (p_[A-Za-z0-9]+)/.exec(asked.content[0]?.text ?? "")?.[1];
     assert(pickId, `pick id in ${asked.content[0]?.text}`);
     const action = page.locator("pek-overlay .pek-toast__action", { hasText: "Velg" });
-    await action.waitFor({ timeout: 8000 });
+    // The save's «Angre» is still up: the question waits behind it, and the toast says «+1» (#40 B).
+    await page.locator("pek-overlay [data-testid=toast-more]").waitFor({ timeout: 8000 });
+    await action.waitFor({ timeout: 16_000 });
     assert((await page.locator("pek-overlay .pek-toast__text").textContent())?.includes("Hvilken av disse?"), "the question in the toast");
     await action.click();
     const library = page.frameLocator("pek-refs .pek-bank__frame");
@@ -1580,6 +1582,12 @@ async function main(): Promise<void> {
     assert((await panel.innerText()).includes("hele siden"), "«Fanget her» lists it");
     await panel.locator("[data-testid=captured-undo]").first().click();
     await waitFor("undone", () => refsOnDisk().length === before);
+    // Esc closes the top layer first (#40): «Fanget her», then the mode.
+    if (await panel.count()) {
+      await other.keyboard.press("Escape");
+      await waitFor("«Fanget her» closes first", async () => (await panel.count()) === 0);
+      assertEqual(await other.locator("pek-refs [data-testid=rail]").count(), 1, "the mode stays");
+    }
     await other.keyboard.press("Escape");
     await waitFor("mode off", async () => (await other.locator("pek-refs [data-testid=rail]").count()) === 0);
     await other.close();
@@ -2059,6 +2067,12 @@ async function main(): Promise<void> {
     await waitFor("a whole-page draft with both", async () => (await app.locator('pek-overlay .pek-ref-chip[data-attached="true"]').count()) === 2, 8000);
     await app.locator('pek-refs .pek-bank [aria-label="Lukk biblioteket"]').click();
     await app.locator("pek-overlay .pek-popover textarea").click();
+    // Only references and no words is still something (#40): Esc closes it with «Angre», which brings both back.
+    await app.keyboard.press("Escape");
+    await waitFor("the draft closed", async () => (await app.locator("pek-overlay .pek-popover textarea").count()) === 0);
+    await app.locator("pek-overlay .pek-toast__action", { hasText: "Angre" }).click();
+    await waitFor("back with both", async () => (await app.locator('pek-overlay .pek-ref-chip[data-attached="true"]').count()) === 2, 8000);
+    await app.locator("pek-overlay .pek-popover textarea").click();
     await app.keyboard.press("Escape");
     await waitFor("the draft closed", async () => (await app.locator("pek-overlay .pek-popover textarea").count()) === 0);
   });
@@ -2511,6 +2525,10 @@ async function main(): Promise<void> {
     await app.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await app.waitForTimeout(400);
     assertEqual(await app.locator("pek-overlay .pek-popover textarea").count(), 0, "no pin box on the library");
+    // Esc closes the top layer first (#40): the library, then the mode.
+    await app.keyboard.press("Escape");
+    await waitFor("the library closes first", async () => (await app.locator("pek-refs [data-testid=bank-panel]").count()) === 0);
+    assertEqual(await modePill.count(), 1, "the mode stays");
     await app.keyboard.press("Escape");
     await waitFor("mode off", async () => (await modePill.count()) === 0);
   });
@@ -2606,6 +2624,164 @@ async function main(): Promise<void> {
     await waitFor("undone", () => refsOnDisk().length === before);
     assertEqual(await app.locator("pek-overlay .pek-popover textarea").count(), 0, "no pin box from the toast");
     await app.keyboard.press("Escape");
+    await waitFor("mode off", async () => (await modePill.count()) === 0);
+  });
+
+  // ---------- #40 B: Esc, undo and getting things back ----------
+  const toastAction = (page: Page, host: string, label: string) => page.locator(`${host} .pek-toast__action`, { hasText: label });
+  const toastText = (page: Page, host: string) => page.locator(`${host} .pek-toast__text`).textContent({ timeout: 300 }).catch(() => "");
+  const onDisk = (id: string) => pinsOnDisk().find((pin) => pin.id === id);
+
+  await step("#40 B: Esc closes the top of Pek's layers whatever has focus; a box with words comes back with «Angre»", async () => {
+    await openHere("/");
+    await altClick(app, "section h1");
+    const field = app.locator("pek-overlay .pek-popover textarea");
+    await app.keyboard.type("ikke glem meg");
+    await field.evaluate((el) => (el as HTMLTextAreaElement).blur()); // focus on the page, not in the box
+    await app.keyboard.press("Escape");
+    await waitFor("the box closed", async () => (await field.count()) === 0);
+    await waitFor("it says so", async () => (await toastText(app, "pek-overlay"))?.includes("Utkastet er lukket"));
+    await toastAction(app, "pek-overlay", "Angre").click();
+    await field.waitFor();
+    assertEqual(await field.inputValue(), "ikke glem meg", "the words are back");
+    // The pin list is the next layer, the mode the last.
+    await app.keyboard.press("Escape");
+    await waitFor("the box closed again", async () => (await field.count()) === 0);
+    await pekMode(worker, APP);
+    await modePill.waitFor();
+    await app.locator("pek-overlay [data-testid=pins]").click();
+    await app.locator("pek-overlay [data-testid=pins-panel]").waitFor();
+    await app.keyboard.press("Escape");
+    await waitFor("the list closed first", async () => (await app.locator("pek-overlay [data-testid=pins-panel]").count()) === 0);
+    assertEqual(await modePill.count(), 1, "the mode stays");
+    await app.keyboard.press("Escape");
+    await waitFor("then the mode", async () => (await modePill.count()) === 0);
+  });
+
+  await step("#40 B: «Angre» right after saving takes the pin away again, and its box comes back with the words", async () => {
+    await openHere("/");
+    const before = pinsOnDisk().length;
+    await altClick(app, "section h1");
+    await app.keyboard.type("angre meg");
+    await app.keyboard.press("Enter");
+    await waitFor("saved", () => pinsOnDisk().length === before + 1);
+    await toastAction(app, "pek-overlay", "Angre").click();
+    await waitFor("the pin file is gone", () => pinsOnDisk().length === before);
+    const field = app.locator("pek-overlay .pek-popover textarea");
+    await field.waitFor();
+    assertEqual(await field.inputValue(), "angre meg", "the box is back with the words");
+    await field.focus();
+    await app.keyboard.press("Meta+A");
+    await app.keyboard.press("Backspace");
+    await app.keyboard.press("Escape");
+    await waitFor("box closed", async () => (await field.count()) === 0);
+  });
+
+  await step("#40 B: «Angre» survives a toast from the polling: that one waits, the toast says «+1», and it comes after", async () => {
+    await openHere("/");
+    const removed = await saveAPin(app, "section h1", "fjernes og angres");
+    const fixed = await saveAPin(app, "text=Se utvalget", "fikses av agenten");
+    await dot(app, removed.number).click();
+    await app.locator("pek-overlay .pek-card [data-testid=remove]").click();
+    await waitFor("removed", () => onDisk(removed.id)?.status === "wontfix");
+    await waitFor("its «Angre»", async () => (await toastText(app, "pek-overlay"))?.includes(`Pin #${removed.number} fjernet`));
+    await mcp.callTool({ name: "set_status", arguments: { id: fixed.id, status: "fixed", note: "Gjort" } });
+    await waitFor("the polling's toast waits", async () => (await app.locator("pek-overlay [data-testid=toast-more]").count()) === 1, 8000);
+    assert((await toastText(app, "pek-overlay"))?.includes("fjernet"), "the «Angre» is still up");
+    await toastAction(app, "pek-overlay", "Angre").click();
+    await waitFor("back", () => onDisk(removed.id)?.status === "open");
+    await waitFor("then the fixed one", async () => (await toastText(app, "pek-overlay"))?.includes(`Pin #${fixed.number} er fikset`), 8000);
+  });
+
+  await step("#40 B: «Fjernet» lists what you removed and what the agent turned down; «Hent tilbake», «Ikke fikset» and «Sett tilbake i køen» open a pin again", async () => {
+    await openHere("/");
+    const mine = await saveAPin(app, "section h1", "fjernes av meg");
+    const theirs = await saveAPin(app, "text=Se utvalget", "avvises av agenten");
+    await dot(app, mine.number).click();
+    await app.locator("pek-overlay .pek-card [data-testid=remove]").click();
+    await waitFor("removed", () => onDisk(mine.id)?.status === "wontfix");
+    await mcp.callTool({ name: "set_status", arguments: { id: theirs.id, status: "wontfix", note: "Fonten kommer fra temaet" } });
+    // It waits behind the «Angre» for the removal (up to 10 s).
+    await waitFor("the agent's «avvist» is told", async () => (await toastText(app, "pek-overlay"))?.includes(`Agenten avviste #${theirs.number}: Fonten kommer fra temaet`), 16_000);
+    await toastAction(app, "pek-overlay", "Vis").click();
+    const removedRow = (id: string) => app.locator(`pek-overlay [data-testid=removed-row][data-pin-id="${id}"]`);
+    await removedRow(theirs.id).waitFor();
+    assertEqual(await removedRow(theirs.id).locator(".pek-pins__where").getAttribute("data-t"), "Avvist av agenten: «Fonten kommer fra temaet»", "the agent's note");
+    assertEqual(await removedRow(mine.id).locator(".pek-pins__where").getAttribute("data-t"), "Fjernet av deg", "the user's own");
+    await removedRow(theirs.id).locator("[data-testid=restore]").click();
+    await waitFor("open again, in the queue", () => {
+      const pin = onDisk(theirs.id);
+      return pin?.status === "open" && pin.statusBy === "user" && !pin.delivered && !pin.deliverTo;
+    });
+    await app.keyboard.press("Escape"); // the list
+
+    // «Ikke fikset»: the agent says it is fixed; it is not.
+    await mcp.callTool({ name: "set_status", arguments: { id: theirs.id, status: "fixed", note: "Mindre font" } });
+    await waitFor("fixed", () => onDisk(theirs.id)?.status === "fixed");
+    await app.locator("pek-overlay [data-testid=pins]").click();
+    await app.locator('pek-overlay .pek-pins__filter[data-filter="fixed"]').click();
+    await app.locator(`pek-overlay .pek-pins__row[data-pin-id="${theirs.id}"] [data-testid=pin-row]`).click();
+    await app.locator("pek-overlay .pek-card [data-testid=not-fixed-open]").click();
+    await app.locator("pek-overlay [data-testid=not-fixed] textarea").waitFor();
+    await app.keyboard.type("fortsatt for stor");
+    await app.keyboard.press("Enter");
+    await waitFor("open again, with the words in its thread", () => {
+      const pin = onDisk(theirs.id);
+      return pin?.status === "open" && !pin.delivered && pin.thread.at(-1)?.from === "user" && pin.thread.at(-1)?.text === "fortsatt for stor";
+    });
+
+    // Its card is still open: Esc closes it (the field went with Enter).
+    await app.keyboard.press("Escape");
+    await waitFor("the card closed", async () => (await app.locator("pek-overlay .pek-card").count()) === 0);
+
+    // «Sett tilbake i køen»: an agent took it and left it.
+    await mcp.callTool({ name: "set_status", arguments: { id: theirs.id, status: "in_progress" } });
+    await waitFor("in progress", () => onDisk(theirs.id)?.status === "in_progress");
+    await waitFor("its dot says so", async () => (await dot(app, theirs.number).getAttribute("data-status")) === "in_progress", 8000);
+    await dot(app, theirs.number).click();
+    await app.locator("pek-overlay .pek-card [data-testid=requeue]").click();
+    await waitFor("in the queue again", () => {
+      const pin = onDisk(theirs.id);
+      return pin?.status === "open" && !pin.deliverTo && !pin.delivered;
+    });
+  });
+
+  await step("#40 B: Esc on a reference box with a note closes it with «Angre», which brings the note back; the library changes a note", async () => {
+    await openHere("/");
+    await refClick(app, "section h1");
+    await app.keyboard.type("husk notatet");
+    await app.keyboard.press("Escape");
+    await waitFor("box closed", async () => (await app.locator("pek-refs .pek-ref-popover").count()) === 0);
+    await toastAction(app, "pek-refs", "Angre").click();
+    const note = app.locator("pek-refs .pek-ref-popover textarea");
+    await note.waitFor();
+    assertEqual(await note.inputValue(), "husk notatet", "the note is back");
+    await note.focus();
+    await app.keyboard.press("Meta+A");
+    await app.keyboard.press("Backspace");
+    await app.keyboard.press("Escape");
+    await waitFor("box closed", async () => (await note.count()) === 0);
+
+    // The note and #tags on a card in the library (#40: «Fanget her» says they are changed there).
+    await pekMode(worker, APP);
+    await modePill.waitFor();
+    await app.locator("pek-overlay [data-testid=rail-library]").click();
+    const library = app.frameLocator("pek-refs .pek-bank__frame");
+    const card = library.locator("[data-testid=library-card]").first();
+    await card.waitFor({ timeout: 8000 });
+    const id = await card.getAttribute("data-id");
+    await card.locator("[data-testid=library-edit-note]").click();
+    const field = card.locator("[data-testid=library-note-editor] textarea");
+    await field.waitFor();
+    await field.press("Meta+A");
+    await field.pressSequentially("ny tanke #ny");
+    await field.press("Enter");
+    await waitFor("changed in the bank", () => {
+      const ref = refsOnDisk().find((r) => r.id === id);
+      return ref?.note === "ny tanke" && ref.tags.includes("ny");
+    });
+    await app.keyboard.press("Escape"); // the library
+    await app.keyboard.press("Escape"); // the mode
     await waitFor("mode off", async () => (await modePill.count()) === 0);
   });
 

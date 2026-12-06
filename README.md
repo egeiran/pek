@@ -109,7 +109,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 | **⌥⇧P** | Pek-modus i fanen: pek uten å holde ⌥. Klikk et element, dra over tekst for ordene, eller dra fra tomrom for et område. På localhost blir det pins, på andre sider referanser. Siden får ingen klikk (scroll virker). **Esc** eller ⌥⇧P igjen avslutter |
 | **Enter** | Lagre pinen i repoets kø |
 | **⌘ + Enter** | Lagre og send til en Claude-økt (↑↓ velg, Tab bytter tillatelser for en ny økt, Esc lar den ligge i køen) |
-| **Esc** | Avbryt |
+| **Esc** | Lukker det øverste av Peks lag, uansett hvor fokus er: boksen, så kortet, listen eller biblioteket, så Pek-modus. En boks med tekst, flere elementer eller vedlegg kommer tilbake med «Angre» i toasten. Er ingenting av Pek åpent, er Esc sidens |
 | **⌥⇧ + klikk** (eller **⌥⇧ + dra**) | Lagre elementet (eller området) som referanse i banken. På localhost alltid; på andre sider etter ⌥⇧P, eller med «Fang på alle sider» |
 | Klikk et bilde under «som denne» i pin-popoveren | Legg en referanse fra banken ved pinen (raden scroller sidelengs; «alle» åpner biblioteket) |
 | Klikk **Pek-ikonet** i verktøylinjen | Pek-modus i fanen, som ⌥⇧P |
@@ -138,14 +138,27 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   bilde med de samme tallene.
 - **Flere bilder i én referanse:** det samme på andres sider. Det blir ett kort i biblioteket, med ett notat, og
   agenten får alle bildene. Pek ruller til dem som ikke syns, når du lagrer, og tilbake igjen.
-- **Mange om gangen:** pinsene du lager i Pek-modus, venter på skinnen som en lime knapp med tallet på dem. Den sender
+- **Mange om gangen:** pinsene du lager i fanen (i Pek-modus eller med ⌥), venter på skinnen som en lime knapp med tallet på dem. Den sender
   alle til én økt, også til én ny Terminal-økt. I pin-listen har hver pin en boks (⇧-klikk velger alle imellom), og
   øverst står «Velg alle»; de valgte kan sendes, fjernes (med én «Angre») eller få en referanse fra biblioteket.
 - **Kortet** på en prikk viser kommentaren, agentens notat og tråden, og har knapper for å sende pinen til en økt og
   fjerne den. For en sendt pin står det hvor den er og hva økten gjør nå («levert til «Pek #3» · jobber»). Har agenten spurt, klikker du i svarfeltet (eller «Svar» i toasten), skriver og trykker Enter.
+- **Angre og hente tilbake:**
+  - Rett etter at du har lagret en pin, har toasten «Angre». Den tar pinen bort igjen og gir deg boksen med teksten
+    tilbake, så lenge ingen økt har fått den (to minutter).
+  - «Fjern» har «Angre» i toasten.
+  - Nederst i pin-listen står «Fjernet de siste 14 dagene»: det du fjernet, og det agenten avviste, med notatet.
+    «Hent tilbake» gjør en avvist pin åpen igjen (økten den var sendt til, får den hvis den fortsatt kjører, ellers
+    går den i køen). En pin du fjernet etter at den var fikset, kommer tilbake som fikset.
+  - En fikset pin har «Ikke fikset» på kortet: skriv gjerne hva som er galt, og trykk Enter. Pinen er åpen igjen, og
+    det du skrev står i tråden.
+  - En pin en agent har begynt på, har «Sett tilbake i køen», for når økten ikke jobber med den lenger.
+  - Avviser agenten en pin, sier en toast det, med notatet.
+- **Toastene** kommer én om gangen. Mens en toast med en knapp står («Angre», «Svar», «Vis»), venter det pollingen har
+  å si, og toasten viser «+1»; en «Angre» tas aldri bort før tiden er ute. Svaret på noe du selv gjorde, kommer med en gang.
 - **Biblioteket** er et flytende panel over siden (siden beholder bredden): dra det i toppen, slipp det nær en kant så
   fester det seg dit, fold det til en pille. Søk i notater, beskrivelser, tagger og sider, filtrer på tagg, merk
-  «behold», slett, og se hva som utløper snart. Har du en pin under arbeid, legger et klikk på et bilde det ved pinen.
+  «behold», endre notatet og taggene (blyanten), slett, og se hva som utløper snart. «Avvis» på et forslag har «Angre». Har du en pin under arbeid, legger et klikk på et bilde det ved pinen.
   Boksen på et kort velger det (⇧-klikk velger alle imellom). De valgte kan få en `#tagg` på eller av, «behold», slettes
   med én bekreftelse, eller legges ved utkastet. Uten utkast lager «Ny pin med disse» en pin for hele siden med dem på,
   som du sender til en økt.
