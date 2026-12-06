@@ -833,7 +833,7 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
   (`#rrggbb`) og font, siden Pek ikke kan hente et bilde (§5, §6, §7.11, §12). Skillene ber agenten fylle dem ut.
 - [ ] Inkonsekvenser: det Pek tilbyr, skal virke der det tilbys ([#40](https://github.com/egeiran/pek/issues/40), 5.12),
   i åtte PR-er (A–H), med #39 (G) og #5 (H).
-  - [ ] A: påkalling og de to vertene (bygget og testet, venter på brukerens sjekk med en ekte ⌥⇧P). Bevegelsesknappen er grå med «Opptak krever ⌥⇧P i fanen» til tasten eller ikonet er
+  - [x] A: påkalling og de to vertene ([#41](https://github.com/egeiran/pek/pull/41), 6.12; sjekket med en ekte ⌥⇧P). Bevegelsesknappen er grå med «Opptak krever ⌥⇧P i fanen» til tasten eller ikonet er
     brukt, og tasten og ikonet gir bare tillatelsen mens en boks er åpen (§7.11). Den ekte snarveien i tekstene. Begge
     vertene er Peks (bibliotekets topplinje starter ingen pin). Et klikk med en boks åpen i Pek-modus når aldri siden: en
     tom boks viker, en med innhold blir stående og sier det, likt i begge vertene. Tekstreferanser fra en markering, ⌥⇧-dra
