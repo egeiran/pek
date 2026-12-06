@@ -30,8 +30,14 @@ import { RefError, type ImageVariant, type ReferenceCopy, type RefStore } from "
 import { readTaste, writeTaste } from "./taste.js";
 import type { Resolver } from "./resolve.js";
 import type { SessionDirectory } from "./sessions.js";
-import { PinStore, StoreError } from "./store.js";
+import { MAX_PIN_FILMSTRIP_BYTES, MAX_SCREENSHOT_BYTES, PinStore, StoreError } from "./store.js";
 import { EditError, type TextEdits } from "./text-edit.js";
+
+/**
+ * A pin's picture and its motion (#40 F) at their caps, base64-encoded (4 bytes per 3), with room for the rest of the
+ * body: the pin's own fields are well under 1 MB.
+ */
+export const DEFAULT_MAX_BODY_BYTES = Math.ceil(((MAX_SCREENSHOT_BYTES + MAX_PIN_FILMSTRIP_BYTES) * 4) / 3) + 2 * 1024 * 1024;
 
 /**
  * Bumped when the API changes in a way the hook or the extension depends on. `pek doctor` compares
@@ -205,7 +211,7 @@ export function createPekServer(options: ServerOptions): Server {
     const repo = await resolver.resolve(origin);
     return repo ? { repo, cwd: repo } : null;
   }
-  const maxBodyBytes = options.maxBodyBytes ?? 20 * 1024 * 1024;
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const log = options.log ?? (() => {});
   const tokenDigest = digest(options.token);
 

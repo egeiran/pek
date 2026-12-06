@@ -108,11 +108,16 @@ export class DaemonClient {
     return this.json("POST", `/pins/${encodeURIComponent(id)}/replies`);
   }
 
-  /** The pin's own screenshot, or with `reference` (1-based) that reference's image, filmstrip or `item`-th picture. */
-  async screenshot(id: string, reference?: { n: number; filmstrip?: boolean; item?: number }): Promise<Buffer> {
-    const query = reference
-      ? `?${new URLSearchParams({ reference: String(reference.n), ...(reference.filmstrip ? { filmstrip: "1" } : {}), ...(reference.item ? { item: String(reference.item) } : {}) })}`
-      : "";
+  /**
+   * The pin's own screenshot, or with `filmstrip` its motion (#40 F). With `reference` (1-based): that reference's
+   * image, its filmstrip, or its `item`-th picture.
+   */
+  async screenshot(id: string, which: { reference?: number; filmstrip?: boolean; item?: number } = {}): Promise<Buffer> {
+    const params = new URLSearchParams();
+    if (which.reference !== undefined) params.set("reference", String(which.reference));
+    if (which.filmstrip) params.set("filmstrip", "1");
+    if (which.reference !== undefined && which.item) params.set("item", String(which.item));
+    const query = params.toString() ? `?${params}` : "";
     const response = await this.request("GET", `/pins/${encodeURIComponent(id)}/screenshot${query}`);
     return Buffer.from(await response.arrayBuffer());
   }

@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { writeFileAtomic } from "./fs-util.js";
 import { ensureExcluded } from "./git.js";
 import { isValidPinId, newPinId } from "./ids.js";
-import type { ReferenceCopy } from "./refs.js";
+import { MAX_IMAGE_BYTES, type ReferenceCopy } from "./refs.js";
 import { findRepoRoot } from "./repo-root.js";
 
 /** A session that has not prompted for this long is forgotten (it is told about the queue again). */
@@ -44,6 +44,8 @@ export const UNDO_CREATE_MS = 2 * 60 * 1000;
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
+/** The pin's motion (#40 F): the same cap as a reference's filmstrip. */
+export const MAX_PIN_FILMSTRIP_BYTES = MAX_IMAGE_BYTES.filmstrip;
 
 export class StoreError extends Error {
   constructor(
@@ -126,7 +128,7 @@ export class PinStore {
    */
   async create(repo: string, input: PinCreate, copies: readonly ReferenceCopy[] = []): Promise<Pin> {
     const png = this.decodeScreenshot(input.screenshotPngBase64);
-    const strip = this.decodeScreenshot(input.filmstripPngBase64);
+    const strip = this.decodePng(input.filmstripPngBase64, "filmstrip");
     return this.withLock(repo, async () => {
       await this.assertPekDirSafe(repo);
       await mkdir(this.pinsDir(repo), { recursive: true });
@@ -447,12 +449,17 @@ export class PinStore {
 
   /** A screenshot as PNG bytes; null when there is none, or it is too big. */
   private decodeScreenshot(base64: string | undefined): Buffer | null {
+    return this.decodePng(base64, "screenshot");
+  }
+
+  /** The pin's picture or its motion (#40 F), each with its own cap. Not a PNG: 400, the client sent something else. */
+  private decodePng(base64: string | undefined, kind: "screenshot" | "filmstrip"): Buffer | null {
     if (!base64) return null;
     const png = Buffer.from(base64, "base64");
-    if (!png.subarray(0, 8).equals(PNG_MAGIC)) throw new StoreError("bad_screenshot", "screenshot is not a PNG");
-    if (png.length <= MAX_SCREENSHOT_BYTES) return png;
+    if (!png.subarray(0, 8).equals(PNG_MAGIC)) throw new StoreError("bad_screenshot", `${kind} is not a PNG`);
+    if (png.length <= (kind === "screenshot" ? MAX_SCREENSHOT_BYTES : MAX_PIN_FILMSTRIP_BYTES)) return png;
     // The comment matters more than the picture: save the pin without it.
-    this.log(`skjermbildet er for stort (${png.length} byte), lagrer pinen uten`);
+    this.log(`${kind === "screenshot" ? "skjermbildet er for stort" : "filmstripen er for stor"} (${png.length} byte), lagrer pinen uten`);
     return null;
   }
 

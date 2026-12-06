@@ -246,7 +246,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 |---|---|
 | `list_pins` | Pins i repoet, én linje per pin (standard: åpne og de som venter på svar) |
 | `get_pin` | Hele pinen som JSON, med tråden |
-| `get_screenshot` | Utsnittet som bilde (med `reference: n` bildet av pinens n-te referanse) |
+| `get_screenshot` | Utsnittet som bilde (`filmstrip: true` for bevegelsen du tok opp på pinen; med `reference: n` bildet av pinens n-te referanse) |
 | `set_status` | `in_progress`, `fixed` med en kort note, `wontfix` … (prikken på siden følger med) |
 | `ask` | Still brukeren et spørsmål på pinen |
 | `get_replies` | Brukerens svar (kan vente opptil 45 s) |

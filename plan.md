@@ -109,6 +109,7 @@ git -C <cwd> rev-parse --show-toplevel       # → repo-root
 <repo>/.pek/
   pins/<pinId>.json        # én fil per pin (pin.ts-format)
   shots/<pinId>.png        # skjermbilde-crop
+  shots/<pinId>.strip.png  # bevegelse (filmstripe, #40 F), bare når den er tatt opp
   QUEUE.md                 # generert, lesbar oversikt over åpne pins (for andre agenter)
 ```
 - `.pek/` legges automatisk i `.git/info/exclude` (endrer ikke repoets `.gitignore`).
@@ -156,7 +157,7 @@ limes inn én gang i extensionens innstillinger).
 | POST | `/pins/:id/send` | `SendRequest`: `{ to: "session", sessionId }`, eller `{ to: "terminal", permissionMode }` (`auto` som standard, `acceptEdits`, `manual`, `plan`; aldri `bypassPermissions`/`dontAsk`). Setter `deliverTo`, `delivered: false`, `sendNow: true`. For `terminal` velger daemonen en ny UUID, merker pinen for den og åpner Terminal (§7.6). Ingen claude på PATH → 503 `no_claude`; Terminal feiler → 500 `launch_failed`, og leveringen settes tilbake slik den var. Pin som ikke er aktiv → 409 `not_active`. Returnerer `{ pin, delivery: { kind, sessionId } }`. |
 | POST | `/pins/send` | `SendManyRequest` `{ ids, send }` (#31): flere pins til én økt, med `send` som over. 1–20 id-er (like id-er telles én gang). Alle sjekkes før noen endres: en som ikke finnes → 404, en som ikke er aktiv → 409 `not_active`, pins fra flere repoer → 400 `mixed_repos`; da sendes ingen. `terminal` åpner **én** ny økt for alle, med alle numrene i prompten; feiler Terminal, settes hver pin tilbake slik den var. Returnerer `{ pins, delivery }`. |
 
-`repo` for en ny pin kommer aldri fra klienten: daemonen slår opp `page.origin` (§4.3). Finnes ingen dev-server i et git-repo for originen → 422 `no_repo`. Id-er valideres mot `[A-Za-z0-9_-]` før de brukes i filnavn. Body er maks 20 MB (skjermbildet kommer som base64). Skjermbildet må være PNG; er det over 10 MB, lagres pinen uten bilde.
+`repo` for en ny pin kommer aldri fra klienten: daemonen slår opp `page.origin` (§4.3). Finnes ingen dev-server i et git-repo for originen → 422 `no_repo`. Id-er valideres mot `[A-Za-z0-9_-]` før de brukes i filnavn. Body er maks 26 MiB: nok til et skjermbilde og en filmstripe på sine tak, som base64. Skjermbildet og filmstripen må være PNG (ellers 400). Er skjermbildet over 10 MiB, lagres pinen uten bilde. Er filmstripen over 8 MiB (samme tak som for en referanse), lagres pinen uten den, og daemonen logger det.
 
 **Pin-filer er data, ikke instrukser til daemonen.** En pin-fil kan være committet, kopiert eller flyttet sammen med repoet. Derfor bestemmer *stedet* filen ligger (`<repo>/.pek/pins/<id>.json`) pinens `id` og `repo`, ikke innholdet. En fil der `id` ikke stemmer med filnavnet hoppes over. Er `.pek/`, `pins/` eller `shots/` en symlink, skriver daemonen ikke dit. Et skjermbilde serveres bare når filen er en ekte PNG og ikke en symlink.
 
@@ -167,8 +168,8 @@ limes inn én gang i extensionens innstillinger).
 | Verktøy | Input | Output |
 |---|---|---|
 | `list_pins` | `{ status?: PinStatus[] }` (default: open, needs_input) | Kort liste: id, nummer, kommentar, komponentkjede, selector, url. Én linje per pin (`summarizePin`; et område beskrives som «område 396×176 i ProductList (HomePage) – «teksten i området»», markert tekst som «tekst «Vi brenner hver tirsdag.» i Hero (HomePage) – p.mt-3», flere elementer (#35) som «5 elementer: 1) BuyButton (ProductCard) – … · 2) … · 3) … · og 2 til (get_pin)», en sidepin som «hele siden»): linjeskift og kontrolltegn blir mellomrom, og lange felt kuttes, så verken en kommentar eller et komponentnavn fra siden kan lage egne linjer. |
-| `get_pin` | `{ id }` | Hele pinen (uten bilde) inkl. tråd og ev. lazy-data. En tekstpin har `exact`, `prefix` og `suffix` i `target`. Er det flere elementer (#35), står resten i `moreElements`; `lazy` gjelder bare det første. |
-| `get_screenshot` | `{ id, reference?, filmstrip? }` | MCP image content (PNG). Flere elementer (#35): ett bilde rundt dem som syntes, med tall i rekkefølgen. En referanse med flere bilder: alle, i rekkefølge. |
+| `get_pin` | `{ id }` | Hele pinen (uten bilde) inkl. tråd og ev. lazy-data. En tekstpin har `exact`, `prefix` og `suffix` i `target`. Er det flere elementer (#35), står resten i `moreElements`; `lazy` gjelder bare det første. Har pinen bevegelse (`lazy.hasFilmstrip`, #40 F), står «bevegelse: get_screenshot { id, filmstrip: true }» under JSON-en. |
+| `get_screenshot` | `{ id, reference?, filmstrip? }` | MCP image content (PNG). Flere elementer (#35): ett bilde rundt dem som syntes, med tall i rekkefølgen. En referanse med flere bilder: alle, i rekkefølge. `filmstrip: true` uten `reference`: pinens bevegelse (#40 F), med en linje om hvordan bildene leses (8 bilder over ca. 2 s, venstre til høyre, øverst til nederst); har pinen ingen, sier verktøyet det. Med `reference`: referansens filmstripe. |
 | `set_status` | `{ id, status, note? }` | Oppdatert pin. `note` vises i overlayet. Shimen sender `by: "agent"`, så pinen husker at det var agenten (#40). Beskrivelsen ber om `in_progress` med en kort note om hva agenten gjør på lengre oppgaver, «en eller to ganger» (#25; hvert kall kan be brukeren om lov). |
 | `ask` | `{ id, question }` | Setter status `needs_input` og legger spørsmålet i tråden; det vises på pinen i nettleseren |
 | `get_replies` | `{ id, wait_seconds? }` | Brukerens svar siden agentens siste spørsmål. `wait_seconds` (maks 45) venter på et svar som ikke har kommet ennå. Et avbrutt kall slutter å spørre (ellers tok det et svar som kom senere, og hooken leverte det aldri) |

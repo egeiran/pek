@@ -503,3 +503,49 @@ describe("pek mcp: review fixes (29.11)", () => {
     expect(answer).not.toContain("De valgte er lagt ved pinen.");
   });
 });
+
+describe("pek mcp: motion on a pin (#40 F)", () => {
+  /** A second, different PNG, so the strip can be told apart from the screenshot. */
+  const STRIP = Buffer.concat([Buffer.from(TINY_PNG_BASE64, "base64"), Buffer.from("strip")]).toString("base64");
+
+  it("get_screenshot gives the pin's own filmstrip with how to read it, and says so when there is none", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const moving = await createPin(daemon, { comment: "animasjonen her hakker", screenshotPngBase64: TINY_PNG_BASE64, filmstripPngBase64: STRIP });
+    const still = await createPin(daemon, { screenshotPngBase64: TINY_PNG_BASE64 });
+    const client = await connect(repo, daemon.env());
+
+    const strip = await call(client, "get_screenshot", { id: moving.id, filmstrip: true });
+    expect(strip.isError).toBeFalsy();
+    expect(strip.content).toHaveLength(2);
+    expect(strip.content[0]?.text).toContain("Filmstripe: 8 bilder");
+    expect(strip.content[0]?.text).not.toContain("annen nettside"); // the user's own page, not someone else's
+    expect(strip.content[1]).toEqual({ type: "image", data: STRIP, mimeType: "image/png" });
+    // Without filmstrip: the screenshot, as before.
+    expect((await call(client, "get_screenshot", { id: moving.id })).content).toEqual([{ type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" }]);
+
+    const none = await call(client, "get_screenshot", { id: still.id, filmstrip: true });
+    expect(none.isError).toBe(true);
+    expect(none.content[0]?.text).toBe(`Pin #${still.number} har ingen filmstripe: brukeren tok ikke opp bevegelse på den.`);
+  });
+
+  it("get_pin mentions the motion only when the pin has it", async () => {
+    const repo = tempRepo();
+    const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
+    const ref = (await (await fetch(`${daemon.url}/refs`, { method: "POST", headers: daemon.headers(), body: JSON.stringify({ url: "https://example.com/" }) })).json()) as { id: string };
+    const moving = await createPin(daemon, { filmstripPngBase64: STRIP });
+    const withRef = await createPin(daemon, { filmstripPngBase64: STRIP, references: [{ bankId: ref.id }] });
+    const still = await createPin(daemon);
+    const client = await connect(repo, daemon.env());
+    const shown = async (id: string) => (await call(client, "get_pin", { id })).content[0]?.text ?? "";
+
+    const [json = "", motion] = (await shown(moving.id)).split("\n\n");
+    expect(Pin.parse(JSON.parse(json)).lazy.hasFilmstrip).toBe(true);
+    expect(motion).toBe("bevegelse: get_screenshot { id, filmstrip: true }");
+    const [own = ""] = (await shown(withRef.id)).split("\n\nReferanser (1).");
+    expect(own.endsWith("\n\nbevegelse: get_screenshot { id, filmstrip: true }")).toBe(true);
+    const plain = await shown(still.id);
+    expect(plain).not.toContain("bevegelse");
+    expect(Pin.parse(JSON.parse(plain)).id).toBe(still.id);
+  });
+});
