@@ -868,7 +868,7 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
     alltid et område (også det første draget fra lytteren), «Fanget her» over en reload, «N nye» for alle nye pins i
     fanen, aldri i inkognito. Et klikk på «Ta opp bevegelse» spør Chrome (`getMediaStreamId`) før nedtellingen; den
     ubrukte id-en står ikke i veien for opptaket etterpå (e2e). Sier Chrome nei, blir knappen grå igjen med en gang.
-  - [ ] B: Esc, angre og hente tilbake (§7.5): én Esc-regel med «Angre», toast-køen, «Angre» etter lagring, «Fjernet» med
+  - [x] B: Esc, angre og hente tilbake ([#42](https://github.com/egeiran/pek/pull/42), 6.12; sjekket i Chrome) (§7.5): én Esc-regel med «Angre», toast-køen, «Angre» etter lagring, «Fjernet» med
     «Hent tilbake», «Ikke fikset», «Sett tilbake i køen», agentens «avvist», notatet i biblioteket og «Avvis» med «Angre».
     Protokoll 10 (§5). «＋ Flere» på en ny pin: Esc går tilbake til boksen (ingenting forsvinner); på en lagret pin legges
     endringen bort med «Angre». Presisering: bare toaster fra pollingen venter bak en «Angre»; svaret på det du selv
