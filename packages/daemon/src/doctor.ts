@@ -11,7 +11,7 @@ import { markLine } from "./marks.js";
 import { findRepoRoot } from "./repo-root.js";
 import { PROTOCOL } from "./server.js";
 import { SKILLS, skillState } from "./skills.js";
-import { pekHookCli, thisCli } from "./setup.js";
+import { envText, pekEnv, pekHook, pekHookCli, sameEnv, thisCli, type PekEnv } from "./setup.js";
 import { currentBuild, VERSION } from "./version.js";
 
 export type CheckState = "ok" | "warn" | "fail" | "info";
@@ -34,6 +34,8 @@ export interface DoctorEnv {
   cli: string;
   /** This build's stamp; a daemon reporting another one runs an older build. */
   build?: number;
+  /** PEK_PORT/PEK_HOME in this shell (pekEnv): the MCP server and the hook should run with the same (#40 E). */
+  pekEnv?: PekEnv;
 }
 
 /** Where Claude Code keeps its config: ~/.claude and ~/.claude.json, or both under CLAUDE_CONFIG_DIR. */
@@ -54,6 +56,7 @@ export function defaultDoctorEnv(): DoctorEnv {
     cwd: process.cwd(),
     cli: thisCli(),
     build: currentBuild(),
+    pekEnv: pekEnv(),
   };
 }
 
@@ -101,6 +104,14 @@ function commandLine(server: unknown): string {
 export interface Registration {
   where: string;
   command: string;
+  /** The environment it runs with: the server's `env`, or the assignments in front of the hook command (#40 E). */
+  env: Record<string, string>;
+}
+
+/** An MCP server's `env`, its string values only. */
+function envOf(server: unknown): Record<string, string> {
+  const env = field(server, "env");
+  return isRecord(env) ? Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {};
 }
 
 /** `pek` in Claude Code's MCP config: user scope, local scope (per project) or the repo's .mcp.json. */
@@ -108,12 +119,12 @@ export function findMcpRegistrations(env: Pick<DoctorEnv, "claudeJson">, repo: s
   const found: Registration[] = [];
   const claudeJson = readJson(env.claudeJson);
   const user = field(field(claudeJson, "mcpServers"), "pek");
-  if (user) found.push({ where: `user (${env.claudeJson})`, command: commandLine(user) });
+  if (user) found.push({ where: `user (${env.claudeJson})`, command: commandLine(user), env: envOf(user) });
   if (repo) {
     const local = field(field(field(field(claudeJson, "projects"), repo), "mcpServers"), "pek");
-    if (local) found.push({ where: `local (${env.claudeJson}, ${repo})`, command: commandLine(local) });
+    if (local) found.push({ where: `local (${env.claudeJson}, ${repo})`, command: commandLine(local), env: envOf(local) });
     const project = field(field(readJson(join(repo, ".mcp.json")), "mcpServers"), "pek");
-    if (project) found.push({ where: `project (${join(repo, ".mcp.json")})`, command: commandLine(project) });
+    if (project) found.push({ where: `project (${join(repo, ".mcp.json")})`, command: commandLine(project), env: envOf(project) });
   }
   return found;
 }
@@ -135,19 +146,31 @@ export function findHookRegistrations(
       if (!Array.isArray(hooks)) continue;
       for (const hook of hooks) {
         const command = field(hook, "command");
-        if (typeof command === "string" && pekHookCli(command, env.cli)) found.push({ where: file, command });
+        const pek = typeof command === "string" ? pekHook(command, env.cli) : null;
+        if (pek && typeof command === "string") found.push({ where: file, command, env: pek.env });
       }
     }
   }
   return found;
 }
 
-/** `isStale`: the registration runs another cli.js than this one. */
-function registrationCheck(name: string, registrations: Registration[], cli: string, isStale: (r: Registration) => boolean): Check {
+/**
+ * `isStale`: the registration runs another cli.js than this one. `wanted`: PEK_PORT/PEK_HOME here (#40 E); one
+ * registered with others reaches another daemon or home than this pek.
+ */
+function registrationCheck(name: string, registrations: Registration[], cli: string, isStale: (r: Registration) => boolean, wanted: PekEnv): Check {
   if (registrations.length === 0) return { state: "fail", label: `${name}: ikke registrert i Claude Code – kjør \`pek install\` (eller se \`pek setup\`)` };
   const stale = registrations.filter(isStale);
   const lines = registrations.map((r) => `${r.where}: ${r.command}`);
   if (stale.length) return { state: "warn", label: `${name}: peker på en annen cli.js enn denne (${cli})`, lines };
+  const other = registrations.find((r) => !sameEnv(r.env, wanted));
+  if (other) {
+    return {
+      state: "warn",
+      label: `${name}: registrert med ${envText(other.env)}, men her er det ${envText(wanted)}, så Claude når en annen daemon enn denne – kjør \`pek install\` med de samme PEK_PORT/PEK_HOME som \`pek start\``,
+      lines,
+    };
+  }
   if (registrations.length > 1) return { state: "warn", label: `${name}: registrert ${registrations.length} ganger`, lines };
   return { state: "ok", label: `${name}: registrert`, lines };
 }
@@ -182,14 +205,15 @@ export async function diagnose(env: DoctorEnv, url?: string): Promise<Check[]> {
   }
 
   checks.push(configCheck(env.pekHome));
-  checks.push(registrationCheck("MCP", findMcpRegistrations(env, cwdRepo), env.cli, (r) => r.command.includes("cli.js") && !r.command.includes(env.cli)));
+  const wanted = env.pekEnv ?? {};
+  checks.push(registrationCheck("MCP", findMcpRegistrations(env, cwdRepo), env.cli, (r) => r.command.includes("cli.js") && !r.command.includes(env.cli), wanted));
   // The hook is a shell command (quoted paths), so compare the cli it actually runs.
-  checks.push(registrationCheck("Hook", findHookRegistrations(env, cwdRepo), env.cli, (r) => pekHookCli(r.command, env.cli) !== env.cli));
+  checks.push(registrationCheck("Hook", findHookRegistrations(env, cwdRepo), env.cli, (r) => pekHookCli(r.command, env.cli) !== env.cli, wanted));
   // Optional (plan §7.6): without it, a pin sent to a busy session waits for the user's next message.
   const stop = findHookRegistrations(env, cwdRepo, "Stop");
   checks.push(
     stop.length
-      ? registrationCheck("Stop-hook", stop, env.cli, (r) => pekHookCli(r.command, env.cli) !== env.cli)
+      ? registrationCheck("Stop-hook", stop, env.cli, (r) => pekHookCli(r.command, env.cli) !== env.cli, wanted)
       : { state: "warn", label: "Stop-hook: ikke registrert – kjør `pek install`, så plukker en opptatt økt opp pins du sender den, uten at du skriver noe" },
   );
 

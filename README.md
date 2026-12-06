@@ -85,7 +85,8 @@ dev-modus på localhost (f.eks. `next dev` eller Vite).
    pek install --dry-run   # se hva som vil endres
    pek install             # registrerer MCP-serveren, hooken (med backup av settings.json) og to skills
    ```
-   Start Claude-økter på nytt etterpå.
+   Start Claude-økter på nytt etterpå. Kjører daemonen med `PEK_PORT` eller `PEK_HOME`, kjør `pek install` med de samme
+   i skallet: de følger med til MCP-serveren og hooken, så Claude når den samme daemonen.
 5. **Sjekk at alt henger sammen:**
    ```bash
    pek doctor http://localhost:3000   # adressen til dev-serveren din
@@ -213,7 +214,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   `textEdits.write` slår på direkte skriving i koden for ⌥ + dobbeltklikk (av som standard; se plan §7.7 for
   begrensningene).
 - **Miljøvariabler:** `PEK_HOME` (standard `~/.pek`), `PEK_PORT` (standard 4747), `CLAUDE_CONFIG_DIR` (Claude Codes
-  egen).
+  egen). `pek install` tar `PEK_PORT` og `PEK_HOME` fra skallet med til MCP-serveren (`claude mcp add -e`) og hooken
+  (`PEK_PORT=… node … hook`), når de ikke er standard. Kjører du den igjen uten dem, blir det standard igjen.
+  `pek doctor` sier fra når det som er registrert, ikke stemmer med skallet du kjører den i.
 
 ## Personvern og sikkerhet
 
