@@ -7,7 +7,8 @@
 // Must never fail hard: any problem (daemon down, bad stdin, no repo) → exit 0, no output.
 import { summarizePin, type Pin } from "@pek/shared";
 import { z } from "zod";
-import { DaemonClient } from "./client.js";
+import { ABANDONED_NOTE } from "./abandoned.js";
+import { DaemonClient, type QueueEntry } from "./client.js";
 import { repoFamily } from "./repo-root.js";
 
 /** The part of Claude Code's hook input we use; everything else is ignored. */
@@ -34,13 +35,18 @@ const HARD_EXIT_MS = 1500;
 /** More than this and the rest is only counted: the full list is one list_pins away. */
 export const MAX_HOOK_PINS = 20;
 
+/** «#4, #5» (and « …» past MAX_HOOK_PINS). */
+const numbers = (pins: readonly { number: number }[]) =>
+  pins.slice(0, MAX_HOOK_PINS).map((p) => `#${p.number}`).join(", ") + (pins.length > MAX_HOOK_PINS ? " …" : "");
+
 /**
  * `pins`: sent to this session («Send til økt»), or every new pin from a daemon/hook without
- * session ids. `waiting`: new pins in the repo's queue, only mentioned.
+ * session ids. `waiting`: the repo's queue part, told once per session: new pins and pins begun by a session that
+ * has ended (#40 E) only mentioned, and an answer on a pin sent to no running session in full (#40 E).
  */
 export function formatHookOutput(
   allPins: readonly Pin[],
-  waiting: readonly { number: number }[] = [],
+  waiting: readonly Omit<QueueEntry, "id">[] = [],
   sent = false,
   /** «stop»: there is no new message from the user; the pins themselves are what to do now. */
   mode: "prompt" | "stop" = "prompt",
@@ -49,6 +55,12 @@ export function formatHookOutput(
   // A pin back here because the user answered a question on it (plan §7.10).
   const answered = allPins.filter((pin) => pin.thread?.at(-1)?.from === "user"); // `?.`: the hook must not throw on an odd pin
   const pins = allPins.filter((pin) => !answered.includes(pin));
+  // The queue's answers come whole, the rest of the queue by number. `?.`: as above.
+  const isReply = (w: Omit<QueueEntry, "id">): w is Omit<QueueEntry, "id"> & { answered: Pin } => w.answered?.thread?.at(-1)?.from === "user";
+  const replies = waiting.filter(isReply).map((w) => w.answered);
+  const queued = waiting.filter((w) => !isReply(w));
+  const fresh = queued.filter((w) => !w.abandoned);
+  const left = queued.filter((w) => w.abandoned);
   if (answered.length) {
     lines.push(`[Pek] Brukeren svarte i nettleseren på ${answered.length === 1 ? "spørsmålet" : "spørsmålene"} på ${answered.map((p) => `#${p.number}`).join(", ")}:`);
     lines.push(...answered.slice(0, MAX_HOOK_PINS).map(summarizePin));
@@ -67,13 +79,23 @@ export function formatHookOutput(
     if (rest > 0) lines.push(`… og ${rest} til. Se dem med pek.list_pins.`);
     lines.push("Bruk MCP-verktøyet pek.get_pin for detaljer og pek.get_screenshot ved behov.");
   }
-  if (waiting.length) {
-    const numbers = waiting.slice(0, MAX_HOOK_PINS).map((p) => `#${p.number}`).join(", ");
-    const more = waiting.length > MAX_HOOK_PINS ? " …" : "";
+  if (replies.length) {
+    // Sent to no session that runs, so every session in the repo hears it once: the one that asked is among them.
+    const one = replies.length === 1;
+    lines.push(`[Pek] Brukeren svarte i nettleseren på ${one ? "spørsmålet" : "spørsmålene"} på ${numbers(replies)} (${one ? "en pin" : "pins"} i køen for dette repoet):`);
+    lines.push(...replies.slice(0, MAX_HOOK_PINS).map(summarizePin));
     lines.push(
-      `[Pek] ${waiting.length === 1 ? "1 ny pin venter" : `${waiting.length} nye pins venter`} i køen for dette repoet (${numbers}${more}). ` +
-        "Hent dem med pek.list_pins når brukeren ber om det (f.eks. «fiks pinsene mine»).",
+      `Svaret gjelder et spørsmål en agent stilte på ${one ? "pinen" : "pinene"}. Var det du som spurte, fortsett hvis det passer med det brukeren skriver nå, og sett status selv; ellers vent til brukeren ber om det.`,
     );
+  }
+  if (queued.length) {
+    const sentences: string[] = [];
+    if (fresh.length) sentences.push(`${fresh.length === 1 ? "1 ny pin venter" : `${fresh.length} nye pins venter`} i køen for dette repoet (${numbers(fresh)}).`);
+    if (left.length) {
+      const where = fresh.length ? "" : " i dette repoet";
+      sentences.push(`${left.length === 1 ? "1 pin" : `${left.length} pins`}${where} er ${ABANDONED_NOTE} (${numbers(left)}).`);
+    }
+    lines.push(`[Pek] ${sentences.join(" ")} Hent dem med pek.list_pins når brukeren ber om det (f.eks. «fiks pinsene mine»).`);
   }
   if (!lines.length) return "";
   if (mode === "stop") {
@@ -87,12 +109,14 @@ export function formatHookOutput(
     );
     return lines.join("\n");
   }
-  if (answered.length && !pins.length && !waiting.length) {
-    lines.push("Svaret gjelder spørsmålet som ble stilt på pinen. Fortsett med den hvis det passer med det brukeren skriver nå, og sett status selv.", "");
+  if (!pins.length && !queued.length) {
+    // Only answers: each says what to do with it.
+    if (answered.length) lines.push("Svaret gjelder spørsmålet som ble stilt på pinen. Fortsett med den hvis det passer med det brukeren skriver nå, og sett status selv.");
+    lines.push("");
     return lines.join("\n");
   }
   lines.push(
-    sent && !waiting.length
+    sent && !queued.length
       ? "Brukeren valgte denne økten for dem. Følg det brukeren skriver i denne meldingen."
       : "Ikke gjør noe med dem før brukeren ber om det.",
     "",

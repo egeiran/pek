@@ -1,12 +1,13 @@
 // #40 B, protocol 10: who set the status, reopening a pin, «Angre» right after saving, motion on a pin, and whether
 // text edits are written.
-import { Pin } from "@pek/shared";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { Pin, PinCreate } from "@pek/shared";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { PROTOCOL } from "../src/server.js";
+import { MAX_IMAGE_BYTES } from "../src/refs.js";
+import { DEFAULT_MAX_BODY_BYTES, PROTOCOL } from "../src/server.js";
 import { SessionDirectory } from "../src/sessions.js";
-import { PinStore, UNDO_CREATE_MS } from "../src/store.js";
+import { MAX_PIN_FILMSTRIP_BYTES, MAX_SCREENSHOT_BYTES, PinStore, UNDO_CREATE_MS } from "../src/store.js";
 import { TextEdits } from "../src/text-edit.js";
 import { cleanupAll, fakeResolver, ORIGIN, pinCreate, startDaemon, tempDir, tempRepo, TINY_PNG_BASE64, type TestDaemon } from "./helpers.js";
 
@@ -180,7 +181,44 @@ describe("motion on a pin (#40 F, protocol 10)", () => {
     const response = await call(daemon, "POST", "/pins", pinCreate({ filmstripPngBase64: Buffer.from("not a png").toString("base64") }));
     expect(response.status).toBe(400);
   });
+
+  it("caps the strip like a reference's filmstrip: one too big is dropped with a log line, and the pin is saved with its picture", async () => {
+    const repo = tempRepo();
+    const lines: string[] = [];
+    const store = new PinStore(tempDir("pek-home-"), (line) => lines.push(line));
+    await store.init();
+    expect(MAX_PIN_FILMSTRIP_BYTES).toBe(MAX_IMAGE_BYTES.filmstrip);
+    // Under the screenshot's cap, over the filmstrip's: before #40 F this went through.
+    const big = pngOf(MAX_PIN_FILMSTRIP_BYTES + 1).toString("base64");
+    const pin = await store.create(repo, PinCreate.parse(pinCreate({ comment: "hakker", screenshotPngBase64: TINY_PNG_BASE64, filmstripPngBase64: big })));
+    expect(pin).toMatchObject({ comment: "hakker", lazy: { hasScreenshot: true } });
+    expect(pin.lazy.hasFilmstrip).toBeUndefined();
+    expect(existsSync(join(repo, ".pek", "shots", `${pin.id}.strip.png`))).toBe(false);
+    expect(lines).toContainEqual(expect.stringMatching(/^filmstripen er for stor \(\d+ byte\), lagrer pinen uten$/));
+    // At the cap it is kept.
+    const fits = await store.create(repo, PinCreate.parse(pinCreate({ filmstripPngBase64: pngOf(MAX_PIN_FILMSTRIP_BYTES).toString("base64") })));
+    expect(fits.lazy.hasFilmstrip).toBe(true);
+  });
+
+  it("takes a picture and a strip at their caps in one body", async () => {
+    const { repo, daemon } = await setup();
+    expect(DEFAULT_MAX_BODY_BYTES).toBeGreaterThan(((MAX_SCREENSHOT_BYTES + MAX_PIN_FILMSTRIP_BYTES) * 4) / 3);
+    const pin = await create(daemon, {
+      screenshotPngBase64: pngOf(MAX_SCREENSHOT_BYTES).toString("base64"),
+      filmstripPngBase64: pngOf(MAX_PIN_FILMSTRIP_BYTES).toString("base64"),
+    });
+    expect(pin.lazy).toMatchObject({ hasScreenshot: true, hasFilmstrip: true });
+    expect(statSync(join(repo, ".pek", "shots", `${pin.id}.png`)).size).toBe(MAX_SCREENSHOT_BYTES);
+    expect(statSync(join(repo, ".pek", "shots", `${pin.id}.strip.png`)).size).toBe(MAX_PIN_FILMSTRIP_BYTES);
+  });
 });
+
+/** PNG magic and then zeros, `bytes` long: enough for the daemon, which only checks the magic and the size. */
+function pngOf(bytes: number): Buffer {
+  const png = Buffer.alloc(bytes);
+  Buffer.from(TINY_PNG_BASE64, "base64").copy(png, 0, 0, 8);
+  return png;
+}
 
 describe("/health says whether text edits are written (#40)", () => {
   it("off without text edits or with writing off, on when it writes", async () => {
