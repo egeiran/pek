@@ -6,6 +6,8 @@ import type { Frame, Rect } from "./crop";
 import type { ReferenceCapture, ReferenceItemCapture } from "./design-capture";
 
 /** Why a pin was saved without the picture it asked for (#40). */
+/** The box a motion is recorded for (#40 F): background keeps one per tab and box. */
+export type MotionBox = "pin" | "ref";
 export type ShotMissing = "off" | "failed";
 
 /** The few words the save toast adds when the picture is missing; null when there is nothing to say. */
@@ -126,9 +128,13 @@ export interface RequestMap {
      * `marks`: the boxes of selected text (viewport px), painted into the picture as the highlighter (plan §7.12).
      * `frames`: numbered frames round several elements (#35), painted the same way.
      */
-    request: { draft: PinDraft; crop: PinCrop | null };
-    /** `shotMissing` (#40): a picture was wanted but not taken: «off» (no permission), «failed» (Chrome said no). */
-    response: Pin & { shotMissing?: ShotMissing };
+    /** `filmstrip` (#40 F): include the motion this tab just recorded for the pin box (recordFilmstrip, box «pin»). */
+    request: { draft: PinDraft; crop: PinCrop | null; filmstrip?: boolean };
+    /**
+     * `shotMissing` (#40): a picture was wanted but not taken: «off» (no permission), «failed» (Chrome said no).
+     * `filmstripLost`: a motion was wanted but is not on the pin (over two minutes old, or too big for the daemon).
+     */
+    response: Pin & { shotMissing?: ShotMissing; filmstripLost?: true };
   };
   /** «Legg til flere» on a saved pin (#35, protocol 9): its other elements, the whole list, and a new picture. */
   updatePinElements: { request: { id: string; moreElements: PinElement[]; crop: PinCrop | null }; response: Pin };
@@ -201,7 +207,8 @@ export interface RequestMap {
   setDraftTarget: { request: { open: boolean }; response: null };
   draftTarget: { request: Record<string, never>; response: DraftTarget | null };
   /** Motion (plan §7.11): a few frames of the element over ~2 s, kept by background for the next save. */
-  recordFilmstrip: { request: { rect: Rect; viewport: { width: number; height: number } }; response: { frames: number } };
+  /** `box`: whose motion it is (#40 F). The pin box and a reference box can be open at once, and each keeps its own. */
+  recordFilmstrip: { request: { rect: Rect; viewport: { width: number; height: number }; box?: MotionBox }; response: { frames: number } };
   /**
    * Whether Chrome lets Pek record this tab now (#40): the wake key or the icon was used here, on this origin. `verify`
    * (a click on «Ta opp bevegelse», before the countdown): ask Chrome itself too.

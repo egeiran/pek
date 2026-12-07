@@ -2,7 +2,7 @@
 // width). Its bar lives here, in our shadow root, so it can be dragged; the library itself is an
 // extension page in an iframe, which the page's scripts cannot read (S10b: it loads under a strict
 // CSP too). Opened from «alle» in the pin popover, or the toolbar icon on any page.
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Surface, Theme } from "@/lib/look";
 import { clampPlace, defaultPlace, normalizePlace, PANEL_KEY, panelSize, snapPlace, type PanelPlace } from "@/lib/panel";
 import { besideRail, normalizeEdge, RAIL_KEY } from "@/lib/rail";
@@ -83,7 +83,7 @@ export function BankPanel({ groundAt, capturing, theme }: { groundAt: (x: number
   useEffect(() => onHide(setHidden), []);
 
   // Esc closes it when it is the top of Pek's layers (#40, lib/esc.ts).
-  useEffect(() => {
+  useLayoutEffect(() => {
     escLayer("library", open ? () => setOpen(false) : null);
     return () => escLayer("library", null);
   }, [open]);

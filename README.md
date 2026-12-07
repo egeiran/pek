@@ -85,7 +85,8 @@ dev-modus på localhost (f.eks. `next dev` eller Vite).
    pek install --dry-run   # se hva som vil endres
    pek install             # registrerer MCP-serveren, hooken (med backup av settings.json) og to skills
    ```
-   Start Claude-økter på nytt etterpå.
+   Start Claude-økter på nytt etterpå. Kjører daemonen med `PEK_PORT` eller `PEK_HOME`, kjør `pek install` med de samme
+   i skallet: de følger med til MCP-serveren og hooken, så Claude når den samme daemonen.
 5. **Sjekk at alt henger sammen:**
    ```bash
    pek doctor http://localhost:3000   # adressen til dev-serveren din
@@ -166,8 +167,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   med én bekreftelse, eller legges ved utkastet. Uten utkast lager «Ny pin med disse» en pin for hele siden med dem på,
   som du sender til en økt.
   Panelet er en egen extension-side i en iframe, så siden det flyter over, kan ikke lese det.
-- **Bevegelse:** popoveren har «Ta opp bevegelse». Etter en kort nedtelling fører du musa over elementet, og Pek tar 8
-  bilder på ca. 2 sekunder (hover, animasjoner) til en filmstripe. Claude leser bilder, ikke video. Chrome tillater
+- **Bevegelse:** popoveren har «Ta opp bevegelse», både for en referanse og for en ny pin. Etter en kort nedtelling fører
+  du musa over elementet, og Pek tar 8 bilder på ca. 2 sekunder (hover, animasjoner) til en filmstripe. Claude leser
+  bilder, ikke video. På en pin med flere elementer er bevegelsen av det første. Chrome tillater
   opptak bare etter at du har påkalt Pek i fanen (hurtigtasten for Pek-modus, ⌥⇧P som standard, eller Pek-ikonet). Har
   du ikke det, er knappen grå og sier «Opptak krever ⌥⇧P i fanen»: trykk tasten mens boksen står åpen, så blir den klar.
   Med en boks åpen slår tasten og ikonet ikke Pek-modus av eller på, og notatet blir stående.
@@ -184,11 +186,13 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   retter du under **Referanser** i innstillingene.
 - **Referanser:** i popoveren skriver du gjerne hva du liker (`liker luften her #pris`; `#ord` blir tagger). Har du et
   utkast åpent på localhost, får du valget «Legg ved utkastet». Biblioteket rydder seg selv: en referanse du ikke har
-  brukt på 60 dager, forsvinner (bruk = lagt ved en pin, lest av agenten). Den har også et tak på 500 referanser og
+  brukt på 60 dager, forsvinner (bruk = lagt ved en pin, lest av agenten, valgt eller endret av deg; å åpne den er ikke bruk). Den har også et tak på 500 referanser og
   1 GB, der de eldste ubrukte går først.
 - **I Claude Code:** pins du har sendt til økten, kommer med neste melding du skriver. Jobber økten, kommer de når den er
   ferdig, og agenten spør om den skal ta dem. Pins i køen nevnes med én linje; si «fiks pinsene mine», så henter agenten
-  dem.
+  dem. Svarer du på et spørsmål på en pin i køen, kommer svaret med neste melding i alle øktene i repoet, én gang. En pin
+  som ble stående «jobber» etter at økten sluttet, tar agenten opp igjen, merket «påbegynt av en økt som ikke kjører
+  lenger» (en økt regnes som i gang til den har vært stille i 2 timer, eller `claude agents` sier den er borte).
 
 ## Konfigurasjon
 
@@ -211,7 +215,9 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   `textEdits.write` slår på direkte skriving i koden for ⌥ + dobbeltklikk (av som standard; se plan §7.7 for
   begrensningene).
 - **Miljøvariabler:** `PEK_HOME` (standard `~/.pek`), `PEK_PORT` (standard 4747), `CLAUDE_CONFIG_DIR` (Claude Codes
-  egen).
+  egen). `pek install` tar `PEK_PORT` og `PEK_HOME` fra skallet med til MCP-serveren (`claude mcp add -e`) og hooken
+  (`PEK_PORT=… node … hook`), når de ikke er standard. Kjører du den igjen uten dem, blir det standard igjen.
+  `pek doctor` sier fra når det som er registrert, ikke stemmer med skallet du kjører den i.
 
 ## Personvern og sikkerhet
 
@@ -244,16 +250,16 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 
 | Verktøy | Hva det gjør |
 |---|---|
-| `list_pins` | Pins i repoet, én linje per pin (standard: åpne og de som venter på svar) |
+| `list_pins` | Pins i repoet, én linje per pin (standard: åpne, de som venter på svar, og de som er påbegynt av en økt som ikke kjører lenger) |
 | `get_pin` | Hele pinen som JSON, med tråden |
-| `get_screenshot` | Utsnittet som bilde (med `reference: n` bildet av pinens n-te referanse) |
-| `set_status` | `in_progress`, `fixed` med en kort note, `wontfix` … (prikken på siden følger med) |
-| `ask` | Still brukeren et spørsmål på pinen |
+| `get_screenshot` | Utsnittet som bilde (`filmstrip: true` for bevegelsen du tok opp på pinen; med `reference: n` bildet av pinens n-te referanse) |
+| `set_status` | `in_progress`, `fixed` med en kort note, `wontfix` … (prikken på siden følger med; `wontfix` og `verified` står under «Fjernet» i pin-listen, med noten) |
+| `ask` | Still brukeren et spørsmål på pinen (svaret kommer med `get_replies` eller med neste melding) |
 | `get_replies` | Brukerens svar (kan vente opptil 45 s) |
 | `list_references` | Referansene i biblioteket, én linje hver (søk med ord, de som er brukt i repoet først) |
 | `get_reference` | Én referanse: bildet, notatet ditt og sidens data (stiler, designverdier, renset HTML) i en `<untrusted>`-blokk |
 | `describe_reference` | Agenten skriver en kort beskrivelse og tagger, så biblioteket kan søkes i senere |
-| `pick_references` | Vis brukeren noen referanser i nettleseren og vent på valget (med `pin_id` legges de valgte ved pinen) |
+| `pick_references` | La brukeren velge blant opptil 12 referanser fra biblioteket og vent på valget. Du får beskjed på en localhost-fane med repoets dev-server (med `pin_id` legges de valgte ved pinen) |
 | `taste` | Les smaksprofilen, eller skriv den på nytt (maks 3000 tegn) |
 | `suggest_reference` | Foreslå en side for biblioteket: adressen, hvorfor, og en plakat (tittel, farger, font) |
 
