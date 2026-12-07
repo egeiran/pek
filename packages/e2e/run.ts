@@ -1781,6 +1781,8 @@ async function main(): Promise<void> {
     assert(across?.target.kind === "text", "a text pin");
     assertEqual(across.target.exact, "Huila Karamell", "the words, the block edge read as a space");
     assertEqual(across.target.selector, '[data-testid="product-colombia"]', "held by the card around both");
+    // The file is there before the box has its answer: until it closes, Esc is the box's (it stops the pictures).
+    await waitFor("the box closed", async () => (await app.locator("pek-overlay .pek-popover").count()) === 0);
     await app.keyboard.press("Escape"); // the mode off
     await waitFor("mode off", async () => (await modePill.count()) === 0);
     await openHere();
@@ -1931,6 +1933,7 @@ async function main(): Promise<void> {
     assert(whole?.lazy.hasScreenshot, "a picture");
     assertEqual(await limePixels(app, readFileSync(join(repo, ".pek", "shots", `${whole.id}.png`))), 0, "lime pixels in the picture (the frame would be a line of them)");
     await mcp.callTool({ name: "set_status", arguments: { id: whole.id, status: "wontfix" } });
+    await waitFor("the box closed", async () => (await app.locator("pek-overlay .pek-popover").count()) === 0);
     await app.keyboard.press("Escape");
     await waitFor("mode off", async () => (await modePill.count()) === 0);
   });

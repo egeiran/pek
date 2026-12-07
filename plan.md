@@ -912,6 +912,20 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
     - Ordene: «biblioteket» (aldri «banken») overalt i UI og dokumentasjon, «utkastet» om en ulagret pin, «Ferdig» bare
       om «＋ Flere», «venter på svar» om en økt og «venter på deg» bare om en pin, én tekst for `not_active`,
       `LIMITS.references` i stedet for «10». README, TESTING, plan og CLI-hjelpen er rettet mot koden.
+  - [ ] E + F: agent, daemon og bevegelse på pins (én PR, 7.12):
+    - Et svar på en kø-pin kommer med neste melding i øktene i repoet, én gang per økt, og ikke igjen etter
+      `get_replies`. Hvem som spurte, vet ikke daemonen, så linjen sier «Var det du som spurte, fortsett …; ellers vent».
+    - En pin som står «jobber» uten en kjørende økt (`abandoned.ts`), tas med i `list_pins` og hookens kø-linje, merket
+      «påbegynt av en økt som ikke kjører lenger». En agent som tar den, blir den nye eieren (økten tas bort fra pinen).
+      «Kjører» følger `/sessions`: en økt hooken har sett de siste 2 timene teller, så det kan ta så lenge.
+    - `pek install` tar med `PEK_PORT`/`PEK_HOME` til MCP-serveren og hooken, og `pek doctor` sier fra når de
+      registrerte verdiene er andre enn skallets.
+    - Verktøytekstene sier hva som skjer (`pick_references` opptil 12 og bare på en localhost-fane i repoet, `set_status`
+      med «Fjernet», `ask`). «Åpnet av deg» i biblioteket teller ikke som bruk (§7.11).
+    - Bevegelse på en pin: pin-boksen har «Ta opp bevegelse» med samme regel som referanseboksen, én filmstripe per
+      fane og boks, og `get_screenshot { id, filmstrip: true }`. Filmstripen har samme grense som for en referanse
+      (8 MiB), og POST-grensen er 26 MiB, så et skjermbilde og en filmstripe går i ett kall.
+    - Esc-lagene registreres i en layout-effekt, så et Esc rett etter at en boks åpnet, går til boksen.
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på
