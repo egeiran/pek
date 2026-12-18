@@ -115,7 +115,9 @@ describe("pek mcp", () => {
     expect(byName.pick_references?.description).not.toMatch(/3–6|in the browser/);
     expect(byName.ask?.description).toContain("in every session in this repo for a pin sent to none");
     expect(byName.list_pins?.description).toContain("in_progress pins begun by a session that has ended (marked)");
-    expect(byName.get_screenshot?.description).toContain("filmstrip: true for the pin's motion");
+    // 18.12: an agent saw the motion line, looked only at the still and never fetched the motion. Say why to look.
+    expect(byName.get_screenshot?.description).toContain("which a still never shows: look at it (filmstrip: true) before judging how it looks");
+    expect(byName.get_pin?.description).toContain("lazy.hasFilmstrip: the user also recorded its motion, to be looked at.");
   });
 
   it("lists, reads, screenshots and updates pins for the repo it was started in", async () => {
@@ -529,15 +531,23 @@ describe("pek mcp: motion on a pin (#40 F)", () => {
     expect(strip.content[0]?.text).toContain("Filmstripe: 8 bilder");
     expect(strip.content[0]?.text).not.toContain("annen nettside"); // the user's own page, not someone else's
     expect(strip.content[1]).toEqual({ type: "image", data: STRIP, mimeType: "image/png" });
-    // Without filmstrip: the screenshot, as before.
-    expect((await call(client, "get_screenshot", { id: moving.id })).content).toEqual([{ type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" }]);
+    // Without filmstrip: the screenshot, with a line that the still does not show the motion (18.12).
+    expect((await call(client, "get_screenshot", { id: moving.id })).content).toEqual([
+      { type: "text", text: "Stillbildet viser ikke bevegelse. Brukeren tok også opp pinens bevegelse: get_screenshot { id, filmstrip: true }." },
+      { type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" },
+    ]);
+    // A pin without motion: only the picture, no line.
+    expect((await call(client, "get_screenshot", { id: still.id })).content).toEqual([{ type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" }]);
 
     const none = await call(client, "get_screenshot", { id: still.id, filmstrip: true });
     expect(none.isError).toBe(true);
     expect(none.content[0]?.text).toBe(`Pin #${still.number} har ingen filmstripe: brukeren tok ikke opp bevegelse på den.`);
   });
 
-  it("get_pin mentions the motion only when the pin has it", async () => {
+  it("get_pin mentions the motion only when the pin has it, and says why to look at it", async () => {
+    const MOTION_LINE =
+      "bevegelse: brukeren tok den opp med vilje, og stillbildet viser aldri hover eller animasjon. " +
+      "Se den før du sier eller endrer noe om utseendet: get_screenshot { id, filmstrip: true }";
     const repo = tempRepo();
     const daemon = await startDaemon({ resolver: fakeResolver({ [ORIGIN]: repo }) });
     const ref = (await (await fetch(`${daemon.url}/refs`, { method: "POST", headers: daemon.headers(), body: JSON.stringify({ url: "https://example.com/" }) })).json()) as { id: string };
@@ -549,9 +559,9 @@ describe("pek mcp: motion on a pin (#40 F)", () => {
 
     const [json = "", motion] = (await shown(moving.id)).split("\n\n");
     expect(Pin.parse(JSON.parse(json)).lazy.hasFilmstrip).toBe(true);
-    expect(motion).toBe("bevegelse: get_screenshot { id, filmstrip: true }");
+    expect(motion).toBe(MOTION_LINE);
     const [own = ""] = (await shown(withRef.id)).split("\n\nReferanser (1).");
-    expect(own.endsWith("\n\nbevegelse: get_screenshot { id, filmstrip: true }")).toBe(true);
+    expect(own.endsWith(`\n\n${MOTION_LINE}`)).toBe(true);
     const plain = await shown(still.id);
     expect(plain).not.toContain("bevegelse");
     expect(Pin.parse(JSON.parse(plain)).id).toBe(still.id);

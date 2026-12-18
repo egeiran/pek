@@ -87,8 +87,16 @@ const FILMSTRIP_NOTE = "Filmstripe: 8 bilder av elementet over ca. 2 sekunder, v
 /** Before the pin's own motion (#40 F). Not IMAGE_NOTE: it is the user's own dev page, like the pin's screenshot. */
 const PIN_FILMSTRIP_NOTE = "Bevegelsen brukeren tok opp på pinen, på sin egen side.";
 
-/** In get_pin when the pin has motion (#40 F), like the line on a reference that has one. */
-export const PIN_MOTION_LINE = "bevegelse: get_screenshot { id, filmstrip: true }";
+/**
+ * In get_pin when the pin has motion (#40 F). Says why to look: in the check on 18.12 an agent saw the line, looked only
+ * at the still, said it showed no hover, and never fetched the motion the user had recorded for exactly that.
+ */
+export const PIN_MOTION_LINE =
+  "bevegelse: brukeren tok den opp med vilje, og stillbildet viser aldri hover eller animasjon. " +
+  "Se den før du sier eller endrer noe om utseendet: get_screenshot { id, filmstrip: true }";
+
+/** Next to the pin's still when it also has motion: the moment an agent would otherwise conclude from the still alone. */
+const PIN_STILL_MOTION_NOTE = "Stillbildet viser ikke bevegelse. Brukeren tok også opp pinens bevegelse: get_screenshot { id, filmstrip: true }.";
 
 function pngContent(png: Buffer): CallToolResult["content"][number] {
   return { type: "image", data: png.toString("base64"), mimeType: "image/png" };
@@ -204,7 +212,7 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
         "rect; for selected text: exact words and the element holding them), moreElements (the comment is about target and all of these), " +
         "page (url, route, viewport), lazy data of the first element and the message thread, then its references " +
         "(«gjør som dette»: looks from other sites to match). lazy.hasScreenshot: get_screenshot returns an image; " +
-        "lazy.hasFilmstrip: also its motion.",
+        "lazy.hasFilmstrip: the user also recorded its motion, to be looked at.",
       inputSchema: { id: z.string().describe("Pin id, as shown in list_pins (id: …).") },
     },
     ({ id }) =>
@@ -223,8 +231,9 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
         "PNG crop of the pinned element with a small margin, as the user saw it (several elements: one picture around " +
         "those in view, numbered in order). " +
         "Only fetch the screenshot when the comment is about appearance or layout, or the text is not enough. " +
-        "filmstrip: true for the pin's motion instead (lazy.hasFilmstrip: frames over ~2 s, e.g. a hover or an animation). " +
-        "With reference: n, the pictures of the pin's n-th reference instead (filmstrip: true for its motion).",
+        "lazy.hasFilmstrip: the user recorded its motion (~2 s, e.g. a hover), which a still never shows: " +
+        "look at it (filmstrip: true) before judging how it looks. " +
+        "With reference: n, the n-th reference's pictures instead (filmstrip: true for its motion).",
       inputSchema: {
         id: z.string().describe("Pin id."),
         reference: z.number().int().min(1).max(LIMITS.references).optional().describe("1-based reference on the pin."),
@@ -256,10 +265,17 @@ export function createMcpServer(client: DaemonClient, repoOrFamily: string | rea
         }
         if (!pin.lazy.hasScreenshot) return failure("Denne pinen har ikke noe skjermbilde.");
         const image = pngContent(await client.screenshot(id));
-        if (pin.lazy.screenshotOutdated) return { content: [{ type: "text", text: "Bildet er tatt før elementene i pinen ble endret: tall i det gjelder ikke lenger. Bruk selectorene i get_pin." }, image] };
         const elements = (pin.moreElements?.length ?? 0) + 1;
-        if (elements === 1) return { content: [image] };
-        return { content: [{ type: "text", text: `Pinen gjelder ${elements} elementer. Tallene i bildet er rekkefølgen: 1 er target, 2 og oppover er moreElements. De som ikke syntes på skjermen, er ikke med.` }, image] };
+        const notes = [
+          pin.lazy.screenshotOutdated
+            ? "Bildet er tatt før elementene i pinen ble endret: tall i det gjelder ikke lenger. Bruk selectorene i get_pin."
+            : elements > 1
+              ? `Pinen gjelder ${elements} elementer. Tallene i bildet er rekkefølgen: 1 er target, 2 og oppover er moreElements. De som ikke syntes på skjermen, er ikke med.`
+              : undefined,
+          pin.lazy.hasFilmstrip ? PIN_STILL_MOTION_NOTE : undefined,
+        ].filter(Boolean);
+        if (notes.length === 0) return { content: [image] };
+        return { content: [{ type: "text", text: notes.join(" ") }, image] };
       }),
   );
 

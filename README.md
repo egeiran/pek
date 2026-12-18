@@ -252,7 +252,7 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
 |---|---|
 | `list_pins` | Pins i repoet, én linje per pin (standard: åpne, de som venter på svar, og de som er påbegynt av en økt som ikke kjører lenger) |
 | `get_pin` | Hele pinen som JSON, med tråden |
-| `get_screenshot` | Utsnittet som bilde (`filmstrip: true` for bevegelsen du tok opp på pinen; med `reference: n` bildet av pinens n-te referanse) |
+| `get_screenshot` | Utsnittet som bilde (`filmstrip: true` for bevegelsen du tok opp på pinen, som agenten ser på før den sier noe om utseendet; med `reference: n` bildet av pinens n-te referanse) |
 | `set_status` | `in_progress`, `fixed` med en kort note, `wontfix` … (prikken på siden følger med; `wontfix` og `verified` står under «Fjernet» i pin-listen, med noten) |
 | `ask` | Still brukeren et spørsmål på pinen (svaret kommer med `get_replies` eller med neste melding) |
 | `get_replies` | Brukerens svar (kan vente opptil 45 s) |
