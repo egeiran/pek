@@ -10,7 +10,8 @@ const USAGE = `pek – pek på nettsiden, la agenten fikse det
   pek hook    hook for Claude Code, UserPromptSubmit og Stop (startes av Claude Code)
   pek token   skriv ut tokenet som limes inn i extensionen (lages hvis det mangler)
   pek install [--dry-run]
-              registrer MCP, hooken og de to skillsene i Claude Code, og lag tokenet
+              registrer MCP, hooken og de to skillsene i Claude Code, og lag tokenet;
+              PEK_PORT og PEK_HOME fra skallet følger med til MCP og hooken
               (--dry-run: vis bare hva som ville endret seg)
   pek uninstall [--dry-run]
               fjern denne pek-ens MCP og hook og Pek sine skills fra Claude Code

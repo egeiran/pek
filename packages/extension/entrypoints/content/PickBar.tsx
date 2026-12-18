@@ -3,10 +3,8 @@
 import { useEffect, type ReactNode } from "react";
 import { Kbd } from "@/lib/ui/icons";
 import type { Edge } from "@/lib/rail";
+import { realPointerClick } from "@/lib/real-click";
 
-function realPointerClick(event: { isTrusted: boolean; detail: number }): boolean {
-  return event.isTrusted && event.detail > 0;
-}
 
 /** «＋ 5 like til»: hovering it shows which, a click takes them. */
 export function LikeButton({ count, onShow, onAdd }: { count: number; onShow: (shown: boolean) => void; onAdd: () => void }) {

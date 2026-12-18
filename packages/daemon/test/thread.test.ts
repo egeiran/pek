@@ -87,6 +87,45 @@ describe("questions in the thread", () => {
     expect(await hook(A)).toContain("brukeren svarte: «Hele kortet»");
   });
 
+  it("an answer on a queue pin comes with the next message, in full, once in every session of the repo (#40 E)", async () => {
+    const { client, create, reply, hook } = await setup();
+    const pin = await create();
+    const other = await create("en annen");
+    expect(await hook(A)).toContain("[Pek] 2 nye pins venter i køen for dette repoet (#1, #2).");
+    await hook(B);
+    await client.ask(pin.id, "Hvilken pris?"); // an agent that took it via list_pins: nobody knows which session
+    await reply(pin.id, "199 kr");
+    for (const session of [A, B]) {
+      const out = await hook(session);
+      expect(out.split("\n")).toEqual([
+        `[Pek] Brukeren svarte i nettleseren på spørsmålet på #${pin.number} (en pin i køen for dette repoet):`,
+        summarizePin(await client.getPin(pin.id)),
+        "Svaret gjelder et spørsmål en agent stilte på pinen. Var det du som spurte, fortsett hvis det passer med det brukeren skriver nå, og sett status selv; ellers vent til brukeren ber om det.",
+        "",
+      ]);
+      expect(out).toContain("brukeren svarte: «199 kr»");
+      expect(out).not.toContain(`#${other.number}`); // told already
+      expect(await hook(session)).toBe(""); // once
+    }
+    // A session that never heard of the queue gets the answer whole, and the other pin by number.
+    const C = "cccccccc-3333-4333-8333-333333333333";
+    const inC = await hook(C);
+    expect(inC).toContain("brukeren svarte: «199 kr»");
+    expect(inC).toContain(`[Pek] 1 ny pin venter i køen for dette repoet (#${other.number}).`);
+    expect(inC.trimEnd().split("\n").at(-1)).toBe("Ikke gjør noe med dem før brukeren ber om det.");
+  });
+
+  it("an answer on a queue pin the agent already read with get_replies is not repeated by the hook (#40 E)", async () => {
+    const { client, create, reply, hook } = await setup();
+    const pin = await create();
+    await hook(A);
+    await client.ask(pin.id, "Hvilken pris?");
+    await reply(pin.id, "199 kr");
+    expect((await client.replies(pin.id)).replies.map((r) => r.text)).toEqual(["199 kr"]);
+    expect(await hook(A)).toBe("");
+    expect(await hook(B)).toBe("");
+  });
+
   it("an answer on a queue pin the agent set in_progress goes back to the queue, where list_pins sees it", async () => {
     const { client, create, reply, hook } = await setup();
     const pin = await create();

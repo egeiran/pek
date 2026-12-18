@@ -5,7 +5,7 @@
 // other site once the wake key or the idle listener loads it; there, nothing of your pins or
 // sessions is ever shown or fetched (background refuses it from those pages anyway).
 import { LIMITS } from "@pek/shared/limits";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
+import { type ChangeEvent, type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { alike } from "@/lib/alike";
 import { containerFor, dragged, elementsInside, MIN_AREA, normalizeRect } from "@/lib/area";
 import { toRect } from "@/lib/capture";
@@ -18,22 +18,23 @@ import { escLayer, onEscKey } from "@/lib/esc";
 import { busy, runMotion, type Motion } from "@/lib/motion";
 import { inPek, isPekHost, isReferenceGesture, onArm, onInvoked, onRefRequest, refHasInput, refMode, requestHide, requestPanel } from "@/lib/ref-mode";
 import { selectorFor } from "@/lib/selector";
-import { wakeHint } from "@/lib/shortcut";
 import { caretAt, pointInRects, quoteOf, rangeBetween, startsOnText, textRects, unionRect, type Caret } from "@/lib/text-range";
 import { onDaemonContact, send, whileHidden } from "@/lib/send";
 import { ShiftHold } from "@/lib/shift-hold";
 import { rememberScroll, stagePictures } from "@/lib/stage";
 import { BankPanel } from "./BankPanel";
-import { CheckIcon, CloseIcon, Kbd, LibraryIcon, OfflineIcon, PagePlusIcon, PointerIcon, StackIcon } from "@/lib/ui/icons";
+import { CheckIcon, Kbd, LibraryIcon, OfflineIcon, PagePlusIcon, PointerIcon, StackIcon } from "@/lib/ui/icons";
 import { useRailEdge } from "@/lib/ui/use-rail";
 import { Dock } from "./Dock";
 import { LikeButton, PickBar, PickFrames } from "./PickBar";
 import { SIZES } from "@/lib/ui/sizes";
 import { plainText, Rich } from "@/lib/ui/rich";
 import { ErrorLine } from "@/lib/ui/error-line";
+import { MotionRow } from "@/lib/ui/motion-row";
 import { ToastView, useToasts } from "@/lib/ui/toast";
 import { useLook } from "@/lib/ui/use-look";
 import { useWakeShortcut } from "@/lib/ui/use-shortcut";
+import { realPointerClick } from "@/lib/real-click";
 
 const POPOVER_WIDTH = SIZES.popoverWidth; // the same width as a pin's popover (#26; it was 300)
 const POPOVER_HEIGHT = 176; // with the row «＋ Flere» (#35)
@@ -83,9 +84,6 @@ function nextFrames(count: number): Promise<void> {
   });
 }
 
-function realPointerClick(event: { isTrusted: boolean; detail: number }): boolean {
-  return event.isTrusted && event.detail > 0;
-}
 
 // A key per element, so the sight remounts when the pointer moves on and its shimmer waits again (as for a pin).
 const elementKeys = new WeakMap<Element, number>();
@@ -293,7 +291,7 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
           // Cancelled while Pek was getting out of the picture: nothing to record.
           const now = draftRef.current;
           if (!now) return { ok: false as const, error: "unknown" as const, message: "cancelled" };
-          return send("recordFilmstrip", { rect: rectOf(now), viewport: { width: innerWidth, height: innerHeight } });
+          return send("recordFilmstrip", { rect: rectOf(now), viewport: { width: innerWidth, height: innerHeight }, box: "ref" });
         }).then((result) => (draftRef.current ? result : "cancelled" as const)),
     });
     // What background thought Chrome allowed is gone (another origin since): the box asks for the key again.
@@ -554,17 +552,17 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
   }, [cancel, showToast, putDraft]);
 
   const refBoxOpen = draft !== null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     // «＋ Flere» first goes back to the box.
     escLayer("ref-box", refBoxOpen ? () => (draftRef.current?.adding ? setAdding(false) : closeRefEsc()) : null);
   }, [refBoxOpen, closeRefEsc, setAdding]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     escLayer("captured", showCaptured ? () => setShowCaptured(false) : null);
   }, [showCaptured]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     escLayer("ref-mode", armed ? () => disarm() : null);
   }, [armed, disarm]);
-  useEffect(
+  useLayoutEffect(
     () => () => {
       for (const layer of ["ref-box", "captured", "ref-mode"] as const) escLayer(layer, null);
     },
@@ -1003,38 +1001,14 @@ export function RefCapture({ host, where }: { host: HTMLElement; where: "dev" | 
               Legg ved utkastet på {draft.target.origin.replace(/^https?:\/\//, "")}
             </button>
           )}
-          <div className="pek-ref-motion">
-            {draft.motion.state === "done" ? (
-              <span className="pek-ref-motion__done">
-                Bevegelse tatt opp · {draft.motion.frames} bilder
-                <button type="button" className="pek-ref-motion__x" tabIndex={-1} aria-label="Fjern bevegelsen" onClick={(event) => realPointerClick(event) && setDraft({ ...draft, motion: { state: "none" } })}>
-                  <CloseIcon />
-                </button>
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="pek-ref-motion__record"
-                data-testid="record-motion"
-                data-needs-key={canRecord === false || undefined}
-                tabIndex={-1}
-                // Chrome records a tab only after the wake key or the icon there (#40): until then the button says so
-                // and stays off, instead of counting down to an error.
-                disabled={draft.saving || busy(draft.motion) || !canRecord}
-                title={canRecord ? "Ta opp ~2 sekunder av elementet (hover, animasjoner)" : `Opptak krever ${wakeHint(shortcut)} i fanen, mens boksen er åpen`}
-                onClick={(event) => realPointerClick(event) && void recordMotion()}
-              >
-                <span className="pek-ref-motion__dot" aria-hidden="true" />
-                {draft.motion.state === "countdown" ? `Beveg musa over elementet … ${draft.motion.left}` : "Ta opp bevegelse"}
-              </button>
-            )}
-            {canRecord === false && draft.motion.state !== "done" && (
-              <span className="pek-ref-motion__needs" data-testid="record-needs">
-                Opptak krever {shortcut ? <Kbd>{shortcut}</Kbd> : "Pek-ikonet"} i fanen
-              </span>
-            )}
-          </div>
-          {draft.motion.state === "error" && <ErrorLine error={draft.motion.error} />}
+          <MotionRow
+            motion={draft.motion}
+            canRecord={canRecord}
+            shortcut={shortcut}
+            saving={draft.saving}
+            onRecord={() => void recordMotion()}
+            onClear={() => setDraft({ ...draft, motion: { state: "none" } })}
+          />
           {draft.error && <ErrorLine error={draft.error} settings={where !== "foreign"} />}
           <div className="pek-keys">
             {draft.saving ? (

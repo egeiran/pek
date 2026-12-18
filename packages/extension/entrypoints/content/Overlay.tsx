@@ -11,7 +11,7 @@ import { afterText, dotPosition } from "@/lib/dot";
 import { around, showsIn, type Rect } from "@/lib/crop";
 import { hoverLabel, toComponentChain } from "@/lib/component-chain";
 import { ERROR_TEXT, shotMissingText, type PekErrorCode, type PinCrop, type PinDraft, type ReferenceChip } from "@/lib/messages";
-import { inPek, isPekHost, isReferenceGesture, onHide, onPanelClosed, refMode, requestHide, requestPanel, requestRef } from "@/lib/ref-mode";
+import { inPek, isPekHost, isReferenceGesture, onHide, onInvoked, onPanelClosed, refMode, requestHide, requestPanel, requestRef } from "@/lib/ref-mode";
 import { horizontal, type Edge } from "@/lib/rail";
 import { coverage, shownOnly, span, toggle, toggleAll } from "@/lib/selection";
 import { FieldHistory, isOwnEdit } from "@/lib/field-guard";
@@ -33,12 +33,15 @@ import { backgroundsOf, DEFAULT_LOOK, LOOK_KEY, normalizeLook, pagePrefersDark, 
 import { SIZES } from "@/lib/ui/sizes";
 import { attachAnswer } from "@/lib/attach";
 import { ErrorLine } from "@/lib/ui/error-line";
+import { MotionRow } from "@/lib/ui/motion-row";
+import { busy, runMotion, type Motion } from "@/lib/motion";
 import { ToastView, useToasts } from "@/lib/ui/toast";
 import { CheckIcon, CloseIcon, OfflineIcon, Kbd, LibraryIcon, PagePlusIcon, PenIcon, PinsIcon, PlusIcon, PointerIcon, SendIcon, SparkIcon, TerminalIcon, TrashIcon } from "@/lib/ui/icons";
 import { counts, elementsLabel, FILTER_LABEL, groupPins, pinWhere, removedLine, removedPins, REMOVED_DAYS, restoreOf, routeUrl, type PinFilter } from "@/lib/pin-list";
 import { useRailEdge } from "@/lib/ui/use-rail";
 import { Dock } from "./Dock";
 import { LikeButton, PickBar, PickFrames } from "./PickBar";
+import { realPointerClick } from "@/lib/real-click";
 
 const POLL_MS = 2000;
 /** How often a dev page asks whether an agent wants you to pick references. */
@@ -94,6 +97,8 @@ interface Draft {
   more: DraftItem[];
   /** «＋ Flere»: a plain click on the page adds or takes away; the box is a slim bar meanwhile. */
   adding: boolean;
+  /** «Ta opp bevegelse» (#40 F): a filmstrip of the first element, recorded for this draft or on its way. */
+  motion: Motion;
 }
 
 interface DraftItem {
@@ -190,14 +195,6 @@ function fontOf(el: Element): CSSProperties {
   };
 }
 
-/**
- * A click from a pointer, not keyboard activation (detail 0): a page script can focus our button and
- * wait for the user's next Enter, which Chrome turns into a trusted click.
- */
-function realPointerClick(event: { isTrusted: boolean; detail: number }): boolean {
-  return event.isTrusted && event.detail > 0;
-}
-
 /** Below the element if it fits, else above; like the popover, but its height depends on the rows. */
 /** Rows are two lines, three when a session shows its last prompt. */
 function pickerHeight(options: readonly PickerOption[] | null): number {
@@ -254,7 +251,8 @@ function liveRect(draft: Draft): DOMRect {
 function hasInput(draft: Draft | null): boolean {
   if (!draft) return false;
   // References picked for it count (#40): «Ny pin med disse», or «som denne» before a word was written.
-  if (draft.more.length > 0 || draft.references.length > 0) return true;
+  // A recorded motion too (#40 F): two seconds of hovering are work.
+  if (draft.more.length > 0 || draft.references.length > 0 || draft.motion.state === "done") return true;
   return draft.mode === "edit" ? draft.text !== (draft.editable ?? "") : draft.text.trim() !== "";
 }
 
@@ -859,6 +857,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         references: [],
         more: [],
         adding: false,
+        motion: { state: "none" },
         mode: editWanted.current === el && editableText(el) !== null ? "edit" : "comment",
         ...(editWanted.current === el && editableText(el) !== null ? { text: editableText(el) ?? "" } : {}),
       });
@@ -901,6 +900,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         references: references.slice(0, LIMITS.references),
         more: [],
         adding: false,
+        motion: { state: "none" },
         mode: "comment",
         area: { offset: offsetIn(container.getBoundingClientRect(), area), wholePage },
       });
@@ -944,6 +944,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         references: [],
         more: [],
         adding: false,
+        motion: { state: "none" },
         mode: "comment",
         quote: { quote: selected.quote, range: selected.range },
       });
@@ -1018,7 +1019,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       const [next, ...rest] = current.more;
       if (!next) return;
       const chain = chainCache.current.get(next.el) ?? [];
-      putDraft({ ...current, el: next.el, selector: next.selector, rect: next.rect, chain, label: hoverLabel(chain, next.selector), editable: editableText(next.el), more: rest });
+      // The motion was recorded of the first (#40 F): another one now, so it goes, as in the reference box.
+      putDraft({ ...current, el: next.el, selector: next.selector, rect: next.rect, chain, label: hoverLabel(chain, next.selector), editable: editableText(next.el), more: rest, motion: { state: "none" } });
       void chainOf(next.el).then((known) => {
         const latest = draftRef.current;
         if (latest?.el === next.el && latest.chain.length === 0) putDraft({ ...latest, chain: known, label: hoverLabel(known, next.selector) });
@@ -1400,6 +1402,11 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     async (thenPick: boolean) => {
       const current = draftRef.current;
       if (!current || current.saving || !current.text.trim()) return;
+      // Both hide Pek and show it again when they are done: one at a time (#40 F).
+      if (busy(current.motion)) {
+        showToast("Vent til bevegelsen er tatt opp");
+        return;
+      }
       const state = await resolveRepo(true);
       if (!state.repo) {
         setDraft({ ...current, error: state.error ?? "no_repo" });
@@ -1431,6 +1438,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         };
         return send("createPin", {
           draft: pinDraft,
+          filmstrip: current.motion.state === "done",
           // A whole-page shot is scaled down: the agent needs the layout, not every pixel.
           crop: current.more.length > 0 ? cropAround([current.el, ...current.more.map((item) => item.el)]) : {
             rect: toRect(rect),
@@ -1442,9 +1450,9 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         });
       });
       if (result.ok) {
-        const { shotMissing, ...created } = result.data;
+        const { shotMissing, filmstripLost, ...created } = result.data;
         // Without the picture it asked for (#40): said in the toast; «skjermbilder er av» once per page load.
-        const noShot = shotMissingText(shotMissing, saidShotsOff.current);
+        const noShot = [shotMissingText(shotMissing, saidShotsOff.current), filmstripLost ? "bevegelsen gikk tapt: ta den opp på nytt" : ""].filter(Boolean).join("; ");
         if (shotMissing === "off") saidShotsOff.current = true;
         if (!current.area && !current.quote) ownElements.current.set(created.id, new WeakRef(current.el));
         for (const item of current.more) ownElements.current.set(itemKey(created.id, item), new WeakRef(item.el));
@@ -1466,7 +1474,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
               if (!undone.ok) return showToast(ERROR_TEXT[undone.error]);
               setPins((list) => list.filter((pin) => pin.id !== saved.id));
               setFresh((list) => list.filter((id) => id !== saved.id));
-              const back = { ...current, saving: false, adding: false, error: undefined, errorDetail: undefined };
+              // The motion went with the pin to the daemon, and is deleted with it: record it again if it is wanted.
+              const back: Draft = { ...current, saving: false, adding: false, error: undefined, errorDetail: undefined, motion: { state: "none" } };
               if (!back.el.isConnected) return showToast(`Pin #${saved.number} er angret. Elementet finnes ikke på siden lenger`);
               if (makeRoom()) {
                 draftRef.current = back;
@@ -1539,6 +1548,52 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   }, [editOpen]);
 
   const draftOpen = draft !== null && draft.mode === "comment";
+
+  // «Ta opp bevegelse» (#40 F), as in the reference box: Chrome is asked when the box opens, and the wake key or the
+  // icon with the box open says yes (background then only gives the permission, the mode stays as it is).
+  const [canRecord, setCanRecord] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!draftOpen) return;
+    let live = true;
+    setCanRecord(null);
+    void send("canRecord", {}).then((result) => {
+      if (live) setCanRecord(result.ok && result.data.ok);
+    });
+    return () => {
+      live = false;
+    };
+  }, [draftOpen]);
+  useEffect(() => onInvoked(() => setCanRecord(true)), []);
+
+  /** Count down (move the pointer over the element meanwhile), hide Pek, record ~2 s of the first element, come back. */
+  const recordMotion = useCallback(async () => {
+    const current = draftRef.current;
+    if (!current || current.saving || current.mode !== "comment" || busy(current.motion)) return;
+    // Chrome is asked before the countdown (#40): a «no» shows the key again at once, not after three seconds.
+    const allowed = await send("canRecord", { verify: true });
+    if (!allowed.ok || !allowed.data.ok) {
+      setCanRecord(false);
+      return;
+    }
+    const now = draftRef.current;
+    if (now !== current || now.saving) return; // the box went, moved or started saving while Chrome was asked
+    const error = await runMotion({
+      // Only the draft it was started for: a box moved to another element starts again without it.
+      set: (motion) => setDraft((latest) => (latest && latest.el === current.el ? { ...latest, motion } : latest)),
+      stopped: () => draftRef.current?.el !== current.el || !!draftRef.current?.saving,
+      record: () =>
+        whileHidden(hidePek, async () => {
+          await nextFrames(2);
+          const live = draftRef.current;
+          if (!live || live.el !== current.el) return { ok: false as const, error: "unknown" as const, message: "cancelled" };
+          return send("recordFilmstrip", { rect: toRect(liveRect(live)), viewport: { width: innerWidth, height: innerHeight }, box: "pin" });
+        }).then((result) => (draftRef.current?.el === current.el ? result : ("cancelled" as const))),
+    });
+    // What background thought Chrome allowed is gone (another origin since): the box asks for the key again.
+    if (error === "not_invoked") setCanRecord(false);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [hidePek]);
+
   const [recentRefs, setRecentRefs] = useState<ReferenceChip[]>([]);
   useEffect(() => {
     // Tell background a draft is open here: a ⌥⇧-capture on another site can then attach to it.
@@ -1691,7 +1746,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     const restore = (): void => {
       if (!current.el.isConnected) return showToast("Elementet finnes ikke på siden lenger");
       if (!makeRoom()) return showToast(NO_ROOM, { label: "Angre", run: restore });
-      const back: Draft = { ...current, adding: false, saving: false };
+      // A countdown or recording stopped with the box: what comes back is what was done.
+      const back: Draft = { ...current, adding: false, saving: false, motion: busy(current.motion) ? { state: "none" } : current.motion };
       draftRef.current = back;
       setDraft(back);
       setFront("draft");
@@ -1718,13 +1774,13 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const pickBarOpen = !!draft?.adding || extend !== null;
   const fieldOpen = editing !== null || notFixed !== null;
   const pickerOpen = picker !== null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     escLayer("picker", pickerOpen ? () => closePicker() : null);
   }, [pickerOpen, closePicker]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     escLayer("pick-bar", pickBarOpen ? () => (extendRef.current ? closeExtendEsc() : setAdding(false)) : null);
   }, [pickBarOpen, closeExtendEsc, setAdding]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // A field with words that would be lost comes back with «Angre» too, while its card is open.
     const closeField = () => {
       const notFixedNow = notFixedRef.current;
@@ -1747,7 +1803,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     };
     escLayer("field", fieldOpen ? closeField : null);
   }, [fieldOpen, showToast]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // The box or the card, whichever is in front; the other is next.
     const close = () => {
       if (draftRef.current && (frontRef.current === "draft" || !openPinRef.current)) closeDraftEsc();
@@ -1755,13 +1811,13 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     };
     escLayer("pin", boxOpen || openPin !== null ? close : null);
   }, [boxOpen, openPin, closeDraftEsc]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     escLayer("list", list !== null ? () => setList(null) : null);
   }, [list]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     escLayer("mode", mode ? () => toggleMode() : null);
   }, [mode, toggleMode]);
-  useEffect(
+  useLayoutEffect(
     () => () => {
       for (const layer of ["picker", "pick-bar", "field", "pin", "list", "mode"] as const) escLayer(layer, null);
     },
@@ -3434,7 +3490,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         >
           <div className="pek-popover__head">
             <div className="pek-popover__label" title={draftTitle}>{draftTitle}</div>
-            {draft.editable !== null && draft.more.length === 0 && !draft.notice && !draft.text.trim() && !draft.saving && (
+            {draft.editable !== null && draft.more.length === 0 && draft.motion.state === "none" && !draft.notice && !draft.text.trim() && !draft.saving && (
               <button
                 type="button"
                 className="pek-button pek-button--sm pek-popover__edit"
@@ -3531,6 +3587,14 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
               </div>
             </div>
           )}
+          <MotionRow
+            motion={draft.motion}
+            canRecord={canRecord}
+            shortcut={shortcut}
+            saving={draft.saving}
+            onRecord={() => void recordMotion()}
+            onClear={() => setDraft((latest) => (latest ? { ...latest, motion: { state: "none" } } : latest))}
+          />
           {draft.error && <ErrorLine error={draft.error} detail={draft.errorDetail} origin={location.origin} />}
           <div className="pek-keys">
             {draft.saving ? (

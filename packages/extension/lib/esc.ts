@@ -28,7 +28,10 @@ export function topLayer(open: Iterable<EscLayer>): EscLayer | null {
 // top layer of either, once.
 const closers = new Map<EscLayer, () => void>();
 
-/** Open (with how to close it) or closed (null). A host keeps its own layers up to date. */
+/**
+ * Open (with how to close it) or closed (null). A host keeps its own layers up to date, in a layout effect: a passive
+ * effect may run after the next key press, and an Esc right after a box opened then went to the layer below (#40).
+ */
 export function escLayer(layer: EscLayer, close: (() => void) | null): void {
   if (close) closers.set(layer, close);
   else closers.delete(layer);

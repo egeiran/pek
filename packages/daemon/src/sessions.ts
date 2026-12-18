@@ -58,10 +58,14 @@ export function agentsRunner(claudeBin: string | null): AgentsRunner {
     });
 }
 
+type AgentsAnswer = { ok: boolean; entries: z.infer<typeof AgentEntry>[] };
+
 export class SessionDirectory {
   private seen = new Map<string, Seen>();
-  private cache: { at: number; ok: boolean; entries: z.infer<typeof AgentEntry>[] } | null = null;
-  private pending: Promise<{ ok: boolean; entries: z.infer<typeof AgentEntry>[] }> | null = null;
+  private cache: ({ at: number } & AgentsAnswer) | null = null;
+  /** The last time `claude agents` answered, however long ago: runningNow() goes by it. */
+  private lastAnswer: AgentsAnswer | null = null;
+  private pending: Promise<AgentsAnswer> | null = null;
 
   constructor(
     private readonly runAgents: AgentsRunner,
@@ -82,7 +86,7 @@ export class SessionDirectory {
   }
 
   /** `ok`: `claude agents` answered, so a session it does not list has most likely ended. */
-  private async agents(): Promise<{ ok: boolean; entries: z.infer<typeof AgentEntry>[] }> {
+  private async agents(): Promise<AgentsAnswer> {
     if (this.cache && this.now() - this.cache.at < AGENTS_CACHE_MS) return this.cache;
     // Several pickers opening at once share one `claude agents` run.
     this.pending ??= (async () => {
@@ -101,6 +105,7 @@ export class SessionDirectory {
         // no claude, old version, timeout: fall back to what the hook has seen
       }
       this.cache = { at: this.now(), ok, entries };
+      if (ok) this.lastAnswer = { ok, entries };
       return this.cache;
     })().finally(() => {
       this.pending = null;
@@ -109,15 +114,42 @@ export class SessionDirectory {
   }
 
   /**
-   * Sessions working in `repo` (directly, in a subfolder, or in one of its worktrees), best first:
-   * most recent activity (last prompt, the transcript of a session that is not busy, else start), idle before busy.
+   * The ids of the sessions running in `repo`, the same ones list() gives (#40 E: is the session that began a pin
+   * still there?). null when that is not known: `claude agents` did not answer, so a session missing here may still run.
    */
-  async list(repo: string): Promise<SessionInfo[]> {
+  async running(repo: string): Promise<Set<string> | null> {
+    const agents = await this.agents();
+    return agents.ok ? new Set(this.collect(repo, agents).keys()) : null;
+  }
+
+  /**
+   * running() without waiting, for the hook (it has 400 ms, plan §8): by the last answer of `claude agents`, however
+   * old, and the sessions the hook has seen. An answer older than the cache starts a new run for the next call.
+   * null until `claude agents` has answered once.
+   */
+  runningNow(repo: string): Set<string> | null {
+    if (!this.pending && (!this.cache || this.now() - this.cache.at >= AGENTS_CACHE_MS)) void this.agents();
+    return this.lastAnswer ? new Set(this.collect(repo, this.lastAnswer).keys()) : null;
+  }
+
+  /** Whether one of `sessionIds` runs in `repo`: at once if the hook has seen it lately, else as running(). */
+  async anyRunning(repo: string, sessionIds: readonly string[]): Promise<boolean | null> {
+    const cutoff = this.now() - SEEN_TTL_MS;
+    const seenHere = (id: string) => {
+      const seen = this.seen.get(id);
+      return seen !== undefined && seen.lastPromptAt >= cutoff && repoFamily(seen.cwd).includes(repo);
+    };
+    if (sessionIds.some(seenHere)) return true;
+    const running = await this.running(repo);
+    return running === null ? null : sessionIds.some((id) => running.has(id));
+  }
+
+  /** The sessions in `repo` by one answer of `claude agents` and what the hook has seen: unsorted, without labels. */
+  private collect(repo: string, agents: AgentsAnswer): Map<string, SessionInfo> {
     // repoFamily covers subfolders and worktrees, but not a nested repo or submodule: its hook only
     // delivers for the inner repo, so a pin sent there would never arrive.
     const belongs = (cwd: string) => repoFamily(cwd).includes(repo);
     const byId = new Map<string, SessionInfo>();
-    const agents = await this.agents();
     for (const entry of agents.entries) {
       if (!belongs(entry.cwd)) continue;
       byId.set(entry.sessionId, {
@@ -135,6 +167,16 @@ export class SessionDirectory {
       if (byId.has(sessionId) || seen.lastPromptAt < cutoff || !belongs(seen.cwd)) continue;
       byId.set(sessionId, { sessionId, kind: "unknown", cwd: seen.cwd, lastPromptAt: seen.lastPromptAt });
     }
+    return byId;
+  }
+
+  /**
+   * Sessions working in `repo` (directly, in a subfolder, or in one of its worktrees), best first:
+   * most recent activity (last prompt, the transcript of a session that is not busy, else start), idle before busy.
+   */
+  async list(repo: string): Promise<SessionInfo[]> {
+    const agents = await this.agents();
+    const byId = this.collect(repo, agents);
     const labels = this.labels;
     if (labels) {
       await Promise.all(

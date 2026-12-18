@@ -1,6 +1,7 @@
 // `pek install` / `pek uninstall` against a temp CLAUDE_CONFIG_DIR, a temp PEK_HOME and a stub `claude`
 // that logs its argv and edits the temp .claude.json like the real one. Never the real home or `claude`.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { homedir } from "node:os";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +10,7 @@ import { readToken } from "../src/config.js";
 import { DaemonClient } from "../src/client.js";
 import { diagnose, findHookRegistrations, findMcpRegistrations } from "../src/doctor.js";
 import { formatOutcome, install, uninstall, type InstallEnv } from "../src/install.js";
-import { pekHookCli, setupCommands } from "../src/setup.js";
+import { pekEnv, pekHook, pekHookCli, setupCommands, type PekEnv } from "../src/setup.js";
 import { SKILL_MARKER, SKILLS, writeSkill } from "../src/skills.js";
 import { cleanupAll, tempDir } from "./helpers.js";
 
@@ -42,10 +43,21 @@ let config = {};
 try { config = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
 config.mcpServers = config.mcpServers || {};
 if (args[0] === "mcp" && args[1] === "add") {
+  // Like commander in the real one: -e takes every value up to the next option, so a name after it is taken too.
   const dash = args.indexOf("--");
-  const name = args[dash - 1];
+  const options = args.slice(2, dash);
+  const env = {};
+  let name;
+  for (let i = 0; i < options.length; i++) {
+    if (options[i] === "--scope" || options[i] === "-s") i++;
+    else if (options[i] === "-e" || options[i] === "--env") {
+      while (i + 1 < options.length && !options[i + 1].startsWith("-")) { const [key, ...value] = options[++i].split("="); env[key] = value.join("="); }
+    } else if (name === undefined) name = options[i];
+    else { process.stderr.write("error: too many arguments\\n"); process.exit(1); }
+  }
+  if (name === undefined) { process.stderr.write("error: missing required argument 'name'\\n"); process.exit(1); }
   if (config.mcpServers[name]) { process.stderr.write("MCP server " + name + " already exists in user config\\n"); process.exit(1); }
-  config.mcpServers[name] = { type: "stdio", command: args[dash + 1], args: args.slice(dash + 2), env: {} };
+  config.mcpServers[name] = { type: "stdio", command: args[dash + 1], args: args.slice(dash + 2), env };
 } else if (args[0] === "mcp" && args[1] === "remove") {
   const name = args[args.length - 1];
   if (!config.mcpServers[name]) { process.stderr.write("No MCP server found with name: " + name + "\\n"); process.exit(1); }
@@ -64,7 +76,7 @@ interface Fixture {
   calls(): string[][];
 }
 
-function fixture(options: { cli?: string; node?: string; claude?: StubMode | "none" } = {}): Fixture {
+function fixture(options: { cli?: string; node?: string; claude?: StubMode | "none"; pekEnv?: PekEnv } = {}): Fixture {
   const claudeDir = tempDir("pek-claude-");
   const claudeJson = join(claudeDir, ".claude.json");
   const log = join(tempDir("pek-log-"), "claude.log");
@@ -76,6 +88,7 @@ function fixture(options: { cli?: string; node?: string; claude?: StubMode | "no
     cli: options.cli ?? CLI,
     node: options.node ?? NODE,
     claudeBin,
+    ...(options.pekEnv ? { pekEnv: options.pekEnv } : {}),
     now: () => NOW,
   };
   const calls = () =>
@@ -614,6 +627,114 @@ describe("pekHookCli", () => {
   });
 });
 
+describe("PEK_PORT/PEK_HOME go with the MCP server and the hook (#40 E)", () => {
+  const HOME_WITH_SPACE = "/tmp/pek test/it's home";
+  const WANTED: PekEnv = { PEK_PORT: "4848", PEK_HOME: HOME_WITH_SPACE };
+  const ADD_WITH = (env: string[]) => ["mcp", "add", "--scope", "user", "pek", ...env.flatMap((e) => ["-e", e]), "--", NODE, CLI, "mcp"];
+  const client = new DaemonClient({ baseUrl: "http://127.0.0.1:9", token: null, timeoutMs: 500 });
+  const registrationChecks = async (f: Fixture, env: PekEnv) =>
+    (await diagnose({ ...f.env, pekEnv: env, client, daemonUrl: "http://127.0.0.1:9", cwd: tempDir() }))
+      .filter((c) => /^(MCP|Hook|Stop-hook):/.test(c.label))
+      .map((c) => [c.state, c.label]);
+  const hookCommands = (f: Fixture) => {
+    const hooks = (JSON.parse(readFileSync(f.settings, "utf8")) as { hooks: Record<string, { hooks: { command: string }[] }[]> }).hooks;
+    return Object.values(hooks).flatMap((groups) => groups.flatMap((group) => group.hooks.map((hook) => hook.command)));
+  };
+
+  it("pekEnv: a valid port and an absolute home, and only when they are not the defaults", () => {
+    expect(pekEnv({})).toEqual({});
+    expect(pekEnv({ PEK_PORT: "4747", PEK_HOME: join(homedir(), ".pek") })).toEqual({});
+    expect(pekEnv({ PEK_PORT: "abc" })).toEqual({});
+    expect(pekEnv({ PEK_PORT: "70000" })).toEqual({});
+    expect(pekEnv({ PEK_PORT: "4848", PEK_HOME: "rel/home" })).toEqual({ PEK_PORT: "4848", PEK_HOME: join(process.cwd(), "rel/home") });
+  });
+
+  it("registers both with them, so a real shell runs the hook with them; a second run changes nothing", async () => {
+    const f = fixture({ pekEnv: WANTED });
+    const outcome = await install(f.env);
+    expect(outcome.ok).toBe(true);
+    expect(f.calls()).toEqual([ADD_WITH(["PEK_PORT=4848", `PEK_HOME=${HOME_WITH_SPACE}`])]);
+    expect(findMcpRegistrations(f.env, null)).toMatchObject([{ env: WANTED }]);
+    const command = `PEK_PORT=4848 PEK_HOME='/tmp/pek test/it'\\''s home' ${NODE} ${CLI} hook`;
+    expect(hookCommands(f)).toEqual([command, command]);
+    expect(pekHook(command, CLI)).toEqual({ cli: CLI, env: WANTED });
+    expect(formatOutcome(outcome)).toContain(`✓ MCP: registrert (user scope, PEK_PORT=4848 PEK_HOME=${HOME_WITH_SPACE})`);
+
+    const again = await install(f.env);
+    expect(again).toMatchObject({ ok: true, changed: false });
+    expect(f.calls()).toHaveLength(1);
+    expect(await registrationChecks(f, WANTED)).toEqual([
+      ["ok", "MCP: registrert"],
+      ["ok", "Hook: registrert"],
+      ["ok", "Stop-hook: registrert"],
+    ]);
+  });
+
+  it("the hook command is an assignment in sh, not a command named «PEK_HOME=…»", () => {
+    const dir = tempDir("pek-env-");
+    const script = join(dir, "show env.mjs");
+    writeFileSync(script, "process.stdout.write(JSON.stringify([process.env.PEK_PORT, process.env.PEK_HOME, process.argv[2]]));\n");
+    const { hookCommand } = setupCommands(process.execPath, script, WANTED);
+    expect(JSON.parse(execFileSync("/bin/sh", ["-c", hookCommand], { encoding: "utf8", env: { PATH: process.env.PATH ?? "" } }))).toEqual(["4848", HOME_WITH_SPACE, "hook"]);
+  });
+
+  it("follows the installing shell: other values register again, and none put the defaults back", async () => {
+    const f = fixture({ pekEnv: { PEK_PORT: "4848" } });
+    await install(f.env);
+    const moved: InstallEnv = { ...f.env, pekEnv: { PEK_PORT: "4949" } };
+    const dry = formatOutcome(await install(moved, { dryRun: true }));
+    expect(dry).toContain("→ MCP: registrert med PEK_PORT=4848, men dette skallet har PEK_PORT=4949. Kjører:");
+    expect(dry).toContain("→ Hook: kjører med PEK_PORT=4848, får PEK_PORT=4949 i");
+    expect(f.calls()).toHaveLength(1);
+
+    const report = formatOutcome(await install(moved));
+    expect(report).toContain("✓ MCP: registrert på nytt (user scope, PEK_PORT=4949)");
+    expect(f.calls().slice(1)).toEqual([REMOVE, ADD_WITH(["PEK_PORT=4949"])]);
+    expect(hookCommands(f)).toEqual([`PEK_PORT=4949 ${NODE} ${CLI} hook`, `PEK_PORT=4949 ${NODE} ${CLI} hook`]); // replaced, not added
+
+    await install({ ...f.env, pekEnv: {} });
+    expect(f.calls().slice(3)).toEqual([REMOVE, ADD()]);
+    expect(hookCommands(f)).toEqual([`${NODE} ${CLI} hook`, `${NODE} ${CLI} hook`]);
+    expect(findMcpRegistrations(f.env, null)).toMatchObject([{ env: {} }]);
+  });
+
+  it("pek doctor says when the registered values are not this shell's", async () => {
+    const f = fixture({ pekEnv: WANTED });
+    await install(f.env);
+    const checks = await registrationChecks(f, {});
+    expect(checks.map(([state]) => state)).toEqual(["warn", "warn", "warn"]);
+    expect(checks[0]?.[1]).toBe(
+      `MCP: registrert med PEK_PORT=4848 PEK_HOME=${HOME_WITH_SPACE}, men her er det standard port og hjem, så Claude når en annen daemon enn denne – kjør \`pek install\` med de samme PEK_PORT/PEK_HOME som \`pek start\``,
+    );
+    expect(checks[1]?.[1]).toMatch(/^Hook: registrert med PEK_PORT=4848 /);
+    // And the other way round: registered plainly, but this shell has a port of its own.
+    const plain = fixture();
+    await install(plain.env);
+    expect((await registrationChecks(plain, { PEK_PORT: "4848" }))[0]).toEqual([
+      "warn",
+      "MCP: registrert med standard port og hjem, men her er det PEK_PORT=4848, så Claude når en annen daemon enn denne – kjør `pek install` med de samme PEK_PORT/PEK_HOME som `pek start`",
+    ]);
+  });
+
+  it("uninstall removes them whatever values they have", async () => {
+    const f = fixture({ pekEnv: WANTED });
+    await install(f.env);
+    const outcome = await uninstall({ ...f.env, pekEnv: {} });
+    expect(outcome.ok).toBe(true);
+    expect(f.calls().at(-1)).toEqual(REMOVE);
+    expect(findMcpRegistrations(f.env, null)).toEqual([]);
+    expect(JSON.parse(readFileSync(f.settings, "utf8"))).toEqual({});
+  });
+
+  it("pekHook takes only Pek's own two variables, each once, in front of the command", () => {
+    expect(pekHook(`PEK_PORT=4848 node ${CLI} hook`)).toEqual({ cli: CLI, env: { PEK_PORT: "4848" } });
+    expect(pekHook(`PEK_HOME=/x PEK_PORT=1 pek hook`)).toEqual({ cli: "pek", env: { PEK_HOME: "/x", PEK_PORT: "1" } });
+    expect(pekHook(`FOO=1 node ${CLI} hook`)).toBeNull();
+    expect(pekHook(`PEK_PORT=1 PEK_PORT=2 node ${CLI} hook`)).toBeNull();
+    expect(pekHook(`PEK_PORT=$X node ${CLI} hook`)).toBeNull();
+  });
+});
+
 describe("pek install (the built cli)", () => {
   const BUILT = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
@@ -649,8 +770,10 @@ describe("pek install (the built cli)", () => {
     const first = await run(["install"], env);
     expect(first).toMatchObject({ code: 0, stderr: "" });
     expect(first.stdout).toContain("Ferdig.");
-    expect(calls()).toEqual([ADD(process.execPath, BUILT)]);
-    expect(readFileSync(join(claudeDir, "settings.json"), "utf8")).toBe(json(setupCommands(process.execPath, BUILT).hookSettings));
+    // This shell's PEK_HOME goes along (#40 E): the MCP server and the hook find the same token as `pek start` here.
+    const addHere = ["mcp", "add", "--scope", "user", "pek", "-e", `PEK_HOME=${env.PEK_HOME}`, "--", process.execPath, BUILT, "mcp"];
+    expect(calls()).toEqual([addHere]);
+    expect(readFileSync(join(claudeDir, "settings.json"), "utf8")).toBe(json(setupCommands(process.execPath, BUILT, { PEK_HOME: env.PEK_HOME }).hookSettings));
     expect(existsSync(join(env.PEK_HOME, "token"))).toBe(true);
 
     const again = await run(["install", "--dry-run"], env);
@@ -664,7 +787,7 @@ describe("pek install (the built cli)", () => {
 
     const removed = await run(["uninstall"], env);
     expect(removed).toMatchObject({ code: 0 });
-    expect(calls()).toEqual([ADD(process.execPath, BUILT), REMOVE]);
+    expect(calls()).toEqual([addHere, REMOVE]);
     expect(readFileSync(join(claudeDir, "settings.json"), "utf8")).toBe("{}\n");
 
     const help = await run(["help"], env);
@@ -690,6 +813,7 @@ describe("pek install (the built cli)", () => {
     });
     expect(noClaude.code).toBe(1);
     expect(noClaude.stdout).toContain("fant ikke `claude` på PATH");
-    expect(readFileSync(join(bare.CLAUDE_CONFIG_DIR, "settings.json"), "utf8")).toBe(json(setupCommands(process.execPath, BUILT).hookSettings));
+    expect(noClaude.stdout).toContain(`pek -e PEK_HOME=${env.PEK_HOME} --`); // the command to run by hand has it too
+    expect(readFileSync(join(bare.CLAUDE_CONFIG_DIR, "settings.json"), "utf8")).toBe(json(setupCommands(process.execPath, BUILT, { PEK_HOME: env.PEK_HOME }).hookSettings));
   });
 });

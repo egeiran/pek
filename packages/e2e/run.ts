@@ -1718,9 +1718,8 @@ async function main(): Promise<void> {
     await app.mouse.dblclick(heading.x, heading.y);
     await app.keyboard.up("Alt");
     await app.locator("pek-overlay .pek-inline textarea").waitFor();
-    // As a person would: the field has the focus before Esc (it failed now and then when pressed in the same instant).
-    await waitFor("the editor has the focus", () => app.evaluate(() => document.querySelector("pek-overlay")?.shadowRoot?.activeElement?.tagName === "TEXTAREA"));
-    await app.keyboard.press("Escape"); // closes the editor (focus is in it); the mode stays
+    // At once, before the field has the focus: the editor is the top layer from the moment it is drawn (#40).
+    await app.keyboard.press("Escape"); // closes the editor; the mode stays
     await waitFor("editor closed", async () => (await app.locator("pek-overlay .pek-inline").count()) === 0);
     await modePill.waitFor();
     await app.keyboard.press("Escape");
@@ -1782,6 +1781,8 @@ async function main(): Promise<void> {
     assert(across?.target.kind === "text", "a text pin");
     assertEqual(across.target.exact, "Huila Karamell", "the words, the block edge read as a space");
     assertEqual(across.target.selector, '[data-testid="product-colombia"]', "held by the card around both");
+    // The file is there before the box has its answer: until it closes, Esc is the box's (it stops the pictures).
+    await waitFor("the box closed", async () => (await app.locator("pek-overlay .pek-popover").count()) === 0);
     await app.keyboard.press("Escape"); // the mode off
     await waitFor("mode off", async () => (await modePill.count()) === 0);
     await openHere();
@@ -1932,6 +1933,7 @@ async function main(): Promise<void> {
     assert(whole?.lazy.hasScreenshot, "a picture");
     assertEqual(await limePixels(app, readFileSync(join(repo, ".pek", "shots", `${whole.id}.png`))), 0, "lime pixels in the picture (the frame would be a line of them)");
     await mcp.callTool({ name: "set_status", arguments: { id: whole.id, status: "wontfix" } });
+    await waitFor("the box closed", async () => (await app.locator("pek-overlay .pek-popover").count()) === 0);
     await app.keyboard.press("Escape");
     await waitFor("mode off", async () => (await modePill.count()) === 0);
   });
@@ -2570,6 +2572,52 @@ async function main(): Promise<void> {
     const start = await freshCount();
     await saveAPin(app, "section h1", "med alt, ikke i modusen");
     await waitFor("«N nye» counts it", async () => (await freshCount()) === start + 1);
+  });
+
+  await step("#40 F: the pin box records motion after the icon with the box open (the mode stays off); a reference box beside it keeps its own strip, and the agent gets the pin's", async () => {
+    await openHere("/");
+    await altClick(app, "section h1");
+    const box = app.locator("pek-overlay .pek-popover").filter({ has: app.locator("textarea") });
+    const record = box.locator("[data-testid=record-motion]");
+    await record.waitFor();
+    await pressIcon(APP);
+    await waitFor("ready", async () => !(await record.isDisabled()));
+    await app.waitForTimeout(300);
+    assertEqual(await modePill.count(), 0, "pin Pek-modus stays off under the pin box");
+    const at = await center(app, "section h1");
+    await record.click();
+    await app.mouse.move(at.x, at.y, { steps: 4 });
+    const done = box.locator("[data-testid=motion-done]");
+    await done.waitFor({ timeout: 15_000 }).catch(async (error: unknown) => {
+      const message = await box.locator(".pek-popover__error").textContent({ timeout: 500 }).catch(() => "");
+      throw new Error(`${String(error)}; the box says: ${message}`);
+    });
+    assert((await done.textContent())?.includes("8 bilder"), `done: ${await done.textContent()}`);
+    // A reference box over it (⌥⇧ on an open pin box) records and saves its own: one strip per box, not per tab.
+    await refClick(app, "section h1");
+    await app.locator("pek-refs [data-testid=record-motion]").click();
+    await app.mouse.move(at.x, at.y, { steps: 4 });
+    await app.locator("pek-refs [data-testid=motion-done]").waitFor({ timeout: 15_000 });
+    await app.locator("pek-refs .pek-ref-popover textarea").focus();
+    const refsBefore = refsOnDisk().length;
+    await app.keyboard.press("Enter");
+    await waitFor("the reference saved with its motion", () => refsOnDisk().length === refsBefore + 1);
+    assertEqual((refsOnDisk().at(-1) as unknown as { hasFilmstrip: boolean }).hasFilmstrip, true, "the reference's strip");
+    await box.locator("textarea").focus();
+    await app.keyboard.type("hover-fargen blinker");
+    const before = pinsOnDisk().length;
+    await app.keyboard.press("Enter");
+    await waitFor("the pin saved", () => pinsOnDisk().length === before + 1);
+    const pin = pinsOnDisk().at(-1) as Pin;
+    assertEqual(pin.lazy.hasFilmstrip, true, "the pin's strip is still there");
+    assert(existsSync(join(repo, ".pek", "shots", `${pin.id}.strip.png`)), "the filmstrip file");
+    const toast = (await app.locator("pek-overlay .pek-toast__text").textContent({ timeout: 2000 })) ?? "";
+    assert(toast.includes("lagret i køen") && !toast.includes("bevegelsen"), `the toast: ${toast}`);
+    const strip = await fetch(`http://127.0.0.1:${DAEMON_PORT}/pins/${pin.id}/screenshot?filmstrip=1`, { headers: { "x-pek-token": token } });
+    assertEqual(strip.headers.get("content-type"), "image/png", "the strip over HTTP");
+    const got = (await mcp.callTool({ name: "get_screenshot", arguments: { id: pin.id, filmstrip: true } })) as { content: { type: string; text?: string }[] };
+    assertEqual(got.content.map((part) => part.type).join(","), "text,image", "get_screenshot with the pin's filmstrip");
+    assert(got.content[0]?.text?.includes("Filmstripe: 8 bilder"), "how to read the frames");
   });
 
   await step("#40: the permission to record goes with the origin: after another site and back, the box asks for the key again", async () => {

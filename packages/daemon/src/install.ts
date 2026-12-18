@@ -13,7 +13,7 @@ import { writeFileAtomic } from "./fs-util.js";
 import { markLine } from "./marks.js";
 import { findClaudeBin } from "./sessions.js";
 import { removeSkill, SKILLS, skillState, writeSkill } from "./skills.js";
-import { HOOK_EVENTS, pekHookCli, setupCommands, thisCli } from "./setup.js";
+import { envText, HOOK_EVENTS, pekEnv, pekHook, sameEnv, setupCommands, thisCli, type PekEnv } from "./setup.js";
 
 export interface InstallEnv {
   /** ~/.claude, or CLAUDE_CONFIG_DIR: the hook goes in settings.json here. */
@@ -27,11 +27,16 @@ export interface InstallEnv {
   node: string;
   /** `claude` (findClaudeBin, so PEK_CLAUDE_BIN works), or null when there is none. */
   claudeBin: string | null;
+  /**
+   * PEK_PORT/PEK_HOME of the installing shell (pekEnv, #40 E): the MCP server and the hook run with them, so Claude
+   * reaches a daemon on another port or home. Absent: none, the defaults.
+   */
+  pekEnv?: PekEnv;
   now?: () => Date;
 }
 
 export function defaultInstallEnv(): InstallEnv {
-  return { ...claudePaths(), pekHome: defaultPekHome(), cli: thisCli(), node: process.execPath, claudeBin: findClaudeBin() };
+  return { ...claudePaths(), pekHome: defaultPekHome(), cli: thisCli(), node: process.execPath, claudeBin: findClaudeBin(), pekEnv: pekEnv() };
 }
 
 export type StepMark = "ok" | "change" | "fail";
@@ -66,17 +71,22 @@ const errorCode = (error: unknown) => (error as NodeJS.ErrnoException | undefine
 type McpState =
   | { kind: "none" }
   | { kind: "here"; command: string }
+  /** This cli.js, with other PEK_PORT/PEK_HOME than the installing shell (#40 E): re-register. */
+  | { kind: "env"; command: string; env: Record<string, string> }
   /** Pek, from another checkout or build: re-register. */
   | { kind: "other"; command: string }
   /** Something else called `pek` (no cli.js): never replaced. */
   | { kind: "foreign"; command: string };
 
-/** The user-scope `pek` registration. Only the cli.js decides "here": another node path is fine (as in doctor). */
+/**
+ * The user-scope `pek` registration. The cli.js and PEK_PORT/PEK_HOME decide "here": another node path is fine (as
+ * in doctor).
+ */
 function mcpState(env: InstallEnv): McpState {
   const user = findMcpRegistrations(env, null)[0];
   if (!user) return { kind: "none" };
   const { command } = user;
-  if (` ${command} `.includes(` ${env.cli} `)) return { kind: "here", command };
+  if (` ${command} `.includes(` ${env.cli} `)) return sameEnv(user.env, env.pekEnv ?? {}) ? { kind: "here", command } : { kind: "env", command, env: user.env };
   if (command.includes("cli.js") || /(^|\/)pek$/.test(command.split(" ")[0] ?? "")) return { kind: "other", command };
   return { kind: "foreign", command };
 }
@@ -161,6 +171,8 @@ interface Found {
   entry: Record<string, unknown>;
   /** The cli.js (or `pek`) the command runs. */
   cli: string;
+  /** PEK_PORT/PEK_HOME set in front of it (#40 E). */
+  env: PekEnv;
 }
 
 type HookEvent = (typeof HOOK_EVENTS)[number];
@@ -174,8 +186,8 @@ function scanHooks(data: Record<string, unknown>, self: string, event: HookEvent
     if (!isRecord(group) || !Array.isArray(group.hooks)) continue;
     for (const entry of group.hooks) {
       if (!isRecord(entry) || typeof entry.command !== "string") continue;
-      const cli = pekHookCli(entry.command, self);
-      if (cli) found.push({ entry, cli });
+      const pek = pekHook(entry.command, self);
+      if (pek) found.push({ entry, ...pek });
     }
   }
   return found;
@@ -210,6 +222,8 @@ interface HookPlan {
   others: string[];
   /** Events that get Pek's hook for the first time (e.g. Stop, added in M2). */
   added: HookEvent[];
+  /** A hook here that ran with other PEK_PORT/PEK_HOME (#40 E): what it had. */
+  env?: PekEnv;
 }
 
 const serialize = (data: unknown) => `${JSON.stringify(data, null, 2)}\n`;
@@ -220,7 +234,8 @@ const serialize = (data: unknown) => `${JSON.stringify(data, null, 2)}\n`;
  */
 function planInstallHook(file: SettingsFile, env: InstallEnv): HookPlan {
   const data = structuredClone(file.data);
-  const { hookCommand } = setupCommands(env.node, env.cli);
+  const wanted = env.pekEnv ?? {};
+  const { hookCommand } = setupCommands(env.node, env.cli, wanted);
   const plan: HookPlan = { next: null, extra: 0, others: [], added: [] };
   let changed = false;
   for (const event of HOOK_EVENTS) {
@@ -233,11 +248,16 @@ function planInstallHook(file: SettingsFile, env: InstallEnv): HookPlan {
       changed = true;
       continue;
     }
-    // Keep the first one that already points here, else change the first one in place (its other fields stay).
-    const keep = found.find((f) => f.cli === env.cli) ?? (found[0] as Found);
+    // Keep the first one that already points here (with this shell's PEK_PORT/PEK_HOME if there is one), else change
+    // the first one in place (its other fields stay).
+    const keep = found.find((f) => f.cli === env.cli && sameEnv(f.env, wanted)) ?? found.find((f) => f.cli === env.cli) ?? (found[0] as Found);
     const extra = found.filter((f) => f !== keep);
     if (keep.cli !== env.cli) {
       plan.replaced ??= keep.cli;
+      keep.entry.command = hookCommand;
+      changed = true;
+    } else if (!sameEnv(keep.env, wanted)) {
+      plan.env ??= keep.env;
       keep.entry.command = hookCommand;
       changed = true;
     }
@@ -268,10 +288,11 @@ function planUninstallHook(file: SettingsFile, env: InstallEnv): HookPlan {
 }
 
 /** «UserPromptSubmit og Stop lagt til», «pekte på …, oppdatert»: what the hook step did or will do. */
-function hookChange(file: SettingsFile, hook: HookPlan, where: string, future: boolean): string {
+function hookChange(file: SettingsFile, hook: HookPlan, where: string, future: boolean, wanted: PekEnv): string {
   if (file.bytes === null) return future ? `${where} lages med hookene` : `laget ${where}`;
   const parts: string[] = [];
   if (hook.replaced) parts.push(future ? `pekte på ${hook.replaced}, oppdateres` : `oppdatert (pekte på ${hook.replaced})`);
+  if (hook.env) parts.push(`${future ? "kjører" : "kjørte"} med ${envText(hook.env)}, ${future ? "får" : "fikk"} ${envText(wanted)}`);
   if (hook.added.length) parts.push(`${hook.added.join(" og ")} ${future ? "legges til" : "lagt til"}`);
   return `${parts.join("; ") || (future ? "ryddes" : "ryddet")} i ${where}`;
 }
@@ -338,7 +359,10 @@ const refused = (step: Step): Outcome => ({ steps: [step], ok: false, changed: f
 
 export async function install(env: InstallEnv, options: { dryRun?: boolean } = {}): Promise<Outcome> {
   const dryRun = options.dryRun ?? false;
-  const commands = setupCommands(env.node, env.cli);
+  // The installing shell's PEK_PORT/PEK_HOME (#40 E): the registration follows them, also back to the defaults.
+  const wanted = env.pekEnv ?? {};
+  const commands = setupCommands(env.node, env.cli, wanted);
+  const withEnv = Object.keys(wanted).length ? `, ${envText(wanted)}` : "";
 
   // Plan (read only). A settings.json Pek won't edit stops everything: then nothing is changed at all.
   const settings = loadSettings(env.claudeDir);
@@ -351,7 +375,7 @@ export async function install(env: InstallEnv, options: { dryRun?: boolean } = {
 
   // 1. MCP
   if (mcp.kind === "here") {
-    steps.push({ mark: "ok", text: "MCP: registrert (user scope)" });
+    steps.push({ mark: "ok", text: `MCP: registrert (user scope${withEnv})` });
   } else if (mcp.kind === "foreign") {
     steps.push({
       mark: "fail",
@@ -359,24 +383,30 @@ export async function install(env: InstallEnv, options: { dryRun?: boolean } = {
       lines: [mcp.command, `Fjern den selv med \`${commands.mcpRemove}\` og kjør \`pek install\` igjen.`],
     });
   } else {
-    const manual = mcp.kind === "other" ? [commands.mcpRemove, commands.mcpAdd] : [commands.mcpAdd];
-    const what = mcp.kind === "other" ? `MCP: «pek» peker på en annen cli.js (${mcp.command})` : "MCP: ikke registrert";
+    const replace = mcp.kind === "other" || mcp.kind === "env";
+    const manual = replace ? [commands.mcpRemove, commands.mcpAdd] : [commands.mcpAdd];
+    const what =
+      mcp.kind === "other"
+        ? `MCP: «pek» peker på en annen cli.js (${mcp.command})`
+        : mcp.kind === "env"
+          ? `MCP: registrert med ${envText(mcp.env)}, men dette skallet har ${envText(wanted)}`
+          : "MCP: ikke registrert";
     if (!env.claudeBin) steps.push({ mark: "fail", text: `${what}, og fant ikke \`claude\` på PATH. Kjør selv:`, lines: manual });
     else if (dryRun) steps.push({ mark: "change", text: `${what}. Kjører:`, lines: manual });
-    else steps.push(await registerMcp(env.claudeBin, env, mcp.kind === "other", commands));
+    else steps.push(await registerMcp(env.claudeBin, env, mcp.kind === "none" ? null : mcp.kind, commands, withEnv));
   }
 
   // 2. Hook
   const where = short(file.path);
   const extra = hook.extra ? ` (${hook.extra} ekstra Pek-hook${hook.extra > 1 ? "s" : ""} ${dryRun ? "fjernes" : "fjernet"})` : "";
   if (hook.next === null) {
-    steps.push({ mark: "ok", text: `Hook: står i ${where} (${HOOK_EVENTS.join(" og ")})` });
+    steps.push({ mark: "ok", text: `Hook: står i ${where} (${HOOK_EVENTS.join(" og ")}${withEnv})` });
   } else if (dryRun) {
-    steps.push({ mark: "change", text: `Hook: ${hookChange(file, hook, where, true)}${extra}` });
+    steps.push({ mark: "change", text: `Hook: ${hookChange(file, hook, where, true, wanted)}${extra}` });
   } else {
     try {
       const backup = await writeSettings(file, hook.next, now(env));
-      const text = hookChange(file, hook, where, false);
+      const text = hookChange(file, hook, where, false, wanted);
       steps.push({ mark: "ok", changed: true, text: `Hook: ${text}${extra}`, lines: backup ? [`Backup: ${short(backup)}`] : undefined });
     } catch (error) {
       steps.push({ mark: "fail", text: `Hook: ${message(error)}` });
@@ -427,7 +457,8 @@ export async function install(env: InstallEnv, options: { dryRun?: boolean } = {
 
 const now = (env: InstallEnv) => env.now?.() ?? new Date();
 
-async function registerMcp(bin: string, env: InstallEnv, replace: boolean, commands: ReturnType<typeof setupCommands>): Promise<Step> {
+/** `replace`: why the registration there goes first (another cli.js, or other PEK_PORT/PEK_HOME); null: there is none. */
+async function registerMcp(bin: string, env: InstallEnv, replace: "other" | "env" | null, commands: ReturnType<typeof setupCommands>, withEnv: string): Promise<Step> {
   if (replace) {
     const removed = await runClaude(bin, commands.mcpRemoveArgs);
     if (!removed.ok) {
@@ -444,7 +475,8 @@ async function registerMcp(bin: string, env: InstallEnv, replace: boolean, comma
       lines: ["Sjekk med `claude mcp list` og `pek doctor`."],
     };
   }
-  return { mark: "ok", changed: true, text: `MCP: ${replace ? "flyttet til denne cli.js" : "registrert"} (user scope)` };
+  const done = replace === "other" ? "flyttet til denne cli.js" : replace === "env" ? "registrert på nytt" : "registrert";
+  return { mark: "ok", changed: true, text: `MCP: ${done} (user scope${withEnv})` };
 }
 
 export async function uninstall(env: InstallEnv, options: { dryRun?: boolean } = {}): Promise<Outcome> {
@@ -458,10 +490,10 @@ export async function uninstall(env: InstallEnv, options: { dryRun?: boolean } =
   const hook = planUninstallHook(file, env);
   const steps: Step[] = [];
 
-  // 1. MCP: only a registration that runs this cli.js (another checkout's stays).
+  // 1. MCP: only a registration that runs this cli.js, whatever PEK_PORT/PEK_HOME it has (another checkout's stays).
   if (mcp.kind === "none") {
     steps.push({ mark: "ok", text: "MCP: ikke registrert" });
-  } else if (mcp.kind !== "here") {
+  } else if (mcp.kind !== "here" && mcp.kind !== "env") {
     steps.push({ mark: "ok", text: "MCP: «pek» peker på en annen kommando, så Pek lar den stå", lines: [mcp.command] });
   } else if (!env.claudeBin) {
     steps.push({ mark: "fail", text: "MCP: fant ikke `claude` på PATH. Kjør selv:", lines: [commands.mcpRemove] });

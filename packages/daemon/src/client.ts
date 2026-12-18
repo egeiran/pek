@@ -16,6 +16,17 @@ export class DaemonError extends Error {
   }
 }
 
+/**
+ * A pin in the hook's queue part (/deliver). `answered`: the pin itself (slim), when the user answered a question on it
+ * (#40 E). `abandoned`: begun by a session that has ended.
+ */
+export interface QueueEntry {
+  id: string;
+  number: number;
+  answered?: Pin;
+  abandoned?: boolean;
+}
+
 export interface ClientOptions {
   baseUrl?: string;
   token?: string | null;
@@ -86,9 +97,11 @@ export class DaemonClient {
     return (await this.json<{ repo: string | null }>("GET", `/resolve?${new URLSearchParams({ origin })}`)).repo;
   }
 
-  listPins(repo: string, statuses?: readonly PinStatus[]): Promise<Pin[]> {
+  /** `abandoned` (#40 E): also the in_progress pins no running session holds (an older daemon leaves them out). */
+  listPins(repo: string, statuses?: readonly PinStatus[], options: { abandoned?: boolean } = {}): Promise<Pin[]> {
     const query = new URLSearchParams({ repo });
     if (statuses?.length) query.set("status", statuses.join(","));
+    if (options.abandoned) query.set("abandoned", "1");
     return this.json("GET", `/pins?${query}`);
   }
 
@@ -108,11 +121,16 @@ export class DaemonClient {
     return this.json("POST", `/pins/${encodeURIComponent(id)}/replies`);
   }
 
-  /** The pin's own screenshot, or with `reference` (1-based) that reference's image, filmstrip or `item`-th picture. */
-  async screenshot(id: string, reference?: { n: number; filmstrip?: boolean; item?: number }): Promise<Buffer> {
-    const query = reference
-      ? `?${new URLSearchParams({ reference: String(reference.n), ...(reference.filmstrip ? { filmstrip: "1" } : {}), ...(reference.item ? { item: String(reference.item) } : {}) })}`
-      : "";
+  /**
+   * The pin's own screenshot, or with `filmstrip` its motion (#40 F). With `reference` (1-based): that reference's
+   * image, its filmstrip, or its `item`-th picture.
+   */
+  async screenshot(id: string, which: { reference?: number; filmstrip?: boolean; item?: number } = {}): Promise<Buffer> {
+    const params = new URLSearchParams();
+    if (which.reference !== undefined) params.set("reference", String(which.reference));
+    if (which.filmstrip) params.set("filmstrip", "1");
+    if (which.reference !== undefined && which.item) params.set("item", String(which.item));
+    const query = params.toString() ? `?${params}` : "";
     const response = await this.request("GET", `/pins/${encodeURIComponent(id)}/screenshot${query}`);
     return Buffer.from(await response.arrayBuffer());
   }
@@ -161,9 +179,9 @@ export class DaemonClient {
     return Buffer.from(await response.arrayBuffer());
   }
 
-  /** `waiting` is missing from a daemon older than protocol 2. */
-  async deliver(repo: string, sessionId?: string, options: { sentOnly?: boolean } = {}): Promise<{ pins: Pin[]; waiting: { id: string; number: number }[] }> {
-    const body = await this.json<{ pins: Pin[]; waiting?: { id: string; number: number }[] }>("POST", "/deliver", {
+  /** `waiting` is missing from a daemon older than protocol 2, and `answered`/`abandoned` in it before #40 E. */
+  async deliver(repo: string, sessionId?: string, options: { sentOnly?: boolean } = {}): Promise<{ pins: Pin[]; waiting: QueueEntry[] }> {
+    const body = await this.json<{ pins: Pin[]; waiting?: QueueEntry[] }>("POST", "/deliver", {
       repo,
       ...(sessionId ? { sessionId } : {}),
       ...(options.sentOnly ? { sentOnly: true } : {}),

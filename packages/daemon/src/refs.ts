@@ -251,7 +251,8 @@ export class RefStore {
     if (update.keep !== undefined) next.keep = update.keep;
     if (update.description !== undefined) next.description = update.description || undefined;
     if (update.agentTags !== undefined) next.agentTags = update.agentTags;
-    // Editing it, opening it or the agent reading it is use: the clock starts again.
+    // The user editing it (note, tags, «behold») or the agent reading it (`used`) is use: the clock starts again.
+    // Opening it in the library is not: the extension never sends `used` (#40 E). The agent's description is not either.
     if (update.used || update.note !== undefined || update.tags !== undefined || update.keep !== undefined) {
       next.lastUsedAt = new Date(this.now()).toISOString();
     }
