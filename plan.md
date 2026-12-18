@@ -168,8 +168,8 @@ limes inn én gang i extensionens innstillinger).
 | Verktøy | Input | Output |
 |---|---|---|
 | `list_pins` | `{ status?: PinStatus[] }` (default: open, needs_input, og pins i `in_progress` som ingen kjørende økt holder, #40 E: de merkes «påbegynt av en økt som ikke kjører lenger»; daemonen avgjør hvilke, med `abandoned=1`. Med `status` gitt: som før, uten merke) | Kort liste: id, nummer, kommentar, komponentkjede, selector, url. Én linje per pin (`summarizePin`; et område beskrives som «område 396×176 i ProductList (HomePage) – «teksten i området»», markert tekst som «tekst «Vi brenner hver tirsdag.» i Hero (HomePage) – p.mt-3», flere elementer (#35) som «5 elementer: 1) BuyButton (ProductCard) – … · 2) … · 3) … · og 2 til (get_pin)», en sidepin som «hele siden»): linjeskift og kontrolltegn blir mellomrom, og lange felt kuttes, så verken en kommentar eller et komponentnavn fra siden kan lage egne linjer. |
-| `get_pin` | `{ id }` | Hele pinen (uten bilde) inkl. tråd og ev. lazy-data. En tekstpin har `exact`, `prefix` og `suffix` i `target`. Er det flere elementer (#35), står resten i `moreElements`; `lazy` gjelder bare det første. Har pinen bevegelse (`lazy.hasFilmstrip`, #40 F), står «bevegelse: get_screenshot { id, filmstrip: true }» under JSON-en. |
-| `get_screenshot` | `{ id, reference?, filmstrip? }` | MCP image content (PNG). Flere elementer (#35): ett bilde rundt dem som syntes, med tall i rekkefølgen. En referanse med flere bilder: alle, i rekkefølge. `filmstrip: true` uten `reference`: pinens bevegelse (#40 F), med en linje om hvordan bildene leses (8 bilder over ca. 2 s, venstre til høyre, øverst til nederst); har pinen ingen, sier verktøyet det. Med `reference`: referansens filmstripe. |
+| `get_pin` | `{ id }` | Hele pinen (uten bilde) inkl. tråd og ev. lazy-data. En tekstpin har `exact`, `prefix` og `suffix` i `target`. Er det flere elementer (#35), står resten i `moreElements`; `lazy` gjelder bare det første. Har pinen bevegelse (`lazy.hasFilmstrip`, #40 F), står en linje under JSON-en om at brukeren tok den opp med vilje, at stillbildet aldri viser hover eller animasjon, og at agenten skal se den før den sier eller endrer noe om utseendet (`get_screenshot { id, filmstrip: true }`). |
+| `get_screenshot` | `{ id, reference?, filmstrip? }` | MCP image content (PNG). Flere elementer (#35): ett bilde rundt dem som syntes, med tall i rekkefølgen. En referanse med flere bilder: alle, i rekkefølge. `filmstrip: true` uten `reference`: pinens bevegelse (#40 F), med en linje om hvordan bildene leses (8 bilder over ca. 2 s, venstre til høyre, øverst til nederst); har pinen ingen, sier verktøyet det. Har pinen bevegelse, sier også det vanlige skjermbildet at stillbildet ikke viser den (18.12). Med `reference`: referansens filmstripe. |
 | `set_status` | `{ id, status, note? }` | Oppdatert pin. `note` vises i overlayet: på kortet, i toasten for `fixed`, og for `wontfix`/`verified` under «Fjernet» i pin-listen, som beskrivelsen sier (#40 E). Shimen sender `by: "agent"`, så pinen husker at det var agenten (#40). Beskrivelsen ber om `in_progress` med en kort note om hva agenten gjør på lengre oppgaver, «en eller to ganger» (#25; hvert kall kan be brukeren om lov). |
 | `ask` | `{ id, question }` | Setter status `needs_input` og legger spørsmålet i tråden; det vises på pinen i nettleseren. Svaret kommer med `get_replies`, eller med brukerens neste melding: i økten pinen var sendt til, eller for en kø-pin i alle øktene i repoet, én gang (#40 E) |
 | `get_replies` | `{ id, wait_seconds? }` | Brukerens svar siden agentens siste spørsmål. `wait_seconds` (maks 45) venter på et svar som ikke har kommet ennå. Et avbrutt kall slutter å spørre (ellers tok det et svar som kom senere, og hooken leverte det aldri) |
@@ -912,7 +912,7 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
     - Ordene: «biblioteket» (aldri «banken») overalt i UI og dokumentasjon, «utkastet» om en ulagret pin, «Ferdig» bare
       om «＋ Flere», «venter på svar» om en økt og «venter på deg» bare om en pin, én tekst for `not_active`,
       `LIMITS.references` i stedet for «10». README, TESTING, plan og CLI-hjelpen er rettet mot koden.
-  - [ ] E + F: agent, daemon og bevegelse på pins (én PR, 7.12):
+  - [x] E + F: agent, daemon og bevegelse på pins ([#44](https://github.com/egeiran/pek/pull/44), 7.12; sjekket i Chrome 18.12):
     - Et svar på en kø-pin kommer med neste melding i øktene i repoet, én gang per økt, og ikke igjen etter
       `get_replies`. Hvem som spurte, vet ikke daemonen, så linjen sier «Var det du som spurte, fortsett …; ellers vent».
     - En pin som står «jobber» uten en kjørende økt (`abandoned.ts`), tas med i `list_pins` og hookens kø-linje, merket
@@ -926,6 +926,10 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
       fane og boks, og `get_screenshot { id, filmstrip: true }`. Filmstripen har samme grense som for en referanse
       (8 MiB), og POST-grensen er 26 MiB, så et skjermbilde og en filmstripe går i ett kall.
     - Esc-lagene registreres i en layout-effekt, så et Esc rett etter at en boks åpnet, går til boksen.
+    - Sjekken 18.12: opptaket og filmstripen virket (8 bilder, hoveren synlig), men agenten så linjen om bevegelsen,
+      så bare på stillbildet, sa at det ikke viste noen hover, og hentet aldri bevegelsen. Rettet samme dag: tekstene
+      i `get_pin` og `get_screenshot` sier hvorfor den skal ses, og et vanlig skjermbilde av en pin med bevegelse sier
+      at stillbildet ikke viser den (§6, §11).
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på
@@ -944,6 +948,8 @@ stemmekommentarer ([#17](https://github.com/egeiran/pek/issues/17)), Svelte/Vue 
 - Sett `in_progress` når du starter, `fixed` med en kort `note` når du er ferdig. På en lengre oppgave: gjerne
   `in_progress` igjen med en note om hva du gjør, en eller to ganger (brukeren ser den på pinen, #25).
 - Verifiser visuelt når du har browser-verktøy tilgjengelig; ellers si at det ikke er verifisert.
+- Har pinen bevegelse (`lazy.hasFilmstrip`), se på den før du sier eller endrer noe om utseendet: brukeren tok den opp
+  med vilje, og stillbildet viser aldri hover eller animasjon (18.12).
 
 ## 12. Åpne spørsmål
 
