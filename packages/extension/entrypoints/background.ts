@@ -167,6 +167,8 @@ function paintFrames(context: OffscreenCanvasRenderingContext2D, frames: readonl
 
 /** Chrome takes two screenshots a second and refuses the third: wait for the next second rather than lose the picture. */
 const QUOTA_WAIT_MS = 600;
+/** A recording that failed to start waits this long before the one more try (#40 F, 18.12). */
+const RECORD_RETRY_MS = 500;
 async function shoot(windowId: number, tries = 3): Promise<string> {
   try {
     return await browser.tabs.captureVisibleTab(windowId, { format: "png" });
@@ -862,20 +864,31 @@ const handlers: { [K in RequestType]: Handler<K> } = {
   recordFilmstrip: async ({ rect, viewport, box }, sender) => {
     const tab = sender.tab;
     if (!tab || tab.id === undefined || tab.incognito) throw new PekError("not_allowed", "a normal tab only");
-    let streamId: string;
-    try {
-      // Chrome allows this only after the user invoked Pek in the tab (wake key, toolbar icon), S10a.
-      streamId = await browser.tabCapture.getMediaStreamId({ targetTabId: tab.id });
-    } catch (error) {
-      // What background thought was given is gone (another origin since, a restart): the box asks for the key again.
-      await browser.storage.session.remove(invokedKey(tab.id));
-      throw new PekError("not_invoked", error instanceof Error ? error.message : String(error));
+    const tabId = tab.id;
+    const attempt = async () => {
+      let streamId: string;
+      try {
+        // Chrome allows this only after the user invoked Pek in the tab (wake key, toolbar icon), S10a.
+        streamId = await browser.tabCapture.getMediaStreamId({ targetTabId: tabId });
+      } catch (error) {
+        // What background thought was given is gone (another origin since, a restart): the box asks for the key again.
+        await browser.storage.session.remove(invokedKey(tabId));
+        throw new PekError("not_invoked", error instanceof Error ? error.message : String(error));
+      }
+      await ensureOffscreen();
+      return (await browser.runtime.sendMessage({ type: "pek:record-filmstrip", streamId, rect, viewport })) as
+        | { ok: true; png: string; frames: number }
+        | { ok: false; message: string }
+        | undefined;
+    };
+    let result = await attempt();
+    if (!result?.ok) {
+      // Right after another recording in the tab (a reference box over a pin box, #40 F), Chrome may not have let go of
+      // the last stream yet and the new one fails to start (seen 18.12 with Chrome 159): once more, with a fresh id.
+      console.warn(`Pek: recording failed, trying once more: ${result?.message ?? "no answer"}`);
+      await new Promise((resolve) => setTimeout(resolve, RECORD_RETRY_MS));
+      result = await attempt();
     }
-    await ensureOffscreen();
-    const result = (await browser.runtime.sendMessage({ type: "pek:record-filmstrip", streamId, rect, viewport })) as
-      | { ok: true; png: string; frames: number }
-      | { ok: false; message: string }
-      | undefined;
     if (!result?.ok) throw new PekError("unknown", result?.message ?? "the recording failed");
     await keepFilmstrip(tab.id, motionBox(box), result.png);
     return { frames: result.frames };

@@ -698,7 +698,7 @@ async function main(): Promise<void> {
     await toast.locator(".pek-toast__action", { hasText: "Vis" }).click();
     await waitFor("green dot", async () => (await dot(page, 1).getAttribute("data-status")) === "fixed", 5000);
     assertEqual(await page.locator("pek-overlay [data-testid=toggle-fixed]").getAttribute("aria-pressed"), "true", "fixed pins shown");
-    await dot(page, 1).click();
+    // «Vis» takes you to it and opens its card (#39).
     await waitFor("card note", async () => (await page.locator("pek-overlay .pek-card__note").textContent())?.includes("Mindre padding"));
     await page.screenshot({ path: join(shotsDir, "3-fixed.png") });
   });
@@ -2597,7 +2597,11 @@ async function main(): Promise<void> {
     await refClick(app, "section h1");
     await app.locator("pek-refs [data-testid=record-motion]").click();
     await app.mouse.move(at.x, at.y, { steps: 4 });
-    await app.locator("pek-refs [data-testid=motion-done]").waitFor({ timeout: 15_000 });
+    await app.locator("pek-refs [data-testid=motion-done]").waitFor({ timeout: 15_000 }).catch(async (error: unknown) => {
+      const message = await app.locator("pek-refs .pek-ref-popover [role=alert], pek-refs .pek-ref-popover .pek-popover__error").first().textContent({ timeout: 500 }).catch(() => "");
+      const button = await app.locator("pek-refs [data-testid=record-motion]").textContent({ timeout: 500 }).catch(() => "");
+      throw new Error(`${String(error)}; the reference box says: ${message}; its button: ${button}`);
+    });
     await app.locator("pek-refs .pek-ref-popover textarea").focus();
     const refsBefore = refsOnDisk().length;
     await app.keyboard.press("Enter");
@@ -2959,6 +2963,147 @@ async function main(): Promise<void> {
     assertEqual(await modePill.count(), 1, "the mode stays");
     await app.keyboard.press("Escape");
     await waitFor("mode off", async () => (await modePill.count()) === 0);
+  });
+
+  await step("#39: everything that shows a pin takes you there: the list, the pills at the edge, ✓, «Vis», «Svar» and a pin from another page", async () => {
+    await openHere("/");
+    // Every scroll and focus call, from Pek's world and the page's, to tell what moved the page if a step fails.
+    const SPY = `(() => { const log = (globalThis.__spy = []); const t0 = performance.now();
+      const note = (what) => log.push(Math.round(performance.now() - t0) + " " + what + " y=" + Math.round(scrollY));
+      const wrap = (proto, name) => { const orig = proto[name]; proto[name] = function (...a) { note(name + " " + (this && this.tagName ? this.tagName : "window") + " " + JSON.stringify(a[0] ?? null)); return orig.apply(this, a); }; };
+      wrap(Element.prototype, "scrollIntoView"); wrap(HTMLElement.prototype, "focus"); wrap(window, "scrollTo"); wrap(window, "scrollBy"); wrap(Element.prototype, "scrollTo");
+      const top = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+      Object.defineProperty(Element.prototype, "scrollTop", { configurable: true, get() { return top.get.call(this); }, set(v) { note("scrollTop= " + this.tagName + " " + v); top.set.call(this, v); } });
+      addEventListener("scroll", () => note("scroll"), { capture: true, passive: true });
+      return "ok"; })()`;
+    const cdp = await context.newCDPSession(app);
+    const pekWorlds: number[] = [];
+    cdp.on("Runtime.executionContextCreated", (event) => {
+      if (event.context.name === "Pek") pekWorlds.push(event.context.id);
+    });
+    await cdp.send("Runtime.enable");
+    await new Promise((r) => setTimeout(r, 200));
+    for (const contextId of pekWorlds) await cdp.send("Runtime.evaluate", { expression: SPY, contextId });
+    await app.evaluate(SPY);
+    const spied = async () => {
+      const pek: string[] = [];
+      for (const contextId of pekWorlds) {
+        const got = (await cdp.send("Runtime.evaluate", { expression: "JSON.stringify((globalThis.__spy || []).slice(-10))", contextId, returnByValue: true }).catch(() => null)) as { result?: { value?: string } } | null;
+        pek.push(...(JSON.parse(got?.result?.value ?? "[]") as string[]));
+      }
+      const page = await app.evaluate(() => ((globalThis as unknown as { __spy?: string[] }).__spy ?? []).slice(-10)).catch(() => []);
+      const focus = await app.evaluate(() => `${document.activeElement?.tagName}/${(document.querySelector("pek-overlay")?.shadowRoot?.activeElement as HTMLElement | null)?.className ?? "-"}`);
+      return `pek: ${pek.join(" | ")} || page: ${page.join(" | ")} || focus: ${focus}`;
+    };
+    const lower = await saveAPin(app, "[data-testid=product-etiopia] button", "#39 nede");
+    const upper = await saveAPin(app, "section h1", "#39 oppe");
+    const scrollTop = () => app.evaluate(() => Math.round(scrollY));
+    const pill = (dir: "up" | "down") => app.locator(`pek-overlay [data-testid=marker-${dir}]`);
+    const pillText = async (dir: "up" | "down") => ((await pill(dir).count()) ? await pill(dir).locator(".pek-gen").getAttribute("data-t") : null);
+    const sightOn = (id: string) => app.locator(`pek-overlay [data-testid=locate][data-pin-id="${id}"]`);
+    const cardNumber = () => app.locator("pek-overlay .pek-card .pek-card__num").first().textContent({ timeout: 300 }).catch(() => null);
+    const toTop = async (where: string) => {
+      await app.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+      await waitFor(`at the top (${where})`, async () => (await scrollTop()) === 0).catch(async (error: Error) => {
+        throw new Error(`${error.message}; y=${await scrollTop()}; ${await spied()}`);
+      });
+    };
+    // A page much longer than the window: everything Pek points at is far below the fold.
+    await app.evaluate(() => {
+      document.body.style.paddingTop = "2400px";
+      scrollTo({ top: 0, behavior: "instant" });
+    });
+    const dots = await app.locator("pek-overlay .pek-dot").count();
+    assert(dots >= 2, `two dots at least, got ${dots}`);
+    await waitFor("the pill below counts every dot", async () => (await pillText("down")) === `↓ ${dots}`);
+    assertEqual(await pill("up").count(), 0, "nothing above");
+    assertEqual(await pill("down").getAttribute("aria-label"), `${dots} pins under. Gå til #${Math.min(...(await app.locator("pek-overlay .pek-dot").evaluateAll((all) => all.map((dot) => ({ n: Number(dot.textContent), top: dot.getBoundingClientRect().top })).sort((a, b) => a.top - b.top).slice(0, 1).map(({ n }) => n))))}`, "the pill names the nearest by number, never its comment");
+
+    // A row in the list: the page goes there (it stood still before #39), the sight closes in, the card is open.
+    await app.locator("pek-overlay [data-testid=pins]").click();
+    await pinRow(app, new RegExp(`^#${lower.number} `)).locator("[data-testid=pin-row]").click();
+    await waitFor("scrolled down to the pin from the list", async () => (await scrollTop()) > 1500, 4000);
+    await sightOn(lower.id).waitFor({ timeout: 3000 });
+    assertEqual(await cardNumber(), `#${lower.number}`, "its card is open");
+    // The playground's content fits in the window from here, so no pill is needed now.
+    await waitFor("no pill when every dot is in view", async () => (await pill("up").count()) === 0 && (await pill("down").count()) === 0);
+
+    // Already wholly in view: the page stays put, and the sight blinks all the same.
+    const still = await scrollTop();
+    await app.locator("pek-overlay [data-testid=pins]").click();
+    await pinRow(app, new RegExp(`^#${lower.number} `)).locator("[data-testid=pin-row]").click();
+    await sightOn(lower.id).waitFor({ timeout: 3000 });
+    assertEqual(await scrollTop(), still, "a pin in view does not move the page");
+
+    // The pill below: a click goes to the nearest below and opens its card; a page script cannot click it.
+    await app.keyboard.press("Escape");
+    await toTop("1");
+    await waitFor("the pill below", async () => (await pill("down").count()) === 1);
+    await app.evaluate(() => (document.querySelector("pek-overlay")?.shadowRoot?.querySelector("[data-testid=marker-down]") as HTMLElement | null)?.click());
+    await new Promise((r) => setTimeout(r, 400));
+    assertEqual(await scrollTop(), 0, "a script's click on the pill moves nothing");
+    const nearest = (await pill("down").getAttribute("aria-label"))?.match(/#(\d+)$/)?.[1];
+    await pill("down").click();
+    await waitFor("scrolled down by the pill", async () => (await scrollTop()) > 1500, 4000);
+    await waitFor("the nearest pin's card", async () => (await cardNumber()) === `#${nearest}`);
+    await app.locator("pek-overlay [data-testid=locate]").first().waitFor({ timeout: 3000 }); // there
+    await app.keyboard.press("Escape");
+
+    // «Vis» on «Pin #N er fikset»: the fixed one is shown, the page goes there and its card opens.
+    await toTop("2");
+    await mcp.callTool({ name: "set_status", arguments: { id: upper.id, status: "fixed", note: "Større overskrift" } });
+    await waitFor("fixed toast", async () => (await toastText(app, "pek-overlay"))?.includes(`Pin #${upper.number} er fikset`), 12_000);
+    await toastAction(app, "pek-overlay", "Vis").click();
+    await waitFor("scrolled to the fixed pin", async () => (await scrollTop()) > 1500, 4000);
+    await waitFor("the fixed pin's card", async () => (await cardNumber()) === `#${upper.number}`);
+    await sightOn(upper.id).waitFor({ timeout: 3000 });
+    await app.keyboard.press("Escape");
+    // ✓ off hides them and leaves the page; on again goes to the fixed ones (the one highest up).
+    const check = app.locator("pek-overlay [data-testid=toggle-fixed]");
+    await check.click();
+    await waitFor("fixed hidden", async () => (await check.getAttribute("aria-pressed")) === "false");
+    await toTop("3");
+    await check.click();
+    await waitFor("scrolled to the fixed pins by ✓", async () => (await scrollTop()) > 1500, 4000);
+    await waitFor("the sight on a fixed pin", async () => (await app.locator("pek-overlay [data-testid=locate]").count()) > 0, 3000);
+    await app.keyboard.press("Escape").catch(() => {});
+
+    // «Svar» on the agent's question: the page goes there, and the reply field has focus.
+    await check.click(); // fixed ones hidden again
+    await toTop("4");
+    await mcp.callTool({ name: "ask", arguments: { id: lower.id, question: "Mørkere eller lysere?" } });
+    await waitFor("question toast", async () => (await toastText(app, "pek-overlay"))?.includes("Mørkere eller lysere?"), 12_000);
+    await toastAction(app, "pek-overlay", "Svar").click();
+    await waitFor("scrolled to the question", async () => (await scrollTop()) > 1500, 4000);
+    await waitFor("the reply field has focus", () =>
+      app.evaluate(() => (document.querySelector("pek-overlay")?.shadowRoot?.activeElement as HTMLElement | null)?.dataset.replyPin ?? null),
+    ).then((id) => assertEqual(id, lower.id, "focus in its reply field"));
+    await sightOn(lower.id).waitFor({ timeout: 3000 }); // there
+    await app.keyboard.press("Escape");
+
+    // With reduced motion the page jumps: there already in the next frame.
+    await app.emulateMedia({ reducedMotion: "reduce" });
+    await toTop("5");
+    await pill("down").click();
+    await new Promise((r) => setTimeout(r, 120));
+    assert((await scrollTop()) > 1500, "reduced motion: at once");
+    await app.emulateMedia({ reducedMotion: null });
+    await app.keyboard.press("Escape");
+    await app.evaluate(() => {
+      document.body.style.paddingTop = "";
+    });
+
+    // A pin picked in the list on another page: the page loads, goes to it, and its card opens (also #39).
+    await app.setViewportSize({ width: 1280, height: 340 });
+    await openHere("/pricing");
+    await app.locator("pek-overlay [data-testid=pins]").click();
+    await pinRow(app, new RegExp(`^#${lower.number} `)).locator("[data-testid=pin-row]").click();
+    await app.waitForURL(`${APP}/`);
+    await waitFor("scrolled to it after the load", async () => (await scrollTop()) > 0, 6000);
+    await sightOn(lower.id).waitFor({ timeout: 4000 });
+    await app.setViewportSize({ width: 1280, height: 800 });
+    await app.keyboard.press("Escape");
+    for (const pin of [lower, upper]) await mcp.callTool({ name: "set_status", arguments: { id: pin.id, status: "verified" } });
   });
 
   await context.close();
