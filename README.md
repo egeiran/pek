@@ -128,7 +128,11 @@ Full manuell test med sjekklister: [`TESTING.md`](TESTING.md).
   Agenten får ordene, teksten rundt og komponenten de står i. En **tekstreferanse** (dra over tekst i Pek-modus på en
   annen side) lagrer også typografien: font, størrelse, vekt, linjehøyde, sperring og farge, til «typografi som dette».
 - **Pin-listen** på skinnen er oversikten: alle pins i repoet, denne siden først og så de andre sidene, med filter for
-  aktive, de som venter på deg og fiksede. Et klikk viser pinen på siden og åpner kortet, eller går til siden den er på.
+  aktive, de som venter på deg og fiksede. Et klikk tar deg til pinen og åpner kortet, eller går til siden den er på.
+  Det gjør også ✓ på skinnen og «Vis» og «Svar» i toastene: siden glir dit, og siktet lukker seg om elementet. Er det
+  alt på skjermen, står siden stille.
+- **Pins utenfor skjermen** vises som en pille midt øverst eller nederst i vinduet, for eksempel «↓ 3». Et klikk går til
+  den nærmeste i den retningen, et nytt klikk til den neste.
   Pins uten element og for hele siden foldes ut i listen, med tråden og knappene.
 - **Pek-modus** vises med at knappen på skinnen lyser og en tynn ramme rundt vinduet: lime for pins, blå for referanser.
 - **Endre en pin:** blyanten på kortet gjør kommentaren til et felt (Enter lagrer, Esc avbryter), så lenge pinen ikke er

@@ -24,6 +24,7 @@ export function Dock({
   label,
   panel,
   onHover,
+  beside,
   children,
 }: {
   edge: Edge;
@@ -32,6 +33,8 @@ export function Dock({
   label: string;
   panel?: ReactNode;
   onHover?: (inside: boolean) => void;
+  /** At the rail's end, on the same line (the pill for pins out of sight when the rail is on that edge, #39). */
+  beside?: ReactNode;
   children: ReactNode;
 }) {
   const [ghost, setGhost] = useState<Point | null>(null);
@@ -184,6 +187,7 @@ export function Dock({
         <span className="pek-rail__grip" data-testid="rail-grip" title="Dra for å flytte" aria-hidden="true">
           <GripIcon />
         </span>
+        {beside}
       </div>
       {!ghost && panel}
     </div>

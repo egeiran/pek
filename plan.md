@@ -256,7 +256,7 @@ et område ble da tegnet på et fast sted på skjermen (gjennomgangen 29.11).
   til hele tiden).
 
 ### 7.5 Status-oppdatering
-Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ved fokus (push med SSE er lagt bort 28.11, [#4](https://github.com/egeiran/pek/issues/4)). Prikker vises for aktive pins på samme path (open, in_progress, needs_input). `fixed` skjules (28.11): når agenten fikser en pin mens siden er åpen, kommer toasten «Pin #3 er fikset: <note>» med «Vis», og hake-knappen på skinnen til høyre viser dem til siden lastes på nytt. `verified` og `wontfix` vises aldri.
+Polling av `GET /pins?repo=…` hvert 2. sekund mens siden har åpne pins, og ved fokus (push med SSE er lagt bort 28.11, [#4](https://github.com/egeiran/pek/issues/4)). Prikker vises for aktive pins på samme path (open, in_progress, needs_input). `fixed` skjules (28.11): når agenten fikser en pin mens siden er åpen, kommer toasten «Pin #3 er fikset: <note>» med «Vis», og hake-knappen på skinnen til høyre viser dem til siden lastes på nytt. Begge tar deg også dit (under, #39). `verified` og `wontfix` vises aldri.
 
 **Plukket opp og øktens tilstand** (30.11, [#25](https://github.com/egeiran/pek/issues/25)): før måtte agenten selv
 kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (auto mode stoppet det i en ekte økt,
@@ -274,6 +274,28 @@ kalle `set_status in_progress` før prikken endret seg, og gjorde den ikke det (
   note om hva den gjør på lengre oppgaver (§6).
 
 **Fjern** (kortet til en prikk, 28.11): setter `verified` på en fikset pin og `wontfix` på alt annet, med `PATCH /pins/:id`. Begge skjules overalt: på siden, i hooken og i `list_pins` (som standard). Filen blir liggende i `.pek/pins/`, så tallet brukes aldri om igjen, og «Angre» i toasten setter den gamle statusen tilbake. Ingen endring i dataformatet. Ekte sletting av gamle filer: se «Åpne spørsmål».
+
+**Ta deg dit** ([#39](https://github.com/egeiran/pek/issues/39), #40 G, besluttet 4.12 og 6.12, bygget 18.12):
+- **Alt som viser en pin, tar deg dit:** en rad i pin-listen, en pille i kanten, ✓ på skinnen, «Vis» og «Svar» i
+  toastene, og en pin valgt i listen på en annen side. Siden glir dit (hopper med redusert bevegelse), også sidelengs i
+  en container som scroller, og kortet åpnes. Når siden er fremme, lukker siktet seg én gang om elementet (1,6 s). Er
+  elementet alt helt synlig og ikke under sidens egen faste linje (en sticky header), står siden stille, og siktet
+  blinker likevel. Et element høyere enn vinduet kommer inn med toppen.
+- **Feilen som stoppet det:** raden i listen er en knapp med fokus. Når listen lukket seg, satte React fokus tilbake på
+  Peks vert etter tegningen og satte sidens scroll tilbake som den var, og det stoppet den myke scrollen før den hadde
+  flyttet seg. Scrollen venter nå én frame. «Svar» setter fokus i svarfeltet uten å scrolle (`preventScroll`).
+- **Flere på en gang** (✓, og «Vis» når toasten gjelder flere): til den øverste i dokumentet, uten kort, og siktet
+  blinker på alle av dem som er på skjermen etterpå. Én: kortet åpnes. Ingen av dem på siden: pin-listen på «Fikset»,
+  med tråden til den første åpen.
+- **Pillene** (retning A, `lib/marker.ts`): «↑ 1» og «↓ 3», blekk med papirring som prikkene, midt øverst og nederst,
+  10 px fra kanten, over sidens sticky header og footer. De teller pins med prikk (aktive, fiksede når ✓ er på) som er
+  helt over eller under vinduet; pins inne i en container som scroller, teller ikke. De er der alltid når noe er
+  utenfor, ikke bare i Pek-modus. Et klikk går til den nærmeste i den retningen og åpner kortet, et nytt klikk til den
+  neste. Pillen i retningen Pek tar siden, er lime til scrollen er ferdig. Står skinnen øverst eller nederst, står
+  pillen ved enden av den, på samme linje. En toast legger seg over den nederste pillen.
+- **Sikkerhet:** bare ekte klikk (`realPointerClick`) på raden, pillene, ✓ og toastene. Pek scroller aldri av seg selv:
+  en pin som kommer, blir fikset eller får et spørsmål, flytter ikke siden før du trykker. Pillene viser bare tall
+  (generert innhold, `.pek-gen`), og de er borte mens Pek tar skjermbilder, som resten av overlayet.
 
 **Esc, angre og hente tilbake** ([#40](https://github.com/egeiran/pek/issues/40) B, 6.12):
 - **Esc** følger én regel i begge vertene (`lib/esc.ts`): den lukker det øverste av Peks lag, uansett fokus. Rekkefølgen
@@ -930,6 +952,12 @@ Hver spike er et kast-script i `spikes/`, maks ~1 time. Ikke gå videre før all
       så bare på stillbildet, sa at det ikke viste noen hover, og hentet aldri bevegelsen. Rettet samme dag: tekstene
       i `get_pin` og `get_screenshot` sier hvorfor den skal ses, og et vanlig skjermbilde av en pin med bevegelse sier
       at stillbildet ikke viser den (§6, §11).
+  - [ ] G = [#39](https://github.com/egeiran/pek/issues/39): vis en pin = ta deg dit (bygget 18.12, venter på brukerens
+    sjekk i Chrome) (§7.5): raden i listen scroller (feilen var Reacts fokus-retting etter tegningen), ✓, «Vis», «Svar» og
+    en pin fra en annen side tar deg dit, siden står stille når elementet alt er helt synlig, og pillene «↑ 1» / «↓ 3» i
+    kanten (retning A). Testet: enhetstester (`lib/marker.ts`), e2e (ett nytt steg som sjekker at `scrollY` faktisk
+    endrer seg; 84/84). Også: et opptak av bevegelse som ikke starter rett etter et annet i samme fane, prøves én gang
+    til med en ny strøm-id (#40 F-steget feilet av og til med Chrome for Testing 159).
 - [ ] Klargjøring for open source: lisens, npm-pakke, extensionen i Chrome Web Store ([#6](https://github.com/egeiran/pek/issues/6))
   - [x] Landingsside i `docs/` (30.11, ny i «Sikte» samme dag): statisk, norsk, uten noe fra andre verter (CSP), med
     Peks egne tokens og fonter (kopier, holdt like av en test) og en demo av overlayet i CSS. 1.12: demoen svarer på

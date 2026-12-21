@@ -42,6 +42,7 @@ import { useRailEdge } from "@/lib/ui/use-rail";
 import { Dock } from "./Dock";
 import { LikeButton, PickBar, PickFrames } from "./PickBar";
 import { realPointerClick } from "@/lib/real-click";
+import { direction, offscreen, TALL_MARGIN, topmost, wholeInView, type Hit } from "@/lib/marker";
 
 const POLL_MS = 2000;
 /** How often a dev page asks whether an agent wants you to pick references. */
@@ -57,6 +58,31 @@ const REFS_ROW_HEIGHT = 84;
 const MORE_ROW_HEIGHT = 36;
 /** How many of the newest references the popover's strip offers; the rest are in the library. */
 const RECENT_REFS = 24;
+
+/** The sight on a pin that was found (#39): as long as its animation (style.css, pek-locate). */
+const LOCATE_MS = 1600;
+/** A trip to a pin whose scroll never says it ended (nothing could move): the sight comes after this at the latest. */
+const TRIP_MAX_MS = 1500;
+
+/** What is at a point of the page for `el`, Pek's own hosts left out (#39): is it covered by a sticky header? */
+function hitOf(el: Element): (x: number, y: number) => Hit {
+  return (x, y) => {
+    const top = document.elementsFromPoint(x, y).find((hit) => !isPekHost(hit));
+    if (!top) return "none";
+    // An ancestor is hit when the element itself takes no pointer: that is not something on top of it.
+    return top === el || el.contains(top) || top.contains(el) ? "self" : "other";
+  };
+}
+
+/** The boxes of the containers round `el` that scroll or clip it (#39): an element cut off by one is not in view. */
+function clipsOf(el: Element): DOMRect[] {
+  const boxes: DOMRect[] = [];
+  for (let parent = el.parentElement; parent && parent !== document.body && parent !== document.documentElement; parent = parent.parentElement) {
+    const style = getComputedStyle(parent);
+    if (style.overflowX !== "visible" || style.overflowY !== "visible") boxes.push(parent.getBoundingClientRect());
+  }
+  return boxes;
+}
 
 /** Mouse/pointer events that an ⌥-click must never deliver to the page. */
 const BLOCKED_POINTER_EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick", "dblclick"] as const;
@@ -326,8 +352,17 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     if (list !== "pins") setPicked([]);
   }, [list]);
   useEffect(() => onPanelClosed(() => setAttachTo(null)), []);
-  /** A pin just found from the list: its sight blinks on it for a moment, after the smooth scroll (1.12). */
-  const [locate, setLocate] = useState<string | null>(null);
+  /** Pins just found (1.12, #39): the sight closes in on each of them once, when the scroll is done. */
+  const [locate, setLocate] = useState<string[] | null>(null);
+  /** Which way Pek is taking the page now (#39): that pill is lit until the scroll ends. */
+  const [travel, setTravel] = useState<"up" | "down" | null>(null);
+  /** The latest trip (#39): an older one that ends later does not light anything. */
+  const trip = useRef(0);
+  /**
+   * ✓ or «Vis» on a toast about fixed pins (#39): go to these once the render with the fixed ones shown has placed
+   * them. `card`: one pin, so its card opens too.
+   */
+  const pendingGo = useRef<{ ids: string[]; card: boolean } | null>(null);
   /** The user's comment being changed on a card or in the list (1.12): which pin, and the words so far. */
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   /** «Ikke fikset» (#40): the pin whose «Hva er fortsatt galt?» field is open, and what is typed there. */
@@ -442,6 +477,13 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const [path, setPath] = useState(location.pathname);
   const [domVersion, setDomVersion] = useState(0);
   const [, setFrame] = useState(0);
+  /** ✓, or «Vis» on «Pin #N er fikset» (#39): show the fixed ones, then take you to these (the effect after render). */
+  const showFixedPins = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    pendingGo.current = { ids, card: ids.length === 1 };
+    setShowFixed(true);
+    setFrame((n) => n + 1); // already shown: a render all the same, so the effect runs
+  }, []);
 
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -525,7 +567,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         label: "Svar",
         run: () => {
           focusReply.current = question.id;
-          if (placedIds.current.has(question.id)) setOpenPin(question.id);
+          const el = placedEls.current.get(question.id);
+          if (el) showPlaced(question.id, el);
           else {
             setPinFilter("active");
             setExpanded(question.id);
@@ -544,8 +587,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         },
       }, true);
     }
-    if (fixed.length && !showFixedRef.current) showToast(fixedToast(fixed), { label: "Vis", run: () => setShowFixed(true) }, true);
-  }, [showToast, noteDaemon]);
+    if (fixed.length && !showFixedRef.current) showToast(fixedToast(fixed), { label: "Vis", run: () => showFixedPins(fixed.map((pin) => pin.id)) }, true);
+  }, [showToast, noteDaemon, showFixedPins]);
 
   /** Send the answer typed under the agent's question. */
   const sendReply = useCallback(
@@ -669,7 +712,8 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   const samePath = pins.filter((pin) => pathOf(pin.page.url) === path);
   anchored.current = samePath.length > 0 || draft !== null || openPin !== null || hover !== null || picker !== null || selecting !== null || extend !== null;
   const pagePins = samePath.filter((pin) => shownOnPage(pin.status, showFixed));
-  const fixedHere = samePath.filter((pin) => pin.status === "fixed").length;
+  const fixedHerePins = samePath.filter((pin) => pin.status === "fixed").sort((a, b) => a.number - b.number);
+  const fixedHere = fixedHerePins.length;
   // Polling (below) runs while this page has active pins, or while the pin list is open (it shows the whole repo,
   // #30). Not for the whole repo all the time: a page without pins of its own re-rendered every 2 s for a list nobody
   // looked at (measured 1.12).
@@ -1152,22 +1196,61 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       setExpanded((current) => (current === pin.id ? null : pin.id));
       return;
     }
-    setList(null);
-    goTo(el, pin.id);
-    if (draftRef.current && !hasInput(draftRef.current)) setDraft(null);
-    setOpenPin(pin.id);
-    setFront("card");
+    showPlaced(pin.id, el);
   }, []);
 
+  /** A pin with a dot: its card opens, and the page goes to it (a row in the list, a pill, «Svar»; #39). */
+  function showPlaced(id: string, el: Element) {
+    setList(null);
+    goTo([{ id, el }]);
+    if (draftRef.current && !hasInput(draftRef.current)) setDraft(null);
+    setOpenPin(id);
+    setFront("card");
+  }
+
   /**
-   * Bring a pin's element into view (1.12): a smooth scroll, also sideways inside a scrolling container (a Gantt
-   * chart, a board), and then the sight blinks on it, so it is plain where it is even when nothing had to move.
+   * Take the page to these pins (1.12, #39): to the one highest up, smoothly (at once with reduced motion), also
+   * sideways inside a scrolling container (a Gantt chart, a board). When it is there, the sight closes in once on each
+   * of them on screen. Already wholly in view, under nothing of the page's: the page stays put, and the sight blinks.
+   *
+   * The scroll waits a frame. A row in the list is a button with focus; when the list closes, React puts focus back on
+   * our host after the commit and puts the page's scroll back as it was then, which stopped a smooth scroll begun in
+   * the same click before it had moved (found 18.12).
    */
-  function goTo(el: Element, id: string) {
-    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollIntoView({ block: "center", inline: "center", behavior: smooth ? "smooth" : "auto" });
-    setLocate(id);
-    setTimeout(() => setLocate((current) => (current === id ? null : current)), 1800);
+  function goTo(targets: { id: string; el: Element }[]) {
+    const seq = ++trip.current;
+    setLocate(null);
+    const arrive = () => {
+      if (trip.current !== seq) return;
+      setTravel(null);
+      const viewport = { width: innerWidth, height: innerHeight };
+      const seen = targets.filter(({ el }) => el.isConnected && showsIn(el.getBoundingClientRect(), viewport)).map(({ id }) => id);
+      setLocate(seen.length > 0 ? seen : targets.slice(0, 1).map(({ id }) => id));
+      setTimeout(() => {
+        if (trip.current === seq) setLocate(null);
+      }, LOCATE_MS);
+    };
+    requestAnimationFrame(() => {
+      if (trip.current !== seq) return;
+      const first = topmost(targets.filter(({ el }) => el.isConnected).map((target) => ({ ...target, rect: target.el.getBoundingClientRect() })));
+      if (!first) return;
+      const viewport = { width: document.documentElement.clientWidth || innerWidth, height: innerHeight };
+      if (wholeInView(first.rect, viewport, hitOf(first.el), clipsOf(first.el))) return arrive();
+      const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const block = first.rect.height > innerHeight - TALL_MARGIN ? "start" : "center";
+      first.el.scrollIntoView({ block, inline: "center", behavior: smooth ? "smooth" : "auto" });
+      if (!smooth) return arrive();
+      setTravel(direction(first.rect, innerHeight));
+      let timer = 0;
+      const done = () => {
+        removeEventListener("scrollend", done, true);
+        clearTimeout(timer);
+        arrive();
+      };
+      // Any scroll that ends (the window, or the container it is in); or a scroll that never started.
+      addEventListener("scrollend", done, { capture: true });
+      timer = window.setTimeout(done, TRIP_MAX_MS);
+    });
   }
 
   /** «Endre»: the comment becomes a field with the words in it; Enter saves, Esc keeps the old ones. */
@@ -1237,7 +1320,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
     const wholePage = pin.target.kind === "area" && pin.target.wholePage;
     if (el) {
       pendingOpen.current = null;
-      goTo(el, pin.id);
+      goTo([{ id: pin.id, el }]);
       setOpenPin(pin.id);
       setFront("card");
     } else if (late || wholePage) {
@@ -1247,6 +1330,26 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
       setExpanded(pin.id);
       setList("pins");
     }
+  });
+  // ✓ and «Vis» on fixed pins (#39): once the fixed ones are placed, go to them. None of them here: the list, on
+  // «Fikset», with the first one's thread open (as for any pin without an element).
+  useEffect(() => {
+    const pending = pendingGo.current;
+    if (!pending || !showFixed) return;
+    pendingGo.current = null;
+    const found = pending.ids.flatMap((id) => {
+      const el = placedEls.current.get(id);
+      return el ? [{ id, el }] : [];
+    });
+    const only = found.length === 1 ? found[0] : undefined;
+    if (only && pending.card) return showPlaced(only.id, only.el);
+    if (found.length > 0) {
+      setList(null);
+      return goTo(found);
+    }
+    setPinFilter("fixed");
+    setExpanded(pending.ids[0] ?? null);
+    setList("pins");
   });
 
   /**
@@ -2421,8 +2524,16 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   }
 
   const openPinData = openPin ? pagePins.find((pin) => pin.id === openPin) : undefined;
-  const locatePlaced = locate ? placed.find((entry) => entry.pin.id === locate) : undefined;
-  const locateRect = locatePlaced ? (locatePlaced.rects ? unionRect(locatePlaced.rects) : locatePlaced.rect) : null;
+  const boxOf = (entry: (typeof placed)[number]): Rect => (entry.rects ? (unionRect(entry.rects) ?? entry.rect) : entry.rect);
+  const locating = locate ? placed.filter((entry) => locate.includes(entry.pin.id)) : [];
+  // The pills at the edge (#39): pins with a dot that are wholly above or below the window.
+  const marker = offscreen(
+    placed.map((entry) => {
+      const box = boxOf(entry);
+      return { id: entry.pin.id, rect: { top: box.y, bottom: box.y + box.height, left: box.x, right: box.x + box.width } };
+    }),
+    innerHeight,
+  );
   const openPlaced = openPinData ? placed.find((entry) => entry.pin.id === openPinData.id) : undefined;
   const openPinRect = openPlaced?.rect;
   placedIds.current = new Set(placed.map((entry) => entry.pin.id));
@@ -2497,7 +2608,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
               if (el && focusReply.current === pin.id) {
                 focusReply.current = null;
                 replyArmed.current = pin.id; // «Svar», a real click
-                el.focus();
+                el.focus({ preventScroll: true }); // the page is on its way there (#39); a jump would stop it
               }
             }}
             data-reply-pin={pin.id}
@@ -3063,8 +3174,37 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
   );
 
 
+  // The pills (#39, decided 6.12): midway on the top and bottom edge, or at the end of the rail when it is on that edge.
+  const besideRail = (dir: "up" | "down") => railShown && edge === (dir === "up" ? "top" : "bottom");
+  const pill = (dir: "up" | "down") => {
+    const side = marker[dir];
+    const nearest = side.nearest ? placed.find((entry) => entry.pin.id === side.nearest) : undefined;
+    if (!nearest) return null;
+    const label = `${side.count} ${side.count === 1 ? "pin" : "pins"} ${dir === "up" ? "over" : "under"}. Gå til #${nearest.pin.number}`;
+    return (
+      <button
+        key={dir}
+        type="button"
+        className="pek-marker"
+        data-dir={dir}
+        data-hot={travel === dir || undefined}
+        data-testid={`marker-${dir}`}
+        aria-label={label}
+        title={label}
+        tabIndex={-1}
+        onClick={(event) => {
+          if (realPointerClick(event)) showPlaced(nearest.pin.id, nearest.el);
+        }}
+      >
+        {/* Only numbers, never a comment, and drawn as generated content like the list (review 1.12). */}
+        <span className="pek-gen" data-t={`${dir === "up" ? "↑" : "↓"} ${side.count}`} aria-hidden="true" />
+      </button>
+    );
+  };
+  const downPillBelow = marker.down.count > 0 && !besideRail("down");
+
   return (
-    <div className="pek-layer" data-theme={theme} data-rail={edge}>
+    <div className="pek-layer" data-theme={theme} data-rail={edge} data-marker-down={downPillBelow || undefined}>
       {hoverRect && hover && (
         <>
           {/* Keyed by element: a new element restarts the shimmer's delay. */}
@@ -3121,15 +3261,19 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
         </div>
       )}
 
-      {/* Found from the list (1.12): the sight closes in on it once, after the scroll. */}
-      {locatePlaced && (
-        <div
-          key={`locate-${locatePlaced.pin.id}`}
-          className="pek-outline pek-outline--locate"
-          data-testid="locate"
-          style={{ top: locateRect!.y, left: locateRect!.x, width: locateRect!.width, height: locateRect!.height }}
-        />
-      )}
+      {/* Found (1.12, #39): the sight closes in once on each, when the page is there. */}
+      {locating.map((entry) => {
+        const box = boxOf(entry);
+        return (
+          <div
+            key={`locate-${entry.pin.id}`}
+            className="pek-outline pek-outline--locate"
+            data-testid="locate"
+            data-pin-id={entry.pin.id}
+            style={{ top: box.y, left: box.x, width: box.width, height: box.height }}
+          />
+        );
+      })}
 
       {/* Several elements (#35): the dot is on the first, and the open card shows them all. */}
       {openPlaced && (openPlaced.pin.moreElements?.length ?? 0) > 0 && (
@@ -3154,6 +3298,9 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           />
         )),
       )}
+
+      {!besideRail("up") && pill("up")}
+      {!besideRail("down") && pill("down")}
 
       {placed.map(({ pin, el, rect }) => (
         <button
@@ -3281,6 +3428,7 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
           surface={railSurface}
           label="Pek"
           onHover={(inside) => (railHovered.current = inside)}
+          beside={besideRail("up") ? pill("up") : besideRail("down") ? pill("down") : null}
           panel={list === "pins" ? pinsPanel : list === "daemon" && daemonProblem ? daemonPanel(daemonProblem) : null}
         >
           <button
@@ -3379,7 +3527,10 @@ export function Overlay({ host, shadow }: { host: HTMLElement; shadow: ShadowRoo
               title={showFixed ? "Skjul fiksede pins" : `Vis ${fixedHere} fiksede pins`}
               tabIndex={-1}
               onClick={(event) => {
-                if (realPointerClick(event)) setShowFixed((v) => !v);
+                if (!realPointerClick(event)) return;
+                // On: shown, and the page goes to them (#39). Off: hidden again, the page stays.
+                if (showFixed) setShowFixed(false);
+                else showFixedPins(fixedHerePins.map((pin) => pin.id));
               }}
             >
               <CheckIcon />

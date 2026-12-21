@@ -821,10 +821,65 @@
   overflow-wrap: anywhere;
 }
 
+/* ---------- pins out of sight: a pill at the edge (#39, direction A, 6.12) ---------- */
+
+/*
+ * Like a dot with a number: ink with a paper ring, «↑ 1» midway on the top edge and «↓ 3» on the bottom, 10 px in,
+ * above the page's own sticky header and footer. Lime while Pek takes the page that way.
+ */
+.pek-marker {
+  position: fixed;
+  z-index: 2;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  box-shadow: 0 0 0 1.5px rgb(var(--paper-rgb) / 0.9), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
+  color: var(--paper);
+  font: 700 12px/1 var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  translate: -50% 0;
+  transition: background-color var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
+  animation: pek-fade var(--dur) ease-out both;
+}
+
+.pek-marker[data-dir="up"] { top: 10px; }
+.pek-marker[data-dir="down"] { bottom: 10px; }
+
+.pek-marker:hover {
+  transform: scale(1.06);
+}
+
+.pek-marker[data-hot] {
+  background: var(--lime);
+  box-shadow: 0 0 0 1.5px var(--ink), 0 2px 6px rgb(var(--shadow-rgb) / 0.35);
+  color: var(--ink);
+}
+
+/* The rail on the top or bottom edge: the pill at its end, on the same line. */
+.pek-rail > .pek-marker {
+  position: absolute;
+  top: 50%;
+  bottom: auto;
+  left: calc(100% + 8px);
+  translate: 0 -50%;
+}
+
+.pek-dock[data-dragging] .pek-marker {
+  display: none;
+}
+
 /* ---------- finding a pin, and changing its comment (1.12) ---------- */
 
+/* Starts when the page is there (#39): the overlay shows it after the scroll ends, for as long (LOCATE_MS). */
 .pek-outline--locate {
-  animation: pek-locate 1.6s var(--ease-out) 0.35s both;
+  animation: pek-locate 1.6s var(--ease-out) both;
 }
 
 .pek-outline--locate::after {
@@ -1276,6 +1331,11 @@
 /* The rail on the bottom edge: the toast goes above it. */
 .pek-layer[data-rail="bottom"] .pek-toast {
   bottom: 72px;
+}
+
+/* The pill for pins below the window, midway on the bottom edge (#39): the toast goes above it too. */
+.pek-layer[data-marker-down] .pek-toast {
+  bottom: 46px;
 }
 
 .pek-toast:not(:has(.pek-toast__action, .pek-toast__more)) {
